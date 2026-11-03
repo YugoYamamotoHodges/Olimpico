@@ -293,7 +293,12 @@ $("password").addEventListener("keydown", e => { if (e.key === "Enter") $("login
 async function sparql(q) {
   const url = WDQS + "?format=json&query=" + encodeURIComponent(q);
   for (let attempt = 0; attempt < 2; attempt++) {
-    const r = await fetch(url, { headers: { Accept: "application/sparql-results+json" } });
+    const t0 = Date.now(); let r;
+    try { r = await fetch(url, { headers: { Accept: "application/sparql-results+json" } }); }
+    catch (e) {
+      if (Date.now() - t0 > 45000) throw new Error("Wikidata ran out of time on this query (it's too big). Try a narrower prompt.");
+      await sleep(3000); continue; /* brief network blip: try once more */
+    }
     if (r.ok) return (await r.json()).results.bindings;
     if (r.status === 429 || r.status >= 500) { await sleep(3000); continue; }
     throw new Error("Wikidata query failed (" + r.status + ")");
@@ -312,8 +317,8 @@ async function findClub(name) {
   if (hit) cache[name] = hit;
   return hit;
 }
-function query(cond, apps = []) {
-  const sel = apps.map(n => `(MAX(?apps${n}) AS ?a${n}) (SUM(IF(BOUND(?apps${n}), 0, 1)) AS ?u${n})`).join(" ");
+function query(cond, apps = [], withPos = false) {
+  const sel = apps.map(n => `(MAX(?apps${n}) AS ?a${n}) (SUM(IF(BOUND(?apps${n}), 0, 1)) AS ?u${n})`).join(" ") + (withPos ? ' (GROUP_CONCAT(DISTINCT ?posv; separator=" ") AS ?poss)' : "");
   const opt = apps.map(n => `OPTIONAL { ?st${n} pq:P1350 ?apps${n} }`).join("\n  ");
   return `SELECT ?item ?label ?sl ?article (GROUP_CONCAT(DISTINCT ?alt; separator="|") AS ?alts) ${sel} WHERE {
   ${cond}
@@ -346,7 +351,10 @@ async function fetchViews(rows, onProgress) {
 
 /* ---------- Building a draft ---------- */
 async function buildRows(cond, usePv, apps = []) {
-  const b = await sparql(query(await resolveSenior(cond), apps));
+  const posTok = cond.match(/__POS_(Q\d+)__/), posSet = posTok ? await positionSet(posTok[1]) : null;
+  if (posTok) cond = cond.replace(posTok[0], POS_TRIPLE);
+  let b = await sparql(query(await resolveSenior(cond), apps, !!posTok));
+  if (posSet) b = b.filter(x => (x.poss ? x.poss.value : "").split(" ").some(u => posSet.has(u.split("/").pop())));
   let dropped = 0;
   const seen = new Set(), rows = [];
   for (const x of b) {
@@ -439,6 +447,14 @@ const NOT_WOMEN = "FILTER NOT EXISTS { ?item wdt:P21 wd:Q6581072 }";
    The team ids are looked up first (fast) and dropped into the main query, which keeps it under Wikidata's time limit. */
 const SENIOR_NT = (country, n) => `__SENIOR_NT_${country}_${n}__`;
 const seniorCache = {};
+/* Position check: asking Wikidata "is this position a kind of defender?" inside the main query is very slow,
+   so the query just returns each player's positions and the Studio checks them against a cached list. */
+const posCache = {};
+async function positionSet(pos) {
+  if (!posCache[pos]) posCache[pos] = new Set((await sparql(`SELECT ?p WHERE { ?p wdt:P279* wd:${pos} }`)).map(x => x.p.value.split("/").pop()));
+  return posCache[pos];
+}
+const POS_TRIPLE = "?item p:P413 ?stp . ?stp ps:P413 ?posv . FILTER NOT EXISTS { ?stp wikibase:rank wikibase:DeprecatedRank }";
 async function resolveSenior(cond) {
   for (const [tok, country, n] of [...cond.matchAll(/__SENIOR_NT_(Q\d+)_(\d+)__/g)]) {
     if (!seniorCache[country]) {
@@ -455,7 +471,7 @@ function specFor(tpl, a, b, pos, custom) {
   switch (tpl) {
     case "club_players": return { id: "club-" + a.id.toLowerCase(), q: `Name a player who has played for ${a.label}`, hint: "Men's first team, any era. Loans count.", cond: `${has("P54", "wd:" + a.id, 1)}\n  ${IS_PLAYER}\n  ${NOT_WOMEN}`, apps: ["1"], min: 30 };
     case "two_clubs": { const [x, y] = [a, b].sort((m, n) => m.id.localeCompare(n.id)); return { id: `both-${x.id}-${y.id}`.toLowerCase(), q: `Name a player who has played for both ${a.label} and ${b.label}`, hint: "Men's first teams, any era. Loans count.", cond: `${has("P54", "wd:" + a.id, 1)}\n  ${has("P54", "wd:" + b.id, 2)}\n  ${IS_PLAYER}\n  ${NOT_WOMEN}`, apps: ["1", "2"], min: 8 }; }
-    case "nation_position": return { id: `natpos-${a.id}-${pos}`.toLowerCase(), q: `Name a ${POSITIONS[pos]} who has played for ${a.label}`, hint: "Men's senior national team. Youth caps don't count.", cond: `${SENIOR_NT(a.id, 1)}\n  ${IS_PLAYER}\n  ${NOT_WOMEN}\n  ?item p:P413 ?st2 . ?st2 ps:P413 ?posv . ?posv wdt:P279* wd:${pos} . FILTER NOT EXISTS { ?st2 wikibase:rank wikibase:DeprecatedRank }`, apps: ["1"], min: 20 };
+    case "nation_position": return { id: `natpos-${a.id}-${pos}`.toLowerCase(), q: `Name a ${POSITIONS[pos]} who has played for ${a.label}`, hint: "Men's senior national team. Youth caps don't count.", cond: `${SENIOR_NT(a.id, 1)}\n  ${IS_PLAYER}\n  ${NOT_WOMEN}\n  __POS_${pos}__`, apps: ["1"], min: 20 };
     case "managers": return { id: "mgr-" + a.id.toLowerCase(), q: `Name someone who has managed ${a.label}`, hint: "Permanent or caretaker, any era.", cond: has("P6087", "wd:" + a.id, 1), min: 8 };
     case "award": return { id: "award-" + a.id.toLowerCase(), q: `Name a winner of the ${a.label}`, hint: "Any year.", cond: has("P166", "wd:" + a.id, 1), min: 8 };
     case "custom": return { id: "custom-" + Date.now().toString(36), q: $("customQ").value.trim() || "Name a …", hint: "", cond: custom, min: 5 };
