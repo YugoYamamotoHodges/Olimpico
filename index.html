@@ -561,6 +561,17 @@ function arc(cxm, cym, r, keep) {
   for (let i = 0; i < steps; i++) { const t = i / steps * Math.PI * 2, x = cxm + Math.cos(t) * r, y = cym + Math.sin(t) * r; if (!keep || keep(x, y)) px(sx(x), sy(y), COL.line); }
 }
 function text(str, x, y, c) { g2.fillStyle = c; let ox = x; for (const ch of str) { const bits = DIGITS[ch]; if (bits) for (let i = 0; i < 15; i++) if (bits[i] === "1") g2.fillRect(ox + i % 3, y + Math.floor(i / 3), 1, 1); ox += 4; } }
+/* The ball: an 11x11 version of the Olímpico ball. The patches scroll upward as it travels, so it looks like it rolls. */
+const PB = ["...#####...", "..#.###.#..", ".#...#...#.", "#.........#", "##..###..##", "###.###.###", "##..###..##", "#.........#", ".#...#...#.", "..#.###.#..", "...#####..."];
+const PB_SPAN = PB.map(r => [r.indexOf("#"), r.lastIndexOf("#")]);
+const PB_TEX = PB.slice(0, 10).map((r, i) => [...r].map((ch, c) => ch === "#" && c !== PB_SPAN[i][0] && c !== PB_SPAN[i][1])); // patches only, repeats every 10 rows
+function drawPitchBall(X, Y, roll) {
+  const o = X - 5, t = Y - 9;
+  g2.fillStyle = "rgba(0,0,0,.3)"; g2.fillRect(o + 1, t + 11, 9, 1);
+  PB_SPAN.forEach(([a, b], r) => { for (let c = a; c <= b; c++) {
+    const edge = c === a || c === b || r === 0 || r === 10;
+    g2.fillStyle = edge || PB_TEX[(r + roll) % 10][c] ? "#111111" : "#ffffff"; g2.fillRect(o + c, t + r, 1, 1); } });
+}
 function sprite(x, y, shirt) {
   const X = sx(x), Y = sy(y);
   g2.fillStyle = "rgba(0,0,0,.25)"; g2.fillRect(X - 1, Y + 1, 4, 1);
@@ -656,10 +667,7 @@ function drawPitch(dt = 0) {
   for (const [x, y] of DEFENDERS) sprite(x, y, COL.kit);
   sprite(0.6, 104.4, COL.gk);
   for (let y = 0; y < ballY - 1; y += 1) { if (Math.round(y) % 2 === 0) px(sx(0), sy(y), "rgba(255,255,255,.35)"); }
-  const BX = sx(0) - 1, BY = sy(ballY) - 2, spin = Math.floor(ballY * 2) % 2;
-  g2.fillStyle = "rgba(0,0,0,.3)"; g2.fillRect(BX, BY + 4, 4, 1);
-  g2.fillStyle = "#ffffff"; g2.fillRect(BX + 1, BY, 2, 4); g2.fillRect(BX, BY + 1, 4, 2);
-  g2.fillStyle = "#1b1b1b"; g2.fillRect(BX + 1 + spin, BY + 1 + spin, 1, 1); g2.fillRect(BX + 2 - spin, BY + 2, 1, 1);
+  drawPitchBall(sx(0), sy(ballY), (10 - Math.floor(Math.max(0, targetY - ballY) * 2) % 10) % 10); // rolls while moving, comes to rest showing the classic face
   if (AL > 0) { g2.fillStyle = COL.step; g2.fillRect(0, 0, AL, H); }
   drawStands();
   drawConfetti(dt);
