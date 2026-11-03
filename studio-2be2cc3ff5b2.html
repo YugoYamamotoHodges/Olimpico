@@ -346,7 +346,7 @@ async function fetchViews(rows, onProgress) {
 
 /* ---------- Building a draft ---------- */
 async function buildRows(cond, usePv, apps = []) {
-  const b = await sparql(query(cond, apps));
+  const b = await sparql(query(await resolveSenior(cond), apps));
   let dropped = 0;
   const seen = new Set(), rows = [];
   for (const x of b) {
@@ -435,11 +435,27 @@ function has(prop, val, n) { return `?item p:${prop} ?st${n} . ?st${n} ps:${prop
 const IS_PLAYER = has("P106", PLAYER, 0);
 /* women's-team players are sometimes filed under the men's club; club prompts are about the men's first team */
 const NOT_WOMEN = "FILTER NOT EXISTS { ?item wdt:P21 wd:Q6581072 }";
+/* A spell with the country's men's senior national team. Wikidata files U-21, U-20 etc. as separate teams (a few are mislabelled as senior, so those are dropped by name).
+   The team ids are looked up first (fast) and dropped into the main query, which keeps it under Wikidata's time limit. */
+const SENIOR_NT = (country, n) => `__SENIOR_NT_${country}_${n}__`;
+const seniorCache = {};
+async function resolveSenior(cond) {
+  for (const [tok, country, n] of [...cond.matchAll(/__SENIOR_NT_(Q\d+)_(\d+)__/g)]) {
+    if (!seniorCache[country]) {
+      const teams = await sparql(`SELECT ?nt ?l WHERE { ?nt wdt:P31 wd:Q135408445 ; wdt:P1532 wd:${country} . OPTIONAL { ?nt rdfs:label ?l . FILTER(LANG(?l) = "en") } }`);
+      seniorCache[country] = teams.filter(x => !/under-|U-?\d\d|youth|olympic|amateur| B team/i.test(x.l ? x.l.value : "")).map(x => "wd:" + x.nt.value.split("/").pop());
+    }
+    const ids = seniorCache[country];
+    if (!ids.length) throw new Error(`No senior national team found on Wikidata for ${country}.`);
+    cond = cond.replace(tok, `VALUES ?nt${n} { ${ids.join(" ")} }\n  ?item p:P54 ?st${n} . ?st${n} ps:P54 ?nt${n} . FILTER NOT EXISTS { ?st${n} wikibase:rank wikibase:DeprecatedRank }`);
+  }
+  return cond;
+}
 function specFor(tpl, a, b, pos, custom) {
   switch (tpl) {
     case "club_players": return { id: "club-" + a.id.toLowerCase(), q: `Name a player who has played for ${a.label}`, hint: "Men's first team, any era. Loans count.", cond: `${has("P54", "wd:" + a.id, 1)}\n  ${IS_PLAYER}\n  ${NOT_WOMEN}`, apps: ["1"], min: 30 };
     case "two_clubs": { const [x, y] = [a, b].sort((m, n) => m.id.localeCompare(n.id)); return { id: `both-${x.id}-${y.id}`.toLowerCase(), q: `Name a player who has played for both ${a.label} and ${b.label}`, hint: "Men's first teams, any era. Loans count.", cond: `${has("P54", "wd:" + a.id, 1)}\n  ${has("P54", "wd:" + b.id, 2)}\n  ${IS_PLAYER}\n  ${NOT_WOMEN}`, apps: ["1", "2"], min: 8 }; }
-    case "nation_position": return { id: `natpos-${a.id}-${pos}`.toLowerCase(), q: `Name a ${POSITIONS[pos]} who has played for ${a.label}`, hint: `Players Wikidata lists as representing ${a.label}.`, cond: `${has("P1532", "wd:" + a.id, 1)}\n  ${IS_PLAYER}\n  ?item p:P413 ?st2 . ?st2 ps:P413 ?posv . ?posv wdt:P279* wd:${pos} . FILTER NOT EXISTS { ?st2 wikibase:rank wikibase:DeprecatedRank }`, min: 20 };
+    case "nation_position": return { id: `natpos-${a.id}-${pos}`.toLowerCase(), q: `Name a ${POSITIONS[pos]} who has played for ${a.label}`, hint: "Men's senior national team. Youth caps don't count.", cond: `${SENIOR_NT(a.id, 1)}\n  ${IS_PLAYER}\n  ${NOT_WOMEN}\n  ?item p:P413 ?st2 . ?st2 ps:P413 ?posv . ?posv wdt:P279* wd:${pos} . FILTER NOT EXISTS { ?st2 wikibase:rank wikibase:DeprecatedRank }`, apps: ["1"], min: 20 };
     case "managers": return { id: "mgr-" + a.id.toLowerCase(), q: `Name someone who has managed ${a.label}`, hint: "Permanent or caretaker, any era.", cond: has("P6087", "wd:" + a.id, 1), min: 8 };
     case "award": return { id: "award-" + a.id.toLowerCase(), q: `Name a winner of the ${a.label}`, hint: "Any year.", cond: has("P166", "wd:" + a.id, 1), min: 8 };
     case "custom": return { id: "custom-" + Date.now().toString(36), q: $("customQ").value.trim() || "Name a …", hint: "", cond: custom, min: 5 };
