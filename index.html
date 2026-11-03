@@ -973,7 +973,14 @@ $("copyBtn").addEventListener("click", async () => {
 
 /* ---------- Share card (1080x1920 story image) ---------- */
 const CARD_HEX = ["#ff5a64", "#d9dccf", "#5ee28a", "#4fd3ff", "#ff9a3c", "#ffcf33"];
-function drawCardPitch(c, w, h, dist) {
+const BALL = ["......#####......", "....#########....", "...#..#####..#...", "..#....###....#..", ".#.............#.", ".#.............#.", "###....###....###", "####..#####..####", "####..#####..####", "####..#####..####", "###....###....###", ".#.............#.", ".#.............#.", "..#....###....#..", "...#..#####..#...", "....#########....", "......#####......"];
+function drawBall(g, cx, cy, cell) {
+  // 17x17 pixel ball: black patches and outline, white panels
+  const o = Math.round(cx - 8.5 * cell), t = Math.round(cy - 8.5 * cell);
+  BALL.forEach((row, r) => { const a = row.indexOf("#"), b = row.lastIndexOf("#");
+    for (let c = a; c <= b; c++) { g.fillStyle = row[c] === "#" ? "#111111" : "#ffffff"; g.fillRect(o + c * cell, t + r * cell, cell, cell); } });
+}
+function drawCardPitch(c, w, h, dist, cell) {
   // low-res pixel scene, scaled up with hard edges
   const g = c.getContext("2d"); g.imageSmoothingEnabled = false;
   const L = document.createElement("canvas"); L.width = w; L.height = h; const x = L.getContext("2d");
@@ -999,26 +1006,33 @@ function drawCardPitch(c, w, h, dist) {
   // ball and trail
   const by = Math.round(bot - (bot - top) * Math.min(1, dist / 105));
   for (let y = bot - 2; y > by + 3; y -= 4) { x.fillStyle = "rgba(255,255,255,.45)"; x.fillRect(cx, y, 1, 2); }
-  x.fillStyle = "#ffffff"; x.fillRect(cx - 1, by - 2, 3, 5); x.fillRect(cx - 2, by - 1, 5, 3); x.fillStyle = "#1b1b1b"; x.fillRect(cx, by - 1, 1, 1); x.fillRect(cx + 1, by + 1, 1, 1);
   g.drawImage(L, 0, 0, c.width, c.height);
-  return by * (c.height / h);
+  const s = c.width / w; drawBall(g, (cx + .5) * s, (by + .5) * s, cell || Math.round(s));
+  return by * s;
 }
 async function makeCard() {
   try { await document.fonts.load('48px "Press Start 2P"'); await document.fonts.load('40px "VT323"'); } catch {}
   const W = 1080, H = 1920, c = document.createElement("canvas"); c.width = W; c.height = H; const g = c.getContext("2d");
   const t = total(), dist = metres(t), practice = S.mode === "practice";
-  drawCardPitch(c, 270, 480, dist);
+  drawCardPitch(c, 270, 480, dist, 6);
   const P = '"Press Start 2P", "Courier New", monospace';
   const box = (x, y, w, h) => { g.fillStyle = "rgba(9,18,13,.9)"; g.fillRect(x, y, w, h); g.fillStyle = "#f4f1de"; g.fillRect(x, y - 8, w, 8); g.fillRect(x, y + h, w, 8); g.fillRect(x - 8, y, 8, h); g.fillRect(x + w, y, 8, h); };
   const text = (s, x, y, size, color, align = "center", maxW = 800) => { g.font = `${size}px ${P}`; while (size > 12 && g.measureText(s).width > maxW) { size -= 2; g.font = `${size}px ${P}`; } g.textAlign = align; g.textBaseline = "middle"; g.fillStyle = "rgba(0,0,0,.6)"; g.fillText(s, x + size / 8, y + size / 8); g.fillStyle = color; g.fillText(s, x, y); };
   box(120, 70, 840, 230);
   text("OLIMPICO", 540, 150, 76, "#f4f1de");
   text(practice ? "PRACTICE ROUND" : `NO.${puzzleNo(KEY)} · ${new Date(KEY + "T12:00:00").toLocaleDateString("en-US", { month: "short", day: "numeric" }).toUpperCase()}`, 540, 245, 30, "#a9bba3");
-  box(150, 760, 780, 470);
-  if (t >= 700) text("GOOOAL!", 540, 830, 54, "#ffcf33");
-  text(`${dist}M`, 540, t >= 700 ? 950 : 900, 130, "#ffcf33");
-  text(`${t} PTS · UPFIELD`, 540, t >= 700 ? 1060 : 1030, 32, "#f4f1de");
-  const sq = 86, gap = 14, row = 7 * sq + 6 * gap, sx = 540 - row / 2, sy = t >= 700 ? 1110 : 1100;
+  let me = null;
+  if (!practice && sb) { try { const rows = await withTimeout(fetchToday(), 4000); if (rows) TABLE = tableFrom(rows); } catch {} me = TABLE && TABLE.find(e => e.id === ME); }
+  const goal = t >= 700, y0 = goal ? 0 : -30;
+  box(150, 760, 780, me ? 600 : 470);
+  if (goal) text("GOOOAL!", 540, 830, 54, "#ffcf33");
+  text(`${dist}M`, 540, 950 + y0, 130, "#ffcf33");
+  text(`${t} PTS · UPFIELD`, 540, 1060 + y0, 32, "#f4f1de");
+  if (me) {
+    g.fillStyle = "rgba(244,241,222,.18)"; g.fillRect(200, 1250 + y0, 680, 4);
+    text(`RANK #${me.rank} OF ${TABLE.length}`, 540, 1310 + y0, 46, me.rank === 1 ? "#ffcf33" : "#4fd3ff");
+  }
+  const sq = 86, gap = 14, row = 7 * sq + 6 * gap, sx = 540 - row / 2, sy = 1120 + y0;
   S.results.forEach((r, i) => { g.fillStyle = CARD_HEX[r.tier]; g.fillRect(sx + i * (sq + gap), sy, sq, sq); g.fillStyle = "rgba(0,0,0,.25)"; g.fillRect(sx + i * (sq + gap), sy + sq - 10, sq, 10); });
   box(120, 1600, 840, 220);
   text("HOW FAR CAN YOU TAKE IT?", 540, 1665, 30, "#f4f1de");
