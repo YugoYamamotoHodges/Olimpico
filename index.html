@@ -8,7 +8,10 @@
 (function () {
   var NEW_HOST = "playolimpico.com";
   try {
-    if (location.hostname === "olimpico.netlify.app") {
+    /* Paused until about Nov 6: some wifi networks still remember the domain's first, pre-Netlify address and show a
+       certificate warning. Set MOVE_ON = true to start sending old-link visitors to playolimpico.com again. */
+    var MOVE_ON = false;
+    if (MOVE_ON && location.hostname === "olimpico.netlify.app") {
       var data = {}, n = 0;
       for (var i = 0; i < localStorage.length; i++) { var k = localStorage.key(i); if (k && k.indexOf("olimpico:") === 0) { data[k] = localStorage.getItem(k); n++; } }
       var tail = n ? "#move=" + encodeURIComponent(btoa(unescape(encodeURIComponent(JSON.stringify(data))))) : location.hash;
