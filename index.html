@@ -2,6 +2,34 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<script>
+/* Moving house: olimpico.netlify.app -> playolimpico.com. Browser storage belongs to one address, so carry each
+   player's streak, stats, name and table identity across in the link (after the #, which never reaches a server). */
+(function () {
+  var NEW_HOST = "playolimpico.com";
+  try {
+    if (location.hostname === "olimpico.netlify.app") {
+      var data = {}, n = 0;
+      for (var i = 0; i < localStorage.length; i++) { var k = localStorage.key(i); if (k && k.indexOf("olimpico:") === 0) { data[k] = localStorage.getItem(k); n++; } }
+      var tail = n ? "#move=" + encodeURIComponent(btoa(unescape(encodeURIComponent(JSON.stringify(data))))) : location.hash;
+      location.replace("https://" + NEW_HOST + "/" + tail);
+    } else if (location.hash.indexOf("#move=") === 0) {
+      var moved = JSON.parse(decodeURIComponent(escape(atob(decodeURIComponent(location.hash.slice(6))))));
+      Object.keys(moved).forEach(function (k) {
+        if (k.indexOf("olimpico:") !== 0) return;
+        var here = localStorage.getItem(k);
+        if (k === "olimpico:history" && here) { /* played on both addresses: keep every day */
+          var a = JSON.parse(here) || {}, b = JSON.parse(moved[k]) || {};
+          Object.keys(b).forEach(function (d) { if (a[d] === undefined) a[d] = b[d]; });
+          localStorage.setItem(k, JSON.stringify(a));
+        } else if (here === null) localStorage.setItem(k, moved[k]);
+      });
+      history.replaceState(null, "", location.pathname + location.search);
+    }
+  } catch (e) { /* if anything goes wrong the game still loads; the player just starts fresh */ }
+})();
+</script>
+
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Olímpico: the daily soccer game</title>
 <meta name="description" content="Seven soccer prompts a day, the same for everyone. Rare answers carry the ball further upfield, and 105 m is a goal. New prompts at midnight Eastern.">
@@ -13,15 +41,16 @@
 <meta property="og:site_name" content="Olímpico">
 <meta property="og:title" content="Olímpico: the daily soccer game where the obvious answer loses">
 <meta property="og:description" content="7 soccer prompts a day. Rare answers carry the ball further upfield. 105 m is a goal.">
-<meta property="og:url" content="https://olimpico.netlify.app/">
-<meta property="og:image" content="https://olimpico.netlify.app/og.png">
+<link rel="canonical" href="https://playolimpico.com/">
+<meta property="og:url" content="https://playolimpico.com/">
+<meta property="og:image" content="https://playolimpico.com/og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="Olímpico: a pixel-art football pitch with the game's title">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Olímpico: the daily soccer game">
 <meta name="twitter:description" content="7 soccer prompts a day. Rare answers carry the ball further upfield. 105 m is a goal.">
-<meta name="twitter:image" content="https://olimpico.netlify.app/og.png">
+<meta name="twitter:image" content="https://playolimpico.com/og.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=VT323&display=swap" rel="stylesheet">
@@ -1046,7 +1075,7 @@ async function makeCard() {
   S.results.forEach((r, i) => { g.fillStyle = CARD_HEX[r.tier]; g.fillRect(sx + i * (sq + gap), sy, sq, sq); g.fillStyle = "rgba(0,0,0,.25)"; g.fillRect(sx + i * (sq + gap), sy + sq - 10, sq, 10); });
   box(120, 1600, 840, 220);
   text("HOW FAR CAN YOU TAKE IT?", 540, 1665, 30, "#f4f1de");
-  text((location.host || "olimpico.netlify.app").replace(/^www\./, ""), 540, 1755, 40, "#ffcf33");
+  text((location.host || "playolimpico.com").replace(/^www\./, ""), 540, 1755, 40, "#ffcf33");
   return await new Promise(res => c.toBlob(res, "image/png"));
 }
 let cardFile = null;
