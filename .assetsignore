@@ -1,0 +1,8 @@
+# Repo files that should not be published as part of the website
+.git
+.gitignore
+.assetsignore
+wrangler.jsonc
+netlify.toml
+README.md
+node_modules

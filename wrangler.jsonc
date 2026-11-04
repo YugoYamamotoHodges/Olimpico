@@ -1,0 +1,12 @@
+// Cloudflare Workers settings for Olímpico.
+// The site is plain HTML at the root of this repo, so there is no Worker script:
+// Cloudflare just serves the files (static asset requests are free and unlimited).
+{
+  "name": "olimpico",
+  "compatibility_date": "2026-11-04",
+  "assets": {
+    "directory": "."
+  },
+  // Free preview links for non-main branches (like dev)
+  "preview_urls": true
+}
