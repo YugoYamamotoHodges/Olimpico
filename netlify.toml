@@ -1,0 +1,9 @@
+# Netlify settings for Olímpico (a static site: no build step).
+#
+# Every production deploy costs 15 Netlify credits (Free plan = 300/month).
+# This skips a deploy when a push only changes notes/config files that
+# players never see, so those pushes cost nothing.
+# (Exit 0 = skip the deploy, anything else = deploy as normal. A manual
+# "Retry deploy" of the same commit always goes through.)
+[build]
+  ignore = "[ \"$CACHED_COMMIT_REF\" != \"$COMMIT_REF\" ] && git diff --quiet \"$CACHED_COMMIT_REF\" \"$COMMIT_REF\" -- . ':(exclude)README.md' ':(exclude).gitignore' ':(exclude)netlify.toml' ':(exclude)wrangler.jsonc' ':(exclude).assetsignore'"
