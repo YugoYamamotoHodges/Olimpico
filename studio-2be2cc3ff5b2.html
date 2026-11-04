@@ -427,6 +427,7 @@ function makeDraft(id, q, hint, template, params, rows) {
 function draftToRow(d, extra = {}) {
   const answers = d.rows.map(r => [r.name, r.star ? 5 : r.tier, ...r.al]);
   const meta = { gamma: d.gamma, rows: d.rows.map(r => ({ n: r.name, q: r.qid, pv: r.pv, sl: r.sl, t: r.manual ? r.tier : null, s: !!r.star, a: r.article, v: r.v !== false, ap: r.apps ?? null })) };
+  if (d.plan) meta.plan = d.plan; if (d.auto) meta.auto = d.auto; /* autopilot's planned day/slot and notes */
   return { id: d.id, q: d.q, hint: d.hint, answers, template: d.template, params: d.params, meta, status: d.status, updated_at: new Date().toISOString(), ...extra };
 }
 function rowToDraft(row) {
@@ -435,7 +436,7 @@ function rowToDraft(row) {
   if (!(row.meta && row.meta.rows)) rows.forEach(r => { if (!r.star) r.manual = true; });
   const hasPv = rows.every(r => r.pv != null);
   if (!hasPv) rows.forEach(r => { if (r.pv == null) r.pv = Math.pow(10, 5 - Math.min(4, r.tier)); });
-  const d = { id: row.id, q: row.q, hint: row.hint || "", template: row.template, params: row.params, gamma: (row.meta && row.meta.gamma) || 1, rows, status: row.status, day: row.day, slot: row.slot };
+  const d = { id: row.id, q: row.q, hint: row.hint || "", template: row.template, params: row.params, gamma: (row.meta && row.meta.gamma) || 1, rows, status: row.status, day: row.day, slot: row.slot, plan: (row.meta && row.meta.plan) || null, auto: (row.meta && row.meta.auto) || null };
   tierRows(d.rows, d.gamma);
   return d;
 }
@@ -666,20 +667,45 @@ $("funBtn").addEventListener("click", async () => {
 });
 
 /* ---------- Drafts list ---------- */
+/* Drafts: the autopilot's planned drafts come first, grouped by the day they're planned for, in running order.
+   Review walks through them in that order (Approve or Cut opens the next one). */
+let queue = [];
+const fmtDay = k => new Date(k + "T12:00:00Z").toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
+async function openDraft(id) { const { data: full, error } = await sb.from("prompts").select("*").eq("id", id).single(); if (error) return alert(error.message); openEditor(rowToDraft(full)); }
+async function nextInQueue(afterId) {
+  const i = queue.indexOf(afterId), next = i >= 0 ? queue[i + 1] : null;
+  if (next) return openDraft(next);
+  go("drafts");
+}
 async function loadDrafts() {
   const list = $("draftList"); list.innerHTML = "<p class='dim'>Loading…</p>";
-  const { data, error } = await sb.from("prompts").select("id,q,status,answers,day,updated_at").eq("status", "draft").order("updated_at", { ascending: false });
+  const { data, error } = await sb.from("prompts").select("id,q,status,answers,day,updated_at,plan:meta->plan,known:meta->auto->known").eq("status", "draft").order("updated_at", { ascending: false });
   list.innerHTML = "";
   if (error) { list.append(el("p", "status err", error.message)); return; }
-  if (!data.length) { list.append(el("p", "dim", "No drafts. Generate some on the Generate tab.")); return; }
-  for (const r of data) {
+  if (!data.length) { list.append(el("p", "dim", "No drafts. The autopilot adds the next week's drafts every morning, or generate some on the Generate tab.")); return; }
+  const tomorrow = addDays(etToday(), 1);
+  const planned = data.filter(r => r.plan && r.plan.day >= tomorrow).sort((a, b) => a.plan.day.localeCompare(b.plan.day) || a.plan.slot - b.plan.slot);
+  const other = data.filter(r => !planned.includes(r));
+  queue = [...planned, ...other].map(r => r.id);
+  if (planned.length) {
+    const tip = el("p", "small dim", "Planned by the autopilot. Star 1–2 Olímpicos and approve; each keeps its planned day. Anything you haven't approved by about 9:30 pm the night before goes live with the suggested Olímpico. Cut a prompt and the autopilot replaces it.");
+    list.append(tip);
+  }
+  let lastDay = null;
+  const item = r => {
     const it = el("div", "item"); const left = el("div");
     const stars = (r.answers || []).filter(a => a[1] === 5).length;
-    left.append(el("div", "q", r.q), el("div", "meta", `${(r.answers || []).length} answers · ${stars ? stars + " Olímpico picked" : "no Olímpico yet"}`));
+    left.append(el("div", "q", r.q), el("div", "meta", `${(r.answers || []).length} answers${r.known != null ? ` · ${r.known} well known` : ""} · ${stars ? stars + " Olímpico picked" : "no Olímpico yet"}`));
     const b = el("button", "primary", "Review"); b.type = "button";
-    b.addEventListener("click", async () => { const { data: full, error: e2 } = await sb.from("prompts").select("*").eq("id", r.id).single(); if (e2) return alert(e2.message); openEditor(rowToDraft(full)); });
-    it.append(left, b); list.append(it);
+    b.addEventListener("click", () => openDraft(r.id));
+    it.append(left, b); return it;
+  };
+  for (const r of planned) {
+    if (r.plan.day !== lastDay) { lastDay = r.plan.day; const n = planned.filter(x => x.plan.day === lastDay).length; list.append(el("h3", "", `${fmtDay(lastDay)} · ${n} to review`)); }
+    list.append(item(r));
   }
+  if (planned.length && other.length) list.append(el("h3", "", "Other drafts"));
+  for (const r of other) list.append(item(r));
 }
 $("refreshDrafts").addEventListener("click", loadDrafts);
 
@@ -772,8 +798,18 @@ $("cutBtn").addEventListener("click", async () => {
     if (error) return setStatus("editStatus", error.message, "err");
     editing.status = "draft"; editing.day = null; setStatus("editStatus", "Removed from the schedule. It's back in Drafts.", "ok"); setTimeout(() => go("schedule"), 900); return;
   }
-  editing.status = "cut"; try { await saveDraft(editing); setStatus("editStatus", "Cut.", "ok"); go("drafts"); } catch (e) { editing.status = "draft"; setStatus("editStatus", e.message, "err"); } });
+  editing.status = "cut"; try { await saveDraft(editing); setStatus("editStatus", editing.plan ? "Cut. The autopilot will plan a replacement." : "Cut.", "ok"); setTimeout(() => nextInQueue(editing.id), 500); } catch (e) { editing.status = "draft"; setStatus("editStatus", e.message, "err"); } });
 
+/* the autopilot's planned day and slot, if that day is still ahead and the slot is still free */
+async function plannedSlot(d) {
+  if (!d.plan || !d.plan.day || d.plan.day <= etToday()) return null;
+  const { data, error } = await sb.from("prompts").select("id,slot").eq("status", "approved").eq("day", d.plan.day);
+  if (error) throw error;
+  const taken = new Set(data.filter(r => r.id !== d.id).map(r => r.slot));
+  if (taken.size >= 7) return null;
+  let slot = d.plan.slot; if (taken.has(slot)) { slot = 0; while (taken.has(slot)) slot++; }
+  return { day: d.plan.day, slot };
+}
 /* next open slot from tomorrow on, counting the game file's built-in prompts */
 async function nextSlot() {
   const tomorrow = addDays(etToday(), 1);
@@ -797,12 +833,12 @@ $("approveBtn").addEventListener("click", async () => {
   const keys = new Map(); for (const r of d.rows) for (const n of [r.name, ...r.al]) { const k = norm(n); if (keys.has(k) && keys.get(k) !== r) return setStatus("editStatus", `"${n}" points to two answers. Remove it from one of them.`, "err"); keys.set(k, r); }
   $("approveBtn").disabled = true; setStatus("editStatus", "Scheduling…");
   try {
-    const { day, slot } = await nextSlot();
+    const { day, slot } = await plannedSlot(d) || await nextSlot();
     d.status = "approved";
     const { error } = await sb.from("prompts").upsert(draftToRow(d, { day, slot }));
     if (error) { d.status = "draft"; throw error; }
     setStatus("editStatus", `Approved. Goes live ${day}.`, "ok");
-    setTimeout(() => go("drafts"), 900);
+    setTimeout(() => nextInQueue(d.id), 700);
   } catch (e) { setStatus("editStatus", e.message, "err"); }
   $("approveBtn").disabled = false;
 });
@@ -812,6 +848,7 @@ async function loadSchedule() {
   const box = $("schedList"); box.innerHTML = "<p class='dim'>Loading…</p>";
   const today = etToday();
   const { data, error } = await sb.from("prompts").select("id,q,day,slot,template").eq("status", "approved").gte("day", today).order("day").order("slot");
+  const { data: drafts } = await sb.from("prompts").select("id,q,plan:meta->plan").eq("status", "draft").not("meta->plan", "is", null);
   box.innerHTML = "";
   if (error) { box.append(el("p", "status err", error.message)); return; }
   for (let i = 0; i < 21; i++) {
@@ -819,8 +856,9 @@ async function loadSchedule() {
     const db = data.filter(r => r.day === day), dbIds = new Set(db.map(r => r.id));
     const builtin = builtinIds(day).filter(id => !dbIds.has(id)).map(id => ({ id, q: (POOL.find(p => p.id === id) || {}).q || id, builtin: true }));
     const all = [...db, ...builtin], n = all.length;
-    const row = el("div", "day" + (n < 7 ? " short" : ""));
-    const left = el("div"); left.append(el("b", "", day), el("div", "small dim", `${Math.min(n, 7)}/7${i === 0 ? " · today" : ""}`));
+    const planned = (drafts || []).filter(r => r.plan && r.plan.day === day).sort((a, b) => a.plan.slot - b.plan.slot);
+    const row = el("div", "day" + (n + planned.length < 7 ? " short" : ""));
+    const left = el("div"); left.append(el("b", "", day), el("div", "small dim", `${Math.min(n, 7)}/7${planned.length ? ` + ${planned.length} to review` : ""}${i === 0 ? " · today" : ""}`));
     const right = el("div", "small");
     for (const p of all) {
       const line = el("div", "", "• " + p.q);
@@ -831,7 +869,8 @@ async function loadSchedule() {
       if (!p.builtin && i > 0) { const u = el("button", "danger", "Unschedule"); u.type = "button"; u.style.marginLeft = "8px"; u.style.padding = "1px 6px"; u.addEventListener("click", async () => { const { error: e } = await sb.from("prompts").update({ status: "draft", day: null, slot: null }).eq("id", p.id); if (e) alert(e.message); loadSchedule(); }); line.append(u); }
       right.append(line);
     }
-    if (!n) right.append(el("div", "dim", "Nothing scheduled."));
+    for (const p of planned) { const line = el("div", "dim", "◦ " + p.q + " (draft) "); const rv = el("button", "", "Review"); rv.type = "button"; rv.style.padding = "1px 6px"; rv.addEventListener("click", () => openDraft(p.id)); line.append(rv); right.append(line); }
+    if (!n && !planned.length) right.append(el("div", "dim", "Nothing scheduled."));
     row.append(left, right); box.append(row);
   }
 }

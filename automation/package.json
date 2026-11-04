@@ -1,0 +1,13 @@
+{
+  "name": "olimpico-autopilot",
+  "private": true,
+  "type": "module",
+  "description": "Keeps a week of Olímpico prompts planned for review",
+  "scripts": {
+    "fill": "node fill.mjs",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.58.0"
+  }
+}

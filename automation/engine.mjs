@@ -1,0 +1,234 @@
+/* Olímpico prompt engine (Node version of the Prompt Studio's Wikidata builder).
+   Builds a prompt's full answer list from Wikidata, estimates how well-known each answer is
+   from Wikipedia page views, and sets rarity tiers the same way the Studio does. */
+
+const WDQS = "https://query.wikidata.org/sparql";
+const WDAPI = "https://www.wikidata.org/w/api.php";
+const PV = "https://wikimedia.org/api/rest_v1/metrics/pageviews/per-article/en.wikipedia/all-access/user/";
+/* Wikimedia asks automated clients to identify themselves */
+const UA = "OlimpicoPromptBot/1.0 (https://playolimpico.com; daily soccer trivia prompt builder)";
+const HEADERS = { "User-Agent": UA, "Api-User-Agent": UA };
+
+export const sleep = ms => new Promise(r => setTimeout(r, ms));
+let logFn = (...a) => console.log(...a);
+export function setLogger(f) { logFn = f; }
+const log = (...a) => logFn(...a);
+
+/* ---------- name matching (same rules as the game and Studio) ---------- */
+const STRIP = new Set(["fc", "afc", "cf", "sc", "the", "vs", "v", "versus"]);
+export function norm(s) {
+  let t = String(s).toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/&/g, " and ").replace(/['’`.]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+  const parts = t.split(" ").filter(Boolean);
+  const kept = parts.filter(w => !STRIP.has(w));
+  return (kept.length ? kept : parts).join(" ");
+}
+
+/* ---------- Wikidata ---------- */
+export async function sparql(q) {
+  const url = WDQS + "?format=json&query=" + encodeURIComponent(q);
+  let last = "";
+  for (let attempt = 0; attempt < 4; attempt++) {
+    try {
+      const r = url.length > 6000
+        ? await fetch(WDQS, { method: "POST", headers: { ...HEADERS, Accept: "application/sparql-results+json", "Content-Type": "application/x-www-form-urlencoded" }, body: "format=json&query=" + encodeURIComponent(q), signal: AbortSignal.timeout(70000) })
+        : await fetch(url, { headers: { ...HEADERS, Accept: "application/sparql-results+json" }, signal: AbortSignal.timeout(70000) });
+      if (r.ok) return (await r.json()).results.bindings;
+      last = "HTTP " + r.status;
+      if (r.status === 429) { await sleep(+(r.headers.get("retry-after") || 10) * 1000); continue; }
+      if (r.status >= 500) { await sleep(5000 * (attempt + 1)); continue; }
+      throw new Error("Wikidata query failed (" + r.status + ")");
+    } catch (e) {
+      if (/query failed/.test(e.message)) throw e;
+      last = e.name === "TimeoutError" ? "timeout" : e.message;
+      if (last === "timeout") throw new Error("Wikidata ran out of time on this query");
+      await sleep(4000);
+    }
+  }
+  throw new Error("Wikidata busy (" + last + ")");
+}
+const entityCache = {};
+export async function searchEntity(text) {
+  const url = `${WDAPI}?action=wbsearchentities&search=${encodeURIComponent(text)}&language=en&type=item&limit=8&format=json`;
+  const r = await fetch(url, { headers: HEADERS, signal: AbortSignal.timeout(20000) }); if (!r.ok) throw new Error("Wikidata search failed (" + r.status + ")");
+  return ((await r.json()).search || []).map(s => ({ id: s.id, label: s.label, desc: s.description || "" }));
+}
+/* find an item by name; `want` is a pattern its Wikidata description must match */
+export async function findEntity(name, want, avoid = /$^/) {
+  const key = name + "|" + want + "|" + avoid;
+  if (key in entityCache) return entityCache[key];
+  const res = await searchEntity(name);
+  const hit = res.find(r => want.test(r.desc) && !avoid.test(r.desc + " " + r.label)) || null;
+  entityCache[key] = hit ? { id: hit.id, label: cleanLabel(hit.label) } : null;
+  return entityCache[key];
+}
+const NOT_MEN_FIRST_TEAM = /women|female|youth|reserve|under-\d|season|academy|basketball|futsal|handball|volleyball|rugby|ice hockey/i;
+export const findClub = name => findEntity(name, /(football|soccer) (club|team)|football club/i, NOT_MEN_FIRST_TEAM).then(h => h && { ...h, label: displayClub(h.label) });
+function displayClub(l) { return l.replace(/\s+(F\.C\.|A\.F\.C\.|FC|CF|AFC)$/, "").replace(/^FC\s+(?=Barcelona|Bayern|Porto)/, "").replace(/^AFC\s+/, ""); }
+
+function query(cond, apps = [], withPos = false) {
+  const sel = apps.map(n => `(MAX(?apps${n}) AS ?a${n}) (SUM(IF(BOUND(?apps${n}), 0, 1)) AS ?u${n})`).join(" ") + (withPos ? ' (GROUP_CONCAT(DISTINCT ?posv; separator=" ") AS ?poss)' : "");
+  const opt = apps.map(n => `OPTIONAL { ?st${n} pq:P1350 ?apps${n} }`).join("\n  ");
+  return `SELECT ?item ?label ?sl ?article (GROUP_CONCAT(DISTINCT ?alt; separator="|") AS ?alts) ${sel} WHERE {
+  ${cond}
+  ${opt}
+  ?item rdfs:label ?label . FILTER(LANG(?label) = "en")
+  ?item wikibase:sitelinks ?sl .
+  ?article schema:about ?item ; schema:isPartOf <https://en.wikipedia.org/> .
+  OPTIONAL { ?item skos:altLabel ?alt . FILTER(LANG(?alt) = "en") }
+} GROUP BY ?item ?label ?sl ?article LIMIT 4000`;
+}
+export function cleanLabel(s) { return s.replace(/\s*\(.*?\)\s*$/, "").replace(/\s+(A\.F\.C\.|F\.C\.|AFC|FC)$/, "").trim(); }
+
+/* yearly English Wikipedia page views for each answer: the measure of how well known it is */
+async function fetchViews(rows) {
+  const now = new Date(), end = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 0)), start = new Date(Date.UTC(end.getUTCFullYear() - 1, end.getUTCMonth() + 1, 1));
+  const f = d => d.toISOString().slice(0, 10).replace(/-/g, "") + "00";
+  let i = 0;
+  const worker = async () => {
+    while (i < rows.length) {
+      const r = rows[i++];
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          const title = r.article.split("/wiki/")[1];
+          const res = await fetch(`${PV}${title}/monthly/${f(start)}/${f(end)}`, { headers: HEADERS, signal: AbortSignal.timeout(20000) });
+          if (res.status === 429) { await sleep(3000); continue; }
+          if (res.ok) { const j = await res.json(); r.pv = (j.items || []).reduce((s, x) => s + x.views, 0); }
+          else if (res.status === 404) r.pv = 0;
+          break;
+        } catch { await sleep(1000); }
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: 8 }, worker));
+}
+
+/* ---------- query building blocks (same as the Studio) ---------- */
+export const PLAYER = "wd:Q937857";
+export function has(prop, val, n) { return `?item p:${prop} ?st${n} . ?st${n} ps:${prop} ${val} . FILTER NOT EXISTS { ?st${n} wikibase:rank wikibase:DeprecatedRank }`; }
+export const IS_PLAYER = has("P106", PLAYER, 0);
+export const NOT_WOMEN = "FILTER NOT EXISTS { ?item wdt:P21 wd:Q6581072 }";
+export const POSITIONS = { Q201330: "goalkeeper", Q336286: "defender", Q193592: "midfielder", Q280658: "forward" };
+const POS_TRIPLE = "?item p:P413 ?stp . ?stp ps:P413 ?posv . FILTER NOT EXISTS { ?stp wikibase:rank wikibase:DeprecatedRank }";
+const posCache = {}, seniorCache = {}, mgrCache = {};
+async function positionSet(pos) {
+  if (!posCache[pos]) posCache[pos] = new Set((await sparql(`SELECT ?p WHERE { ?p wdt:P279* wd:${pos} }`)).map(x => x.p.value.split("/").pop()));
+  return posCache[pos];
+}
+async function resolveSenior(cond) {
+  for (const [tok, country, n] of [...cond.matchAll(/__SENIOR_NT_(Q\d+)_(\d+)__/g)]) {
+    if (!seniorCache[country]) {
+      const teams = await sparql(`SELECT ?nt ?l WHERE { ?nt wdt:P31 wd:Q135408445 ; wdt:P1532 wd:${country} . OPTIONAL { ?nt rdfs:label ?l . FILTER(LANG(?l) = "en") } }`);
+      seniorCache[country] = teams.filter(x => !/under-|U-?\d\d|youth|olympic|amateur| B team/i.test(x.l ? x.l.value : "")).map(x => "wd:" + x.nt.value.split("/").pop());
+    }
+    const ids = seniorCache[country];
+    if (!ids.length) throw new Error(`no senior national team on Wikidata for ${country}`);
+    cond = cond.replace(tok, `VALUES ?nt${n} { ${ids.join(" ")} }\n  ?item p:P54 ?st${n} . ?st${n} ps:P54 ?nt${n} . FILTER NOT EXISTS { ?st${n} wikibase:rank wikibase:DeprecatedRank }`);
+  }
+  return cond;
+}
+async function resolveManagers(cond) {
+  const m = cond.match(/__MANAGERS_(Q\d+)__/); if (!m) return cond;
+  const club = m[1];
+  if (!mgrCache[club]) {
+    let titles = [];
+    try {
+      const e = await fetch(`${WDAPI}?action=wbgetentities&ids=${club}&props=sitelinks&sitefilter=enwiki&format=json`, { headers: HEADERS, signal: AbortSignal.timeout(20000) }).then(r => r.json());
+      const page = e.entities[club].sitelinks.enwiki.title;
+      let cont = "";
+      do {
+        const r = await fetch(`https://en.wikipedia.org/w/api.php?action=query&list=categorymembers&cmtitle=${encodeURIComponent("Category:" + page + " managers")}&cmnamespace=0&cmlimit=500&format=json${cont}`, { headers: HEADERS, signal: AbortSignal.timeout(20000) }).then(r => r.json());
+        titles.push(...((r.query && r.query.categorymembers) || []).map(x => x.title).filter(x => !/^List of /.test(x)));
+        cont = r.continue ? "&cmcontinue=" + encodeURIComponent(r.continue.cmcontinue) : "";
+      } while (cont);
+    } catch { /* fall back to the club's Wikidata head coaches */ }
+    mgrCache[club] = titles;
+  }
+  const titles = mgrCache[club];
+  const sub = titles.length
+    ? `VALUES ?title { ${titles.map(x => JSON.stringify(x) + "@en").join(" ")} }\n  ?article schema:name ?title .`
+    : `wd:${club} p:P286 ?stm . ?stm ps:P286 ?item . FILTER NOT EXISTS { ?stm wikibase:rank wikibase:DeprecatedRank }`;
+  return cond.replace(m[0], sub);
+}
+
+/* ---------- building an answer list ---------- */
+export async function buildRows(cond, apps = []) {
+  const posTok = cond.match(/__POS_(Q\d+)__/), posSet = posTok ? await positionSet(posTok[1]) : null;
+  if (posTok) cond = cond.replace(posTok[0], POS_TRIPLE);
+  let b;
+  if (cond.startsWith("__CORE__")) {
+    const [core, post = ""] = cond.slice(8).split("__POST__");
+    const ids = [...new Set((await sparql(`SELECT DISTINCT ?item WHERE {\n  ${core}\n} LIMIT 6000`)).map(x => "wd:" + x.item.value.split("/").pop()))];
+    b = [];
+    for (let i = 0; i < ids.length; i += 250) b.push(...await sparql(query(`VALUES ?item { ${ids.slice(i, i + 250).join(" ")} }\n  ${post}`, apps)));
+  } else b = await sparql(query(await resolveManagers(await resolveSenior(cond)), apps, !!posTok));
+  if (posSet) b = b.filter(x => (x.poss ? x.poss.value : "").split(" ").some(u => posSet.has(u.split("/").pop())));
+  const seen = new Set(), rows = [];
+  for (const x of b) {
+    const qid = x.item.value.split("/").pop(); if (seen.has(qid)) continue; seen.add(qid);
+    const name = cleanLabel(x.label.value);
+    if (/^Q\d+$/.test(name)) continue;
+    let verified = true, appsShown = null;
+    for (const n of apps) {
+      const am = x["a" + n] ? +x["a" + n].value : null, unknown = x["u" + n] ? +x["u" + n].value > 0 : true;
+      if (am === 0 && !unknown) { verified = null; break; }
+      if (!(am > 0)) verified = false;
+      appsShown = appsShown == null ? am : Math.min(appsShown, am ?? appsShown);
+    }
+    if (verified === null) continue;
+    rows.push({ name, qid, sl: +x.sl.value, article: x.article.value, alts: (x.alts ? x.alts.value.split("|") : []).map(cleanLabel), pv: null, v: apps.length ? verified : true, apps: appsShown });
+  }
+  if (rows.length) await fetchViews(rows);
+  for (const r of rows) if (r.pv == null) r.pv = 30 * r.sl * r.sl;
+  buildAliases(rows);
+  return rows;
+}
+function buildAliases(rows) {
+  const owners = new Map();
+  const claim = (k, r) => { if (!k) return; const s = owners.get(k) || new Set(); s.add(r); owners.set(k, s); };
+  for (const r of rows) {
+    r.cand = new Set();
+    for (const a of r.alts) { const k = norm(a); if (k && k.length >= 3 && k !== norm(r.name)) r.cand.add(a); }
+    const toks = norm(r.name).split(" ");
+    if (toks.length > 1 && toks[toks.length - 1].length >= 4) r.cand.add(toks[toks.length - 1]);
+    claim(norm(r.name), r); for (const a of r.cand) claim(norm(a), r);
+  }
+  for (const r of rows) r.al = [...r.cand].filter(a => owners.get(norm(a)).size === 1 && !(owners.get(norm(a)).has(r) && rows.some(o => o !== r && norm(o.name) === norm(a)))).slice(0, 8);
+  for (const r of rows) { delete r.cand; delete r.alts; }
+}
+/* rarity: share proportional to views^gamma; tiers by cumulative share (identical to the Studio) */
+export function tierRows(rows, gamma = 1) {
+  const w = rows.map(r => Math.pow(Math.max(1, r.pv), gamma)), sum = w.reduce((a, b) => a + b, 0) || 1;
+  rows.forEach((r, i) => { r.share = w[i] / sum; });
+  const sorted = rows.slice().sort((a, b) => b.share - a.share);
+  let c = 0;
+  for (const r of sorted) { r.auto = c < .5 ? 1 : c < .75 ? 2 : c < .9 ? 3 : 4; c += r.share; }
+  for (const r of rows) if (!r.manual) r.tier = r.auto;
+}
+/* the Studio's "Suggested Olímpico picks": rare-tier answers that are still the best known of the rare ones */
+export function suggestions(rows) {
+  return rows.filter(r => r.auto === 4 && !r.star && r.v !== false).sort((a, b) => b.pv - a.pv).slice(0, 8);
+}
+
+/* ---------- difficulty ---------- */
+/* An answer counts as "well known" with this many English Wikipedia views over the last year
+   (about 140 a day: Tim Howard, Kasey Keller or Real Oviedo clear it; most "born in Lagos" answers don't).
+   A prompt is fair when plenty of its answers are well known. */
+export const KNOWN_PV = 50000;
+export function difficulty(rows) {
+  const known = rows.filter(r => r.pv >= KNOWN_PV).length;
+  const top = rows.slice().sort((a, b) => b.pv - a.pv);
+  return { total: rows.length, known, top5: top.slice(0, 5).map(r => r.name) };
+}
+
+/* ---------- Studio-compatible database row ---------- */
+export function toDbRow({ id, q, hint, template, params, rows, status = "draft", extraMeta = {}, day = null, slot = null }) {
+  tierRows(rows, 1);
+  const answers = rows.map(r => [r.name, r.star ? 5 : r.tier, ...r.al]);
+  const meta = { gamma: 1, rows: rows.map(r => ({ n: r.name, q: r.qid, pv: r.pv, sl: r.sl, t: r.manual ? r.tier : null, s: !!r.star, a: r.article, v: r.v !== false, ap: r.apps ?? null })), ...extraMeta };
+  return { id, q, hint, answers, template, params, meta, status, day, slot, updated_at: new Date().toISOString() };
+}
+/* rebuild in-memory rows from a stored database row (for picking a fallback Olímpico) */
+export function rowsFromDb(row) {
+  const m = row.meta && row.meta.rows ? Object.fromEntries(row.meta.rows.map(x => [x.n, x])) : {};
+  return (row.answers || []).map(([n, t, ...al]) => { const x = m[n] || {}; return { name: n, qid: x.q || null, pv: x.pv ?? Math.pow(10, 5 - Math.min(4, t)), sl: x.sl || 0, article: x.a || "", al, star: t === 5 || !!x.s, manual: x.t != null, tier: x.t != null ? x.t : (t === 5 ? 4 : t), v: x.v !== false, apps: x.ap ?? null }; });
+}

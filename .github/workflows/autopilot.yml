@@ -1,0 +1,63 @@
+# Olímpico prompt autopilot: keeps the next 7 days of prompts planned as drafts for review.
+# Morning run plans; night run also approves tomorrow's unreviewed drafts so the game never repeats.
+# Run it by hand any time: Actions tab → Prompt autopilot → Run workflow.
+name: Prompt autopilot
+
+on:
+  schedule:
+    - cron: "0 14 * * *"    # ~9:00 am Eastern: plan the week
+    - cron: "30 2 * * *"    # ~9:30 pm Eastern: plan + approve tomorrow's leftovers
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "plan = only add drafts · night = also approve tomorrow's unreviewed drafts"
+        type: choice
+        options: [plan, night]
+        default: plan
+      dry_run:
+        description: "Dry run (build and report, save nothing)"
+        type: boolean
+        default: false
+      days_ahead:
+        description: "How many days ahead to keep planned"
+        default: "7"
+
+concurrency:
+  group: autopilot
+  cancel-in-progress: false
+
+jobs:
+  fill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        working-directory: automation
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: automation/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm test
+      # remembers prompt ideas that were too obscure, so they aren't rebuilt every day
+      - uses: actions/cache/restore@v4
+        with:
+          path: automation/state
+          key: autopilot-state-${{ github.run_id }}
+          restore-keys: autopilot-state-
+      - name: Fill the schedule
+        run: node fill.mjs
+        env:
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          MODE: ${{ github.event_name == 'schedule' && (github.event.schedule == '30 2 * * *' && 'night' || 'plan') || inputs.mode || 'plan' }}
+          DRY_RUN: ${{ inputs.dry_run && '1' || '' }}
+          DAYS_AHEAD: ${{ inputs.days_ahead || '7' }}
+          AUTO_APPROVE: ${{ vars.AUTO_APPROVE || 'true' }}
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: automation/state
+          key: autopilot-state-${{ github.run_id }}
