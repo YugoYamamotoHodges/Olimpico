@@ -248,7 +248,8 @@ const puzzleNo = k => Math.floor((keyToUTC(k) - LAUNCH) / 864e5) + 1;
 const etToday = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
 const addDays = (k, n) => utcToKey(keyToUTC(k) + n * 864e5);
 /* how many built-in (file) prompts a day already has, without wrapping */
-function builtinIds(key) { const s = (puzzleNo(key) - 1) * 7, out = []; for (let k = 0; k < 7; k++) { const i = s + k; if (i >= 0 && i < ORDER.length) out.push(ORDER[i]); } return out; }
+/* The game no longer carries built-in prompts (every prompt comes from the database), so nothing outside the database fills a day. */
+function builtinIds(key) { return []; }
 const STRIP = new Set(["fc", "afc", "cf", "sc", "the", "vs", "v", "versus"]);
 function norm(s) { let t = String(s).toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/&/g, " and ").replace(/['’`.]/g, "").replace(/[^a-z0-9]+/g, " ").trim(); const parts = t.split(" ").filter(Boolean); const kept = parts.filter(w => !STRIP.has(w)); return (kept.length ? kept : parts).join(" "); }
 const $ = id => document.getElementById(id);
@@ -825,7 +826,7 @@ async function loadSchedule() {
         ed.addEventListener("click", async () => { const { data: full, error: e } = await sb.from("prompts").select("*").eq("id", p.id).single(); if (e) return alert(e.message); openEditor(rowToDraft(full)); });
         line.append(ed); }
       else { line.append(el("span", "small dim", "  (run Setup → Import to edit)")); }
-      if (!p.builtin && p.template !== "builtin" && i > 0) { const u = el("button", "danger", "Unschedule"); u.type = "button"; u.style.marginLeft = "8px"; u.style.padding = "1px 6px"; u.addEventListener("click", async () => { const { error: e } = await sb.from("prompts").update({ status: "draft", day: null, slot: null }).eq("id", p.id); if (e) alert(e.message); loadSchedule(); }); line.append(u); }
+      if (!p.builtin && i > 0) { const u = el("button", "danger", "Unschedule"); u.type = "button"; u.style.marginLeft = "8px"; u.style.padding = "1px 6px"; u.addEventListener("click", async () => { const { error: e } = await sb.from("prompts").update({ status: "draft", day: null, slot: null }).eq("id", p.id); if (e) alert(e.message); loadSchedule(); }); line.append(u); }
       right.append(line);
     }
     if (!n) right.append(el("div", "dim", "Nothing scheduled."));
