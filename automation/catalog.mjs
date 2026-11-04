@@ -58,7 +58,8 @@ const bday = (m, d) => `?item wdt:P54 ?ntx . ?ntx wdt:P31 wd:Q135408445 .\n  ?it
 const bornIn = city => `?item wdt:P19 ?pob . ?pob wdt:P131* wd:${city} . ${FOOTBALLER}`;
 const ukClubWord = w => `?item wdt:P31 wd:Q476028 ; wdt:P17 wd:Q145 ; rdfs:label ?cl . FILTER(LANG(?cl) = "en" && CONTAINS(?cl, "${w}") && !REGEX(?cl, "Women|Ladies|L\\\\.F\\\\.C|W\\\\.F\\\\.C|Reserves|U2[0-9]|U1[0-9]|Academy|Girls"))`;
 const anyClubWord = (w, n) => `?item wdt:P31 wd:Q476028 ; rdfs:label ?cl . FILTER(LANG(?cl) = "en" && REGEX(?cl, "${w}") && !REGEX(?cl, "Women|Ladies|Femen|Reserves|U2[0-9]|U1[0-9]|U-?2[0-3]|Academy|Girls| B$| II$"))\n  ${fame(n)}`;
-const groundWord = w => `?tm wdt:P115 ?item ; wdt:P641 wd:Q2736 . ?item wdt:P17 wd:Q145 ; rdfs:label ?gl . FILTER(LANG(?gl) = "en" && CONTAINS(?gl, "${w}"))`;
+/* p:P115/ps:P115 reads every home-ground statement, so former grounds (White Hart Lane, Highbury) count too */
+const groundWord = w => `?tm p:P115/ps:P115 ?item ; wdt:P641 wd:Q2736 . ?item wdt:P17 wd:Q145 ; rdfs:label ?gl . FILTER(LANG(?gl) = "en" && CONTAINS(?gl, "${w}"))`;
 const job = q => `${FOOTBALLER}\n  ?item wdt:P106 wd:${q} .`;
 const tall = (op, m) => `${FOOTBALLER}\n  ?item p:P2048/psn:P2048/wikibase:quantityAmount ?ht . FILTER(?ht ${op} ${m})`;
 
@@ -101,11 +102,11 @@ const FUN = {
   "club-sporting": { kind: "clubword", q: "Name a club with “Sporting” in its name", hint: "Any country, any level.", core: anyClubWord("Sporting", 8), post: "" },
   "club-dynamo": { kind: "clubword", q: "Name a club with “Dynamo” or “Dinamo” in its name", hint: "Any country. Either spelling counts.", core: anyClubWord("D[iy]namo", 8), post: "" },
   "club-olympique": { kind: "clubword", q: "Name a club with “Olympique” or “Olympiacos” in its name", hint: "Any country.", core: anyClubWord("Olympi(que|acos|akos)", 6), post: "" },
-  "ground-park": { kind: "groundword", q: "Name a British football ground with “Park” in its name", hint: "Grounds in the UK used by a football club. Villa Park is a start.", core: groundWord("Park"), post: "" },
+  "ground-park": { kind: "groundword", q: "Name a British football ground with “Park” in its name", hint: "Grounds in the UK used by a football club, past or present. Villa Park is a start.", core: groundWord("Park"), post: "" },
   "ground-road": { kind: "groundword", q: "Name a British football ground with “Road” in its name", hint: "Grounds in the UK used by a football club.", core: groundWord("Road"), post: "" },
-  "ground-lane": { kind: "groundword", q: "Name a British football ground with “Lane” in its name", hint: "Grounds in the UK used by a football club, past or present.", core: groundWord("Lane"), post: "", min: 6, minKnown: 4 },
+  "ground-lane": { kind: "groundword", q: "Name a British football ground with “Lane” in its name", hint: "Grounds in the UK used by a football club, past or present.", core: groundWord("Lane"), post: "", min: 6, minKnown: 5 },
   "club-old": { kind: "history", q: "Name a football club founded before 1880", hint: "Any country. Founding year as listed on Wikidata.", core: `?item wdt:P31 wd:Q476028 ; wdt:P571 ?inc . FILTER(YEAR(?inc) < 1880)\n  ${fame(10)}`, post: "" },
-  "stadium-70k": { kind: "ground", q: "Name a football stadium that holds 70,000 or more", hint: "Grounds used by football teams. Capacity as listed on Wikidata.", core: `?tm wdt:P115 ?item ; wdt:P641 wd:Q2736 . ?item wdt:P1083 ?cap . FILTER(?cap >= 70000)`, post: "" },
+  "stadium-70k": { kind: "ground", q: "Name a football stadium that holds 70,000 or more", hint: "Grounds used by football teams. Capacity as listed on Wikidata.", core: `?tm p:P115/ps:P115 ?item ; wdt:P641 wd:Q2736 . ?item wdt:P1083 ?cap . FILTER(?cap >= 70000)`, post: "" },
 };
 
 /* ---------- the catalog ---------- */
