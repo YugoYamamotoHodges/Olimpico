@@ -303,7 +303,7 @@ async function sparql(q) {
       if (Date.now() - t0 > 45000) throw new Error("Wikidata ran out of time on this query (it's too big). Try a narrower prompt.");
       await sleep(3000); continue; /* brief network blip: try once more */
     }
-    if (r.ok) return (await r.json()).results.bindings;
+    if (r.ok) { try { return (await r.json()).results.bindings; } catch (e) { /* Wikidata cut the answer off mid-stream (usually a timeout) */ if (Date.now() - t0 > 45000) throw new Error("Wikidata ran out of time on this query (it's too big). Try a narrower prompt."); await sleep(3000); continue; } }
     if (r.status === 429 || r.status >= 500) { await sleep(3000); continue; }
     throw new Error("Wikidata query failed (" + r.status + ")");
   }
@@ -333,7 +333,7 @@ function query(cond, apps = [], withPos = false) {
   OPTIONAL { ?item skos:altLabel ?alt . FILTER(LANG(?alt) = "en") }
 } GROUP BY ?item ?label ?sl ?article LIMIT 4000`;
 }
-function cleanLabel(s) { return s.replace(/\s*\(.*?\)\s*$/, "").trim(); }
+function cleanLabel(s) { return s.replace(/\s*\(.*?\)\s*$/, "").replace(/\s+(A\.F\.C\.|F\.C\.|AFC|FC)$/, "").trim(); }
 
 async function fetchViews(rows, onProgress) {
   const now = new Date(), end = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 0)), start = new Date(Date.UTC(end.getUTCFullYear() - 1, end.getUTCMonth() + 1, 1));
@@ -360,10 +360,11 @@ async function buildRows(cond, usePv, apps = []) {
   let b;
   if (cond.startsWith("__CORE__")) {
     /* fun prompts: find the matching items with a lean query first, then fetch names and articles in batches */
-    const ids = [...new Set((await sparql(`SELECT DISTINCT ?item WHERE {\n  ${cond.slice(8)}\n} LIMIT 4000`)).map(x => "wd:" + x.item.value.split("/").pop()))];
-    log(`  ${ids.length} matches on Wikidata`);
+    const [core, post = ""] = cond.slice(8).split("__POST__");
+    const ids = [...new Set((await sparql(`SELECT DISTINCT ?item WHERE {\n  ${core}\n} LIMIT 6000`)).map(x => "wd:" + x.item.value.split("/").pop()))];
+    log(`  ${ids.length} candidates on Wikidata`);
     b = [];
-    for (let i = 0; i < ids.length; i += 400) b.push(...await sparql(query(`VALUES ?item { ${ids.slice(i, i + 400).join(" ")} }`, apps)));
+    for (let i = 0; i < ids.length; i += 250) b.push(...await sparql(query(`VALUES ?item { ${ids.slice(i, i + 250).join(" ")} }\n  ${post}`, apps)));
   } else b = await sparql(query(await resolveManagers(await resolveSenior(cond)), apps, !!posTok));
   if (posSet) b = b.filter(x => (x.poss ? x.poss.value : "").split(" ").some(u => posSet.has(u.split("/").pop())));
   let dropped = 0;
@@ -508,48 +509,50 @@ async function resolveSenior(cond) {
 }
 /* ---------- Fun prompts: creative ideas, still built from Wikidata so every answer is checked ---------- */
 const MEN = "FILTER NOT EXISTS { ?item wdt:P21 wd:Q6581072 }";
-const FOOTBALLER = `?item wdt:P106 wd:Q937857 . ${MEN}`;
+const FOOTBALLER = "?item wdt:P106 wd:Q937857 .";
 const INTL = `?item wdt:P54 ?ntx . ?ntx wdt:P31 wd:Q135408445 . ${MEN}`; /* has played for a men's senior national team */
 const fame = n => `?item wikibase:sitelinks ?slx . FILTER(?slx >= ${n})`;
-const bday = (m, d) => `${INTL}\n  ?item wdt:P569 ?dob . FILTER(MONTH(?dob) = ${m} && DAY(?dob) = ${d})`;
-const bornIn = city => `${INTL}\n  ?item wdt:P19 ?pob . ?pob wdt:P131* wd:${city} .`;
+/* day-precision dates only: Wikidata stores "born 1987, day unknown" as 1 January, which would flood New Year's Day */
+const bday = (m, d) => `?item wdt:P54 ?ntx . ?ntx wdt:P31 wd:Q135408445 .\n  ?item p:P569/psv:P569 ?dv . ?dv wikibase:timeValue ?dob ; wikibase:timePrecision 11 . FILTER(MONTH(?dob) = ${m} && DAY(?dob) = ${d})`;
+const bornIn = city => `?item wdt:P19 ?pob . ?pob wdt:P131* wd:${city} . ${FOOTBALLER}`;
 const clubWord = w => `?item wdt:P31 wd:Q476028 ; wdt:P17 wd:Q145 ; rdfs:label ?cl . FILTER(LANG(?cl) = "en" && CONTAINS(?cl, "${w}") && !REGEX(?cl, "Women|Ladies|L\\\\.F\\\\.C|W\\\\.F\\\\.C|Reserves|U2[0-9]|U1[0-9]|Academy|Girls"))`;
+/* each idea: core = a lean query that finds candidates; post = extra checks run on each batch of candidates (cheap there) */
 const FUN = {
-  politician: { q: "Name a footballer who also went into politics", hint: "Players Wikidata also lists as politicians. Any country, any era.", core: `${FOOTBALLER}\n  ?item wdt:P106 wd:Q82955 .`, min: 15 },
-  actor:      { q: "Name a footballer who has also worked as an actor", hint: "Players Wikidata also lists as actors. Cameos count.", core: `${FOOTBALLER}\n  ?item wdt:P106 wd:Q33999 .`, min: 15 },
-  cricketer:  { q: "Name a footballer who also played cricket", hint: "Players Wikidata also lists as cricketers. Mostly old-school multi-sport stars.", core: `${FOOTBALLER}\n  ?item wdt:P106 wd:Q12299841 .\n  ${fame(3)}`, min: 15 },
-  father:     { q: "Name a footballer whose father also played professionally", hint: "Father and son both pros. Well-known players.", core: `${FOOTBALLER}\n  ?item wdt:P22 ?fa . ?fa wdt:P106 wd:Q937857 .\n  ${fame(10)}`, min: 20 },
-  brother:    { q: "Name a footballer whose brother also played professionally", hint: "Brothers who were both pros. Well-known players.", core: `${FOOTBALLER}\n  ?item wdt:P3373 ?sib . ?sib wdt:P106 wd:Q937857 ; wdt:P21 wd:Q6581097 .\n  ${fame(15)}`, min: 20 },
-  knight:     { q: "Name a footballer who has been knighted", hint: "Sir … Players knighted in the UK honours, including managers who played.", core: `${FOOTBALLER}\n  ?item wdt:P166 wd:Q833163 .`, min: 8 },
-  tall:       { q: "Name a footballer who is 1.96 m (6 ft 5 in) or taller", hint: "Height as listed on Wikidata. Well-known players.", core: `${FOOTBALLER}\n  ${fame(20)}\n  ?item p:P2048/psn:P2048/wikibase:quantityAmount ?ht . FILTER(?ht >= 1.96)`, min: 15 },
-  "bday-xmas":  { q: "Name an international footballer born on Christmas Day", hint: "Men's senior internationals, any country, born 25 December.", core: bday(12, 25), min: 15 },
-  "bday-ny":    { q: "Name an international footballer born on New Year's Day", hint: "Men's senior internationals, any country, born 1 January.", core: bday(1, 1), min: 15 },
-  "bday-val":   { q: "Name an international footballer born on Valentine's Day", hint: "Men's senior internationals, any country, born 14 February.", core: bday(2, 14), min: 15 },
-  "bday-hallo": { q: "Name an international footballer born on Halloween", hint: "Men's senior internationals, any country, born 31 October.", core: bday(10, 31), min: 15 },
-  "bday-july4": { q: "Name an international footballer born on the Fourth of July", hint: "Men's senior internationals, any country, born 4 July.", core: bday(7, 4), min: 15 },
-  "bday-leap":  { q: "Name an international footballer born on 29 February", hint: "Leap-day babies. Men's senior internationals, any country.", core: bday(2, 29), min: 8 },
-  "born-london":   { q: "Name an international footballer born in London", hint: "Men's senior internationals for any country.", core: bornIn("Q84"), min: 20 },
-  "born-manchester": { q: "Name an international footballer born in Manchester", hint: "City of Manchester. Men's senior internationals for any country.", core: bornIn("Q18125"), min: 15 },
-  "born-liverpool": { q: "Name an international footballer born in Liverpool", hint: "City of Liverpool. Men's senior internationals for any country.", core: bornIn("Q24826"), min: 15 },
-  "born-glasgow":  { q: "Name an international footballer born in Glasgow", hint: "Men's senior internationals for any country.", core: bornIn("Q4093"), min: 15 },
-  "born-paris":    { q: "Name an international footballer born in Paris", hint: "City of Paris. Men's senior internationals for any country.", core: bornIn("Q90"), min: 15 },
-  "born-marseille": { q: "Name an international footballer born in Marseille", hint: "Men's senior internationals for any country.", core: bornIn("Q23482"), min: 10 },
-  "born-amsterdam": { q: "Name an international footballer born in Amsterdam", hint: "Men's senior internationals for any country.", core: bornIn("Q727"), min: 15 },
-  "born-lisbon":   { q: "Name an international footballer born in Lisbon", hint: "Men's senior internationals for any country.", core: bornIn("Q597"), min: 15 },
-  "born-madrid":   { q: "Name an international footballer born in Madrid", hint: "Men's senior internationals for any country.", core: bornIn("Q2807"), min: 15 },
-  "born-rio":      { q: "Name an international footballer born in Rio de Janeiro", hint: "Men's senior internationals for any country.", core: bornIn("Q8678"), min: 15 },
-  "born-saopaulo": { q: "Name an international footballer born in São Paulo", hint: "City of São Paulo. Men's senior internationals for any country.", core: bornIn("Q174"), min: 15 },
-  "born-ba":       { q: "Name an international footballer born in Buenos Aires", hint: "City of Buenos Aires. Men's senior internationals for any country.", core: bornIn("Q1486"), min: 15 },
-  "born-montevideo": { q: "Name an international footballer born in Montevideo", hint: "Men's senior internationals for any country.", core: bornIn("Q1335"), min: 15 },
-  "born-lagos":    { q: "Name an international footballer born in Lagos", hint: "Men's senior internationals for any country.", core: bornIn("Q8673"), min: 10 },
-  "club-rovers":    { q: "Name a British club with “Rovers” in its name", hint: "Men's clubs in the UK, any level, past or present.", core: clubWord("Rovers"), min: 10 },
-  "club-wanderers": { q: "Name a British club with “Wanderers” in its name", hint: "Men's clubs in the UK, any level, past or present.", core: clubWord("Wanderers"), min: 8 },
-  "club-athletic":  { q: "Name a British club with “Athletic” in its name", hint: "Men's clubs in the UK, any level, past or present.", core: clubWord("Athletic"), min: 10 },
-  "club-albion":    { q: "Name a British club with “Albion” in its name", hint: "Men's clubs in the UK, any level, past or present.", core: clubWord("Albion"), min: 8 },
-  "club-county":    { q: "Name a British club with “County” in its name", hint: "Men's clubs in the UK, any level, past or present.", core: clubWord("County"), min: 8 },
-  "club-rangers":   { q: "Name a British club with “Rangers” in its name", hint: "Men's clubs in the UK, any level, past or present.", core: clubWord("Rangers"), min: 8 },
-  "club-old":       { q: "Name a football club founded before 1880", hint: "Any country. Founding year as listed on Wikidata.", core: `?item wdt:P31 wd:Q476028 ; wdt:P571 ?inc . FILTER(YEAR(?inc) < 1880)\n  ${fame(10)}`, min: 15 },
-  "stadium-70k":    { q: "Name a football stadium that holds 70,000 or more", hint: "Grounds used by football teams. Capacity as listed on Wikidata.", core: `?tm wdt:P115 ?item ; wdt:P641 wd:Q2736 . ?item wdt:P1083 ?cap . FILTER(?cap >= 70000)`, min: 15 },
+  politician: { q: "Name a footballer who also went into politics", hint: "Players Wikidata also lists as politicians. Any country, any era.", core: `${FOOTBALLER}\n  ?item wdt:P106 wd:Q82955 .`, post: MEN, min: 15 },
+  actor:      { q: "Name a footballer who has also worked as an actor", hint: "Players Wikidata also lists as actors. Cameos count.", core: `${FOOTBALLER}\n  ?item wdt:P106 wd:Q33999 .`, post: MEN, min: 15 },
+  cricketer:  { q: "Name a footballer who also played cricket", hint: "Players Wikidata also lists as cricketers. Mostly old-school multi-sport stars.", core: `${FOOTBALLER}\n  ?item wdt:P106 wd:Q12299841 .\n  ${fame(3)}`, post: MEN, min: 15 },
+  father:     { q: "Name an international footballer whose father also played professionally", hint: "Men's senior internationals whose dad was a pro too.", core: `${FOOTBALLER}\n  ?item wdt:P22 ?fa . ?fa wdt:P106 wd:Q937857 .`, post: INTL, min: 20 },
+  brother:    { q: "Name an international footballer whose brother also played professionally", hint: "Men's senior internationals with a brother who was a pro too.", core: `${FOOTBALLER}\n  ?item wdt:P3373 ?sib . ?sib wdt:P106 wd:Q937857 ; wdt:P21 wd:Q6581097 .`, post: INTL, min: 20 },
+  knight:     { q: "Name a footballer who has been knighted", hint: "Sir … Players knighted in the UK honours, including managers who played.", core: `${FOOTBALLER}\n  ?item wdt:P166 wd:Q833163 .`, post: MEN, min: 8 },
+  tall:       { q: "Name an international footballer who is 1.96 m (6 ft 5 in) or taller", hint: "Men's senior internationals. Height as listed on Wikidata.", core: `${FOOTBALLER}\n  ?item p:P2048/psn:P2048/wikibase:quantityAmount ?ht . FILTER(?ht >= 1.96)`, post: INTL, min: 15 },
+  "bday-xmas":  { q: "Name an international footballer born on Christmas Day", hint: "Men's senior internationals, any country, born 25 December.", core: bday(12, 25), post: MEN, min: 15 },
+  "bday-ny":    { q: "Name an international footballer born on New Year's Day", hint: "Men's senior internationals, any country, born 1 January.", core: bday(1, 1), post: MEN, min: 15 },
+  "bday-val":   { q: "Name an international footballer born on Valentine's Day", hint: "Men's senior internationals, any country, born 14 February.", core: bday(2, 14), post: MEN, min: 15 },
+  "bday-hallo": { q: "Name an international footballer born on Halloween", hint: "Men's senior internationals, any country, born 31 October.", core: bday(10, 31), post: MEN, min: 15 },
+  "bday-july4": { q: "Name an international footballer born on the Fourth of July", hint: "Men's senior internationals, any country, born 4 July.", core: bday(7, 4), post: MEN, min: 15 },
+  "bday-leap":  { q: "Name an international footballer born on 29 February", hint: "Leap-day babies. Men's senior internationals, any country.", core: bday(2, 29), post: MEN, min: 8 },
+  "born-london":   { q: "Name an international footballer born in London", hint: "Men's senior internationals for any country.", core: bornIn("Q84"), post: INTL, min: 20 },
+  "born-manchester": { q: "Name an international footballer born in Manchester", hint: "City of Manchester. Men's senior internationals for any country.", core: bornIn("Q18125"), post: INTL, min: 15 },
+  "born-liverpool": { q: "Name an international footballer born in Liverpool", hint: "City of Liverpool. Men's senior internationals for any country.", core: bornIn("Q24826"), post: INTL, min: 15 },
+  "born-glasgow":  { q: "Name an international footballer born in Glasgow", hint: "Men's senior internationals for any country.", core: bornIn("Q4093"), post: INTL, min: 15 },
+  "born-paris":    { q: "Name an international footballer born in Paris", hint: "City of Paris. Men's senior internationals for any country.", core: bornIn("Q90"), post: INTL, min: 15 },
+  "born-marseille": { q: "Name an international footballer born in Marseille", hint: "Men's senior internationals for any country.", core: bornIn("Q23482"), post: INTL, min: 10 },
+  "born-amsterdam": { q: "Name an international footballer born in Amsterdam", hint: "Men's senior internationals for any country.", core: bornIn("Q727"), post: INTL, min: 15 },
+  "born-lisbon":   { q: "Name an international footballer born in Lisbon", hint: "Men's senior internationals for any country.", core: bornIn("Q597"), post: INTL, min: 15 },
+  "born-madrid":   { q: "Name an international footballer born in Madrid", hint: "Men's senior internationals for any country.", core: bornIn("Q2807"), post: INTL, min: 15 },
+  "born-rio":      { q: "Name an international footballer born in Rio de Janeiro", hint: "Men's senior internationals for any country.", core: bornIn("Q8678"), post: INTL, min: 15 },
+  "born-saopaulo": { q: "Name an international footballer born in São Paulo", hint: "City of São Paulo. Men's senior internationals for any country.", core: bornIn("Q174"), post: INTL, min: 15 },
+  "born-ba":       { q: "Name an international footballer born in Buenos Aires", hint: "City of Buenos Aires. Men's senior internationals for any country.", core: bornIn("Q1486"), post: INTL, min: 15 },
+  "born-montevideo": { q: "Name an international footballer born in Montevideo", hint: "Men's senior internationals for any country.", core: bornIn("Q1335"), post: INTL, min: 15 },
+  "born-lagos":    { q: "Name an international footballer born in Lagos", hint: "Men's senior internationals for any country.", core: bornIn("Q8673"), post: INTL, min: 10 },
+  "club-rovers":    { q: "Name a British club with “Rovers” in its name", hint: "Men's clubs in the UK, any level, past or present.", core: clubWord("Rovers"), post: "", min: 10 },
+  "club-wanderers": { q: "Name a British club with “Wanderers” in its name", hint: "Men's clubs in the UK, any level, past or present.", core: clubWord("Wanderers"), post: "", min: 8 },
+  "club-athletic":  { q: "Name a British club with “Athletic” in its name", hint: "Men's clubs in the UK, any level, past or present.", core: clubWord("Athletic"), post: "", min: 10 },
+  "club-albion":    { q: "Name a British club with “Albion” in its name", hint: "Men's clubs in the UK, any level, past or present.", core: clubWord("Albion"), post: "", min: 8 },
+  "club-county":    { q: "Name a British club with “County” in its name", hint: "Men's clubs in the UK, any level, past or present.", core: clubWord("County"), post: "", min: 8 },
+  "club-rangers":   { q: "Name a British club with “Rangers” in its name", hint: "Men's clubs in the UK, any level, past or present.", core: clubWord("Rangers"), post: "", min: 8 },
+  "club-old":       { q: "Name a football club founded before 1880", hint: "Any country. Founding year as listed on Wikidata.", core: `?item wdt:P31 wd:Q476028 ; wdt:P571 ?inc . FILTER(YEAR(?inc) < 1880)\n  ${fame(10)}`, post: "", min: 15 },
+  "stadium-70k":    { q: "Name a football stadium that holds 70,000 or more", hint: "Grounds used by football teams. Capacity as listed on Wikidata.", core: `?tm wdt:P115 ?item ; wdt:P641 wd:Q2736 . ?item wdt:P1083 ?cap . FILTER(?cap >= 70000)`, post: "", min: 15 },
 };
 function specFor(tpl, a, b, pos, custom) {
   switch (tpl) {
@@ -558,7 +561,7 @@ function specFor(tpl, a, b, pos, custom) {
     case "nation_position": return { id: `natpos-${a.id}-${pos}`.toLowerCase(), q: `Name a ${POSITIONS[pos]} who has played for ${a.label}`, hint: "Men's senior national team. Youth caps don't count.", cond: `${SENIOR_NT(a.id, 1)}\n  ${IS_PLAYER}\n  ${NOT_WOMEN}\n  __POS_${pos}__`, apps: ["1"], min: 20 };
     case "managers": return { id: "mgr-" + a.id.toLowerCase(), q: `Name someone who has managed ${a.label}`, hint: "Head coaches only, permanent or caretaker. Any era.", cond: `__MANAGERS_${a.id}__`, min: 8 };
     case "award": return { id: "award-" + a.id.toLowerCase(), q: `Name a winner of the ${a.label}`, hint: "Any year.", cond: has("P166", "wd:" + a.id, 1), min: 8 };
-    case "fun": { const f = FUN[a.id]; return { id: "fun-" + a.id, q: f.q, hint: f.hint, cond: "__CORE__" + f.core, min: f.min }; }
+    case "fun": { const f = FUN[a.id]; return { id: "fun-" + a.id, q: f.q, hint: f.hint, cond: "__CORE__" + f.core + "__POST__" + (f.post || ""), min: f.min }; }
     case "custom": return { id: "custom-" + Date.now().toString(36), q: $("customQ").value.trim() || "Name a …", hint: "", cond: custom, min: 5 };
   }
 }
