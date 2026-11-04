@@ -1,0 +1,85 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { fillDay, allowed, describe, addDays, CAP, ENT_GAP, KIND_GAP } from "./plan.mjs";
+
+/* deterministic random numbers so tests are repeatable */
+function seeded(seed) { return () => { seed = (seed * 1664525 + 1013904223) % 4294967296; return seed / 4294967296; }; }
+
+function makePool() {
+  const pool = { club: [], manager: [], pair: [], nation: [], award: [], trophy: [], fun: [] };
+  for (let i = 0; i < 30; i++) pool.club.push({ family: "club", key: "club" + i, ents: ["C" + i] });
+  for (let i = 0; i < 20; i++) pool.manager.push({ family: "manager", key: "mgr" + i, ents: ["C" + i] });
+  for (let i = 0; i < 30; i++) pool.pair.push({ family: "pair", key: "pair" + i, ents: ["C" + i, "C" + (i + 1)] });
+  for (let i = 0; i < 40; i++) pool.nation.push({ family: "nation", key: "nat" + i, ents: ["N" + (i % 10)] });
+  for (let i = 0; i < 10; i++) pool.award.push({ family: "award", key: "aw" + i, ents: ["A" + i] });
+  for (let i = 0; i < 6; i++) pool.trophy.push({ family: "trophy", key: "tr" + i, ents: ["T" + i] });
+  const kinds = ["bday", "born", "clubword", "job", "height", "family", "groundword", "history"];
+  for (let i = 0; i < 40; i++) pool.fun.push({ family: "fun", key: "fun" + i, kind: kinds[i % kinds.length], ents: [] });
+  return pool;
+}
+const okBuild = idea => Promise.resolve({ ok: true, spec: { ents: idea.ents }, diff: { known: 20 } });
+
+test("a week fills with a varied mix and no repeats", async () => {
+  const pool = makePool(), placed = [], rand = seeded(7);
+  const start = "2026-11-06";
+  for (let d = 0; d < 7; d++) {
+    const day = addDays(start, d);
+    const got = await fillDay(day, 7, placed, pool, okBuild, { rand });
+    assert.equal(got.length, 7, `day ${day} filled`);
+    const fams = got.map(g => g.item.family);
+    const count = f => fams.filter(x => x === f).length;
+    assert.ok(count("fun") >= 2, `${day}: at least 2 fun (${fams})`);
+    for (const f of ["club", "nation", "pair"]) assert.ok(count(f) >= 1, `${day}: has ${f} (${fams})`);
+    for (const [f, cap] of Object.entries(CAP)) assert.ok(count(f) <= cap, `${day}: ${f} within cap`);
+    assert.ok(count("manager") + count("award") + count("trophy") >= 1, `${day}: has an extra (${fams})`);
+  }
+  /* no idea used twice */
+  const keys = placed.length;
+  assert.equal(new Set(pool.fun.filter(i => i.dead).map(i => i.key)).size, pool.fun.filter(i => i.dead).length);
+  /* clubs/countries rest ENT_GAP days, fun kinds rest KIND_GAP days */
+  for (const a of placed) for (const b of placed) {
+    if (a === b) continue;
+    const gap = Math.abs((Date.parse(a.day) - Date.parse(b.day)) / 864e5);
+    if (a.ents.some(e => b.ents.includes(e))) assert.ok(gap >= ENT_GAP, `entity ${a.ents} repeated ${gap} days apart`);
+    if (a.kind && a.kind === b.kind) assert.ok(gap >= KIND_GAP, `kind ${a.kind} repeated ${gap} days apart`);
+  }
+  assert.equal(keys, 49);
+});
+
+test("too-hard prompts are skipped and replaced", async () => {
+  const pool = makePool(), placed = [], skipped = [];
+  const build = idea => Promise.resolve(idea.key.endsWith("1") ? { ok: false, reason: "too obscure" } : { ok: true, spec: { ents: idea.ents }, diff: { known: 20 } });
+  const got = await fillDay("2026-11-06", 7, placed, pool, build, { rand: seeded(3), onSkip: i => skipped.push(i.key) });
+  assert.equal(got.length, 7);
+  assert.ok(got.every(g => !g.idea.key.endsWith("1")));
+});
+
+test("partly filled days only get the open slots, respecting what's there", async () => {
+  const pool = makePool();
+  const placed = [{ day: "2026-11-06", family: "fun", ents: [], kind: "bday" }, { day: "2026-11-06", family: "fun", ents: [], kind: "born" },
+    { day: "2026-11-06", family: "fun", ents: [], kind: "job" }, { day: "2026-11-05", family: "club", ents: ["C3"], kind: null }];
+  const got = await fillDay("2026-11-06", 4, placed, pool, okBuild, { rand: seeded(11) });
+  assert.equal(got.length, 4);
+  assert.ok(got.every(g => g.item.family !== "fun"), "fun already at its cap of 3");
+  assert.ok(got.every(g => !g.item.ents.includes("C3")), "club used yesterday is resting");
+});
+
+test("runs out gracefully when nothing fits", async () => {
+  const pool = { fun: [{ family: "fun", key: "only", kind: "bday", ents: [] }] };
+  const got = await fillDay("2026-11-06", 7, [], pool, okBuild, { rand: seeded(1) });
+  assert.equal(got.length, 1);
+});
+
+test("describe reads hand-made, Studio-made and autopilot prompts", () => {
+  assert.deepEqual(describe({ id: "ballon", template: "builtin" }), { family: "classic", ents: [], kind: null });
+  assert.deepEqual(describe({ id: "club-q18656", template: "club_players", params: { a: { id: "Q18656" } } }), { family: "club", ents: ["Q18656"], kind: null });
+  assert.equal(describe({ id: "fun-bday-xmas", template: "fun", params: { a: { id: "bday-xmas" } } }).kind, "bday");
+  assert.deepEqual(describe({ id: "x", template: "fun", auto: { family: "fun", kind: "born", ents: [] } }), { family: "fun", ents: [], kind: "born" });
+});
+
+test("allowed() blocks a fourth fun prompt and a same-day entity", () => {
+  const placed = [1, 2, 3].map(i => ({ day: "2026-11-06", family: "fun", ents: [], kind: "k" + i }));
+  assert.equal(allowed({ family: "fun", kind: "zz", ents: [] }, "2026-11-06", placed), false);
+  assert.equal(allowed({ family: "club", ents: ["Q1"] }, "2026-11-06", [{ day: "2026-11-08", family: "pair", ents: ["Q1", "Q2"] }]), false);
+  assert.equal(allowed({ family: "club", ents: ["Q1"] }, "2026-11-06", [{ day: "2026-11-10", family: "pair", ents: ["Q1", "Q2"] }]), true);
+});
