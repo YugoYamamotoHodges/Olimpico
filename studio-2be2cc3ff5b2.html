@@ -353,7 +353,7 @@ async function fetchViews(rows, onProgress) {
 async function buildRows(cond, usePv, apps = []) {
   const posTok = cond.match(/__POS_(Q\d+)__/), posSet = posTok ? await positionSet(posTok[1]) : null;
   if (posTok) cond = cond.replace(posTok[0], POS_TRIPLE);
-  let b = await sparql(query(await resolveSenior(cond), apps, !!posTok));
+  let b = await sparql(query(await resolveManagers(await resolveSenior(cond)), apps, !!posTok));
   if (posSet) b = b.filter(x => (x.poss ? x.poss.value : "").split(" ").some(u => posSet.has(u.split("/").pop())));
   let dropped = 0;
   const seen = new Set(), rows = [];
@@ -454,6 +454,34 @@ async function positionSet(pos) {
   if (!posCache[pos]) posCache[pos] = new Set((await sparql(`SELECT ?p WHERE { ?p wdt:P279* wd:${pos} }`)).map(x => x.p.value.split("/").pop()));
   return posCache[pos];
 }
+/* Managers: Wikidata's "coach of" links mix in assistants, youth and goalkeeper coaches, mostly unlabelled.
+   English Wikipedia's "<Club> managers" category lists only head coaches (permanent and caretaker), so use that list.
+   If a club has no such category, fall back to the head coaches listed on the club's own Wikidata page. */
+const mgrCache = {};
+async function resolveManagers(cond) {
+  const m = cond.match(/__MANAGERS_(Q\d+)__/); if (!m) return cond;
+  const club = m[1];
+  if (!mgrCache[club]) {
+    let titles = [];
+    try {
+      const e = await fetch(`${WDAPI}?action=wbgetentities&ids=${club}&props=sitelinks&sitefilter=enwiki&format=json&origin=*`).then(r => r.json());
+      const page = e.entities[club].sitelinks.enwiki.title;
+      let cont = "";
+      do {
+        const r = await fetch(`https://en.wikipedia.org/w/api.php?action=query&list=categorymembers&cmtitle=${encodeURIComponent("Category:" + page + " managers")}&cmnamespace=0&cmlimit=500&format=json&origin=*${cont}`).then(r => r.json());
+        titles.push(...((r.query && r.query.categorymembers) || []).map(x => x.title).filter(x => !/^List of /.test(x)));
+        cont = r.continue ? "&cmcontinue=" + encodeURIComponent(r.continue.cmcontinue) : "";
+      } while (cont);
+      log(titles.length ? `  managers: using Wikipedia's "${page} managers" list (${titles.length} people)` : `  managers: no Wikipedia managers list for ${page}; using the head coaches on its Wikidata page`);
+    } catch (err) { log("  managers: couldn't reach Wikipedia; using the head coaches on the club's Wikidata page"); }
+    mgrCache[club] = titles;
+  }
+  const titles = mgrCache[club];
+  const sub = titles.length
+    ? `VALUES ?title { ${titles.map(x => JSON.stringify(x) + "@en").join(" ")} }\n  ?article schema:name ?title .`
+    : `wd:${club} p:P286 ?stm . ?stm ps:P286 ?item . FILTER NOT EXISTS { ?stm wikibase:rank wikibase:DeprecatedRank }`;
+  return cond.replace(m[0], sub);
+}
 const POS_TRIPLE = "?item p:P413 ?stp . ?stp ps:P413 ?posv . FILTER NOT EXISTS { ?stp wikibase:rank wikibase:DeprecatedRank }";
 async function resolveSenior(cond) {
   for (const [tok, country, n] of [...cond.matchAll(/__SENIOR_NT_(Q\d+)_(\d+)__/g)]) {
@@ -472,7 +500,7 @@ function specFor(tpl, a, b, pos, custom) {
     case "club_players": return { id: "club-" + a.id.toLowerCase(), q: `Name a player who has played for ${a.label}`, hint: "Men's first team, any era. Loans count.", cond: `${has("P54", "wd:" + a.id, 1)}\n  ${IS_PLAYER}\n  ${NOT_WOMEN}`, apps: ["1"], min: 30 };
     case "two_clubs": { const [x, y] = [a, b].sort((m, n) => m.id.localeCompare(n.id)); return { id: `both-${x.id}-${y.id}`.toLowerCase(), q: `Name a player who has played for both ${a.label} and ${b.label}`, hint: "Men's first teams, any era. Loans count.", cond: `${has("P54", "wd:" + a.id, 1)}\n  ${has("P54", "wd:" + b.id, 2)}\n  ${IS_PLAYER}\n  ${NOT_WOMEN}`, apps: ["1", "2"], min: 8 }; }
     case "nation_position": return { id: `natpos-${a.id}-${pos}`.toLowerCase(), q: `Name a ${POSITIONS[pos]} who has played for ${a.label}`, hint: "Men's senior national team. Youth caps don't count.", cond: `${SENIOR_NT(a.id, 1)}\n  ${IS_PLAYER}\n  ${NOT_WOMEN}\n  __POS_${pos}__`, apps: ["1"], min: 20 };
-    case "managers": return { id: "mgr-" + a.id.toLowerCase(), q: `Name someone who has managed ${a.label}`, hint: "Permanent or caretaker, any era.", cond: has("P6087", "wd:" + a.id, 1), min: 8 };
+    case "managers": return { id: "mgr-" + a.id.toLowerCase(), q: `Name someone who has managed ${a.label}`, hint: "Head coaches only, permanent or caretaker. Any era.", cond: `__MANAGERS_${a.id}__`, min: 8 };
     case "award": return { id: "award-" + a.id.toLowerCase(), q: `Name a winner of the ${a.label}`, hint: "Any year.", cond: has("P166", "wd:" + a.id, 1), min: 8 };
     case "custom": return { id: "custom-" + Date.now().toString(36), q: $("customQ").value.trim() || "Name a …", hint: "", cond: custom, min: 5 };
   }
