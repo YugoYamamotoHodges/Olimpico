@@ -106,11 +106,11 @@ td input[type=text] { padding: 4px 6px; font-size: 14px; }
   <section id="v-generate" class="hidden" style="display:flex;flex-direction:column;gap:16px">
     <div class="card">
       <h2>SURPRISE ME</h2>
-      <p class="dim small">Builds a mix of prompts from Wikidata (club players, players for two clubs, a nation's goalkeepers/defenders/midfielders/forwards, club managers), calculates rarity, and saves them as drafts for you to review.</p>
+      <p class="dim small">Builds a mix of prompts from Wikidata (club players, players for two clubs, a nation's goalkeepers/defenders/midfielders/forwards, club managers, plus one fun prompt), calculates rarity, and saves them as drafts for you to review. "Fun drafts" picks creative ideas: footballers who became politicians or actors, footballing families, birthdays, birthplaces, club names, giant stadiums.</p>
       <div class="row">
         <label class="row" style="margin:0;gap:6px"><input type="checkbox" id="usePv" checked> Use Wikipedia page views for rarity (slower, more accurate)</label>
       </div>
-      <div class="row"><button class="primary" id="surpriseBtn" type="button">Generate 7 drafts</button><span class="status" id="genStatus"></span></div>
+      <div class="row"><button class="primary" id="surpriseBtn" type="button">Generate 7 drafts</button><button id="funBtn" type="button">Generate 3 fun drafts</button><span class="status" id="genStatus"></span></div>
     </div>
     <div class="card">
       <h2>BUILD ONE</h2>
@@ -122,6 +122,7 @@ td input[type=text] { padding: 4px 6px; font-size: 14px; }
             <option value="nation_position">[Position] from [country]</option>
             <option value="managers">Managed [club]</option>
             <option value="award">Won [award]</option>
+            <option value="fun">Fun prompt (pick an idea)</option>
             <option value="custom">Custom Wikidata conditions</option>
           </select>
         </div>
@@ -129,6 +130,7 @@ td input[type=text] { padding: 4px 6px; font-size: 14px; }
         <div class="field" id="f-b"><label>Second club</label><input type="text" id="qb" placeholder="Search Wikidata…"><div class="results hidden" id="rb"></div><div class="picked" id="pb"></div></div>
         <div class="field" id="f-pos"><label for="pos">Position</label>
           <select id="pos"><option value="Q201330">Goalkeeper</option><option value="Q336286">Defender</option><option value="Q193592">Midfielder</option><option value="Q280658">Forward</option></select></div>
+        <div class="field hidden" id="f-fun" style="grid-column:1/-1"><label for="funPick">Idea</label><select id="funPick"></select></div>
         <div class="field" id="f-custom" style="grid-column:1/-1"><label for="custom">Conditions on ?item (SPARQL triple patterns)</label><textarea id="custom" placeholder="?item wdt:P54 wd:Q18656 ; wdt:P106 wd:Q937857 ."></textarea>
           <label for="customQ" style="margin-top:8px">Prompt text</label><input type="text" id="customQ" placeholder="Name a …"></div>
       </div>
@@ -294,7 +296,9 @@ async function sparql(q) {
   const url = WDQS + "?format=json&query=" + encodeURIComponent(q);
   for (let attempt = 0; attempt < 2; attempt++) {
     const t0 = Date.now(); let r;
-    try { r = await fetch(url, { headers: { Accept: "application/sparql-results+json" } }); }
+    try { r = url.length > 6000
+      ? await fetch(WDQS, { method: "POST", headers: { Accept: "application/sparql-results+json", "Content-Type": "application/x-www-form-urlencoded" }, body: "format=json&query=" + encodeURIComponent(q) })
+      : await fetch(url, { headers: { Accept: "application/sparql-results+json" } }); }
     catch (e) {
       if (Date.now() - t0 > 45000) throw new Error("Wikidata ran out of time on this query (it's too big). Try a narrower prompt.");
       await sleep(3000); continue; /* brief network blip: try once more */
@@ -353,7 +357,14 @@ async function fetchViews(rows, onProgress) {
 async function buildRows(cond, usePv, apps = []) {
   const posTok = cond.match(/__POS_(Q\d+)__/), posSet = posTok ? await positionSet(posTok[1]) : null;
   if (posTok) cond = cond.replace(posTok[0], POS_TRIPLE);
-  let b = await sparql(query(await resolveManagers(await resolveSenior(cond)), apps, !!posTok));
+  let b;
+  if (cond.startsWith("__CORE__")) {
+    /* fun prompts: find the matching items with a lean query first, then fetch names and articles in batches */
+    const ids = [...new Set((await sparql(`SELECT DISTINCT ?item WHERE {\n  ${cond.slice(8)}\n} LIMIT 4000`)).map(x => "wd:" + x.item.value.split("/").pop()))];
+    log(`  ${ids.length} matches on Wikidata`);
+    b = [];
+    for (let i = 0; i < ids.length; i += 400) b.push(...await sparql(query(`VALUES ?item { ${ids.slice(i, i + 400).join(" ")} }`, apps)));
+  } else b = await sparql(query(await resolveManagers(await resolveSenior(cond)), apps, !!posTok));
   if (posSet) b = b.filter(x => (x.poss ? x.poss.value : "").split(" ").some(u => posSet.has(u.split("/").pop())));
   let dropped = 0;
   const seen = new Set(), rows = [];
@@ -495,6 +506,51 @@ async function resolveSenior(cond) {
   }
   return cond;
 }
+/* ---------- Fun prompts: creative ideas, still built from Wikidata so every answer is checked ---------- */
+const MEN = "FILTER NOT EXISTS { ?item wdt:P21 wd:Q6581072 }";
+const FOOTBALLER = `?item wdt:P106 wd:Q937857 . ${MEN}`;
+const INTL = `?item wdt:P54 ?ntx . ?ntx wdt:P31 wd:Q135408445 . ${MEN}`; /* has played for a men's senior national team */
+const fame = n => `?item wikibase:sitelinks ?slx . FILTER(?slx >= ${n})`;
+const bday = (m, d) => `${INTL}\n  ?item wdt:P569 ?dob . FILTER(MONTH(?dob) = ${m} && DAY(?dob) = ${d})`;
+const bornIn = city => `${INTL}\n  ?item wdt:P19 ?pob . ?pob wdt:P131* wd:${city} .`;
+const clubWord = w => `?item wdt:P31 wd:Q476028 ; wdt:P17 wd:Q145 ; rdfs:label ?cl . FILTER(LANG(?cl) = "en" && CONTAINS(?cl, "${w}") && !REGEX(?cl, "Women|Ladies|L\\\\.F\\\\.C|W\\\\.F\\\\.C|Reserves|U2[0-9]|U1[0-9]|Academy|Girls"))`;
+const FUN = {
+  politician: { q: "Name a footballer who also went into politics", hint: "Players Wikidata also lists as politicians. Any country, any era.", core: `${FOOTBALLER}\n  ?item wdt:P106 wd:Q82955 .`, min: 15 },
+  actor:      { q: "Name a footballer who has also worked as an actor", hint: "Players Wikidata also lists as actors. Cameos count.", core: `${FOOTBALLER}\n  ?item wdt:P106 wd:Q33999 .`, min: 15 },
+  cricketer:  { q: "Name a footballer who also played cricket", hint: "Players Wikidata also lists as cricketers. Mostly old-school multi-sport stars.", core: `${FOOTBALLER}\n  ?item wdt:P106 wd:Q12299841 .\n  ${fame(3)}`, min: 15 },
+  father:     { q: "Name a footballer whose father also played professionally", hint: "Father and son both pros. Well-known players.", core: `${FOOTBALLER}\n  ?item wdt:P22 ?fa . ?fa wdt:P106 wd:Q937857 .\n  ${fame(10)}`, min: 20 },
+  brother:    { q: "Name a footballer whose brother also played professionally", hint: "Brothers who were both pros. Well-known players.", core: `${FOOTBALLER}\n  ?item wdt:P3373 ?sib . ?sib wdt:P106 wd:Q937857 ; wdt:P21 wd:Q6581097 .\n  ${fame(15)}`, min: 20 },
+  knight:     { q: "Name a footballer who has been knighted", hint: "Sir … Players knighted in the UK honours, including managers who played.", core: `${FOOTBALLER}\n  ?item wdt:P166 wd:Q833163 .`, min: 8 },
+  tall:       { q: "Name a footballer who is 1.96 m (6 ft 5 in) or taller", hint: "Height as listed on Wikidata. Well-known players.", core: `${FOOTBALLER}\n  ${fame(20)}\n  ?item p:P2048/psn:P2048/wikibase:quantityAmount ?ht . FILTER(?ht >= 1.96)`, min: 15 },
+  "bday-xmas":  { q: "Name an international footballer born on Christmas Day", hint: "Men's senior internationals, any country, born 25 December.", core: bday(12, 25), min: 15 },
+  "bday-ny":    { q: "Name an international footballer born on New Year's Day", hint: "Men's senior internationals, any country, born 1 January.", core: bday(1, 1), min: 15 },
+  "bday-val":   { q: "Name an international footballer born on Valentine's Day", hint: "Men's senior internationals, any country, born 14 February.", core: bday(2, 14), min: 15 },
+  "bday-hallo": { q: "Name an international footballer born on Halloween", hint: "Men's senior internationals, any country, born 31 October.", core: bday(10, 31), min: 15 },
+  "bday-july4": { q: "Name an international footballer born on the Fourth of July", hint: "Men's senior internationals, any country, born 4 July.", core: bday(7, 4), min: 15 },
+  "bday-leap":  { q: "Name an international footballer born on 29 February", hint: "Leap-day babies. Men's senior internationals, any country.", core: bday(2, 29), min: 8 },
+  "born-london":   { q: "Name an international footballer born in London", hint: "Men's senior internationals for any country.", core: bornIn("Q84"), min: 20 },
+  "born-manchester": { q: "Name an international footballer born in Manchester", hint: "City of Manchester. Men's senior internationals for any country.", core: bornIn("Q18125"), min: 15 },
+  "born-liverpool": { q: "Name an international footballer born in Liverpool", hint: "City of Liverpool. Men's senior internationals for any country.", core: bornIn("Q24826"), min: 15 },
+  "born-glasgow":  { q: "Name an international footballer born in Glasgow", hint: "Men's senior internationals for any country.", core: bornIn("Q4093"), min: 15 },
+  "born-paris":    { q: "Name an international footballer born in Paris", hint: "City of Paris. Men's senior internationals for any country.", core: bornIn("Q90"), min: 15 },
+  "born-marseille": { q: "Name an international footballer born in Marseille", hint: "Men's senior internationals for any country.", core: bornIn("Q23482"), min: 10 },
+  "born-amsterdam": { q: "Name an international footballer born in Amsterdam", hint: "Men's senior internationals for any country.", core: bornIn("Q727"), min: 15 },
+  "born-lisbon":   { q: "Name an international footballer born in Lisbon", hint: "Men's senior internationals for any country.", core: bornIn("Q597"), min: 15 },
+  "born-madrid":   { q: "Name an international footballer born in Madrid", hint: "Men's senior internationals for any country.", core: bornIn("Q2807"), min: 15 },
+  "born-rio":      { q: "Name an international footballer born in Rio de Janeiro", hint: "Men's senior internationals for any country.", core: bornIn("Q8678"), min: 15 },
+  "born-saopaulo": { q: "Name an international footballer born in São Paulo", hint: "City of São Paulo. Men's senior internationals for any country.", core: bornIn("Q174"), min: 15 },
+  "born-ba":       { q: "Name an international footballer born in Buenos Aires", hint: "City of Buenos Aires. Men's senior internationals for any country.", core: bornIn("Q1486"), min: 15 },
+  "born-montevideo": { q: "Name an international footballer born in Montevideo", hint: "Men's senior internationals for any country.", core: bornIn("Q1335"), min: 15 },
+  "born-lagos":    { q: "Name an international footballer born in Lagos", hint: "Men's senior internationals for any country.", core: bornIn("Q8673"), min: 10 },
+  "club-rovers":    { q: "Name a British club with “Rovers” in its name", hint: "Men's clubs in the UK, any level, past or present.", core: clubWord("Rovers"), min: 10 },
+  "club-wanderers": { q: "Name a British club with “Wanderers” in its name", hint: "Men's clubs in the UK, any level, past or present.", core: clubWord("Wanderers"), min: 8 },
+  "club-athletic":  { q: "Name a British club with “Athletic” in its name", hint: "Men's clubs in the UK, any level, past or present.", core: clubWord("Athletic"), min: 10 },
+  "club-albion":    { q: "Name a British club with “Albion” in its name", hint: "Men's clubs in the UK, any level, past or present.", core: clubWord("Albion"), min: 8 },
+  "club-county":    { q: "Name a British club with “County” in its name", hint: "Men's clubs in the UK, any level, past or present.", core: clubWord("County"), min: 8 },
+  "club-rangers":   { q: "Name a British club with “Rangers” in its name", hint: "Men's clubs in the UK, any level, past or present.", core: clubWord("Rangers"), min: 8 },
+  "club-old":       { q: "Name a football club founded before 1880", hint: "Any country. Founding year as listed on Wikidata.", core: `?item wdt:P31 wd:Q476028 ; wdt:P571 ?inc . FILTER(YEAR(?inc) < 1880)\n  ${fame(10)}`, min: 15 },
+  "stadium-70k":    { q: "Name a football stadium that holds 70,000 or more", hint: "Grounds used by football teams. Capacity as listed on Wikidata.", core: `?tm wdt:P115 ?item ; wdt:P641 wd:Q2736 . ?item wdt:P1083 ?cap . FILTER(?cap >= 70000)`, min: 15 },
+};
 function specFor(tpl, a, b, pos, custom) {
   switch (tpl) {
     case "club_players": return { id: "club-" + a.id.toLowerCase(), q: `Name a player who has played for ${a.label}`, hint: "Men's first team, any era. Loans count.", cond: `${has("P54", "wd:" + a.id, 1)}\n  ${IS_PLAYER}\n  ${NOT_WOMEN}`, apps: ["1"], min: 30 };
@@ -502,6 +558,7 @@ function specFor(tpl, a, b, pos, custom) {
     case "nation_position": return { id: `natpos-${a.id}-${pos}`.toLowerCase(), q: `Name a ${POSITIONS[pos]} who has played for ${a.label}`, hint: "Men's senior national team. Youth caps don't count.", cond: `${SENIOR_NT(a.id, 1)}\n  ${IS_PLAYER}\n  ${NOT_WOMEN}\n  __POS_${pos}__`, apps: ["1"], min: 20 };
     case "managers": return { id: "mgr-" + a.id.toLowerCase(), q: `Name someone who has managed ${a.label}`, hint: "Head coaches only, permanent or caretaker. Any era.", cond: `__MANAGERS_${a.id}__`, min: 8 };
     case "award": return { id: "award-" + a.id.toLowerCase(), q: `Name a winner of the ${a.label}`, hint: "Any year.", cond: has("P166", "wd:" + a.id, 1), min: 8 };
+    case "fun": { const f = FUN[a.id]; return { id: "fun-" + a.id, q: f.q, hint: f.hint, cond: "__CORE__" + f.core, min: f.min }; }
     case "custom": return { id: "custom-" + Date.now().toString(36), q: $("customQ").value.trim() || "Name a …", hint: "", cond: custom, min: 5 };
   }
 }
@@ -534,23 +591,26 @@ function picker(key) {
 picker("a"); picker("b");
 function syncFields() {
   const t = $("tpl").value;
-  $("f-a").classList.toggle("hidden", t === "custom");
+  $("f-a").classList.toggle("hidden", t === "custom" || t === "fun");
+  $("f-fun").classList.toggle("hidden", t !== "fun");
   $("f-b").classList.toggle("hidden", t !== "two_clubs");
   $("f-pos").classList.toggle("hidden", t !== "nation_position");
   $("f-custom").classList.toggle("hidden", t !== "custom");
   $("f-a").querySelector("label").textContent = t === "nation_position" ? "Country" : t === "award" ? "Award" : "Club";
 }
+for (const [k, f] of Object.entries(FUN)) { const o = document.createElement("option"); o.value = k; o.textContent = f.q; $("funPick").append(o); }
 $("tpl").addEventListener("change", syncFields); syncFields();
 
 $("buildBtn").addEventListener("click", async () => {
   const tpl = $("tpl").value;
-  if (tpl !== "custom" && !picked.a) return setStatus("buildStatus", "Pick a result from the search first.", "err");
+  if (tpl !== "custom" && tpl !== "fun" && !picked.a) return setStatus("buildStatus", "Pick a result from the search first.", "err");
   if (tpl === "two_clubs" && !picked.b) return setStatus("buildStatus", "Pick the second club.", "err");
   if (tpl === "custom" && !$("custom").value.trim()) return setStatus("buildStatus", "Write the conditions first.", "err");
   $("buildBtn").disabled = true; setStatus("buildStatus", "Building…");
   try {
-    const spec = specFor(tpl, picked.a, picked.b, $("pos").value, $("custom").value.trim());
-    const d = await buildSpec(spec, { tpl, a: picked.a, b: picked.b, pos: $("pos").value, cond: tpl === "custom" ? $("custom").value.trim() : undefined }, $("usePv").checked, await existingIds());
+    const a = tpl === "fun" ? { id: $("funPick").value, label: FUN[$("funPick").value].q } : picked.a;
+    const spec = specFor(tpl, a, picked.b, $("pos").value, $("custom").value.trim());
+    const d = await buildSpec(spec, { tpl, a, b: tpl === "two_clubs" ? picked.b : undefined, pos: $("pos").value, cond: tpl === "custom" ? $("custom").value.trim() : undefined }, $("usePv").checked, await existingIds());
     if (d) { setStatus("buildStatus", "Draft saved.", "ok"); openEditor(d); } else setStatus("buildStatus", "Not saved: see the log.", "err");
   } catch (e) { setStatus("buildStatus", e.message, "err"); log("error: " + e.message); }
   $("buildBtn").disabled = false;
@@ -561,13 +621,14 @@ $("surpriseBtn").addEventListener("click", async () => {
   const usePv = $("usePv").checked; let made = 0, tries = 0;
   try {
     const ids = await existingIds();
-    const plan = ["club_players", "club_players", "two_clubs", "two_clubs", "nation_position", "managers", "club_players", "two_clubs"];
+    const plan = ["club_players", "two_clubs", "nation_position", "fun", "managers", "two_clubs", "club_players", "fun"];
     while (made < 7 && tries < 24) {
       const tpl = plan[tries % plan.length]; tries++;
       const rc = () => PRESET_CLUBS[Math.floor(Math.random() * PRESET_CLUBS.length)];
       try {
         let spec, params;
-        if (tpl === "nation_position") { const [id, label] = PRESET_COUNTRIES[Math.floor(Math.random() * PRESET_COUNTRIES.length)]; const pos = Object.keys(POSITIONS)[Math.floor(Math.random() * 4)]; spec = specFor(tpl, { id, label }, null, pos); params = { tpl, a: { id, label }, pos }; }
+        if (tpl === "fun") { const keys = Object.keys(FUN).filter(k => !ids.has("fun-" + k)); if (!keys.length) continue; const k = keys[Math.floor(Math.random() * keys.length)]; spec = specFor(tpl, { id: k, label: FUN[k].q }); params = { tpl, a: { id: k, label: FUN[k].q } }; }
+        else if (tpl === "nation_position") { const [id, label] = PRESET_COUNTRIES[Math.floor(Math.random() * PRESET_COUNTRIES.length)]; const pos = Object.keys(POSITIONS)[Math.floor(Math.random() * 4)]; spec = specFor(tpl, { id, label }, null, pos); params = { tpl, a: { id, label }, pos }; }
         else if (tpl === "two_clubs") { const a = await findClub(rc()); let b = await findClub(rc()); if (!a || !b || a.id === b.id) continue; spec = specFor(tpl, a, b); params = { tpl, a, b }; }
         else { const a = await findClub(rc()); if (!a) continue; spec = specFor(tpl, a); params = { tpl, a }; }
         const d = await buildSpec(spec, params, usePv, ids);
@@ -577,6 +638,25 @@ $("surpriseBtn").addEventListener("click", async () => {
     setStatus("genStatus", `Done: ${made} drafts saved. Open Drafts to review.`, made ? "ok" : "err");
   } catch (e) { setStatus("genStatus", e.message, "err"); }
   $("surpriseBtn").disabled = false;
+});
+
+$("funBtn").addEventListener("click", async () => {
+  $("funBtn").disabled = true; $("surpriseBtn").disabled = true; setStatus("genStatus", "Building fun drafts…");
+  const usePv = $("usePv").checked; let made = 0;
+  try {
+    const ids = await existingIds();
+    const keys = Object.keys(FUN).filter(k => !ids.has("fun-" + k)).sort(() => Math.random() - .5);
+    /* at most one birthday and one birthplace prompt per batch, so the three feel different */
+    const seen = new Set();
+    for (const k of keys) {
+      if (made >= 3) break;
+      const kind = k.split("-")[0]; if (["bday", "born", "club"].includes(kind) && seen.has(kind)) continue;
+      try { const d = await buildSpec(specFor("fun", { id: k, label: FUN[k].q }), { tpl: "fun", a: { id: k, label: FUN[k].q } }, usePv, ids); if (d) { made++; seen.add(kind); setStatus("genStatus", `${made} of 3 fun drafts saved…`); } }
+      catch (e) { log("error: " + e.message); await sleep(1500); }
+    }
+    setStatus("genStatus", made ? `Done: ${made} fun drafts saved. Open Drafts to review.` : "No new fun ideas left: every one already has a draft.", made ? "ok" : "err");
+  } catch (e) { setStatus("genStatus", e.message, "err"); }
+  $("funBtn").disabled = false; $("surpriseBtn").disabled = false;
 });
 
 /* ---------- Drafts list ---------- */
