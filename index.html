@@ -8,9 +8,8 @@
 (function () {
   var NEW_HOST = "playolimpico.com";
   try {
-    /* Paused until about Nov 6: some wifi networks still remember the domain's first, pre-Netlify address and show a
-       certificate warning. Set MOVE_ON = true to start sending old-link visitors to playolimpico.com again. */
-    var MOVE_ON = false;
+    /* Set MOVE_ON = false to stop sending old-link visitors to playolimpico.com (e.g. if a network blocks the new domain). */
+    var MOVE_ON = true;
     if (MOVE_ON && location.hostname === "olimpico.netlify.app") {
       var data = {}, n = 0;
       for (var i = 0; i < localStorage.length; i++) { var k = localStorage.key(i); if (k && k.indexOf("olimpico:") === 0) { data[k] = localStorage.getItem(k); n++; } }
@@ -215,6 +214,26 @@ footer { font-size: 17px; color: var(--dim); background: var(--ink); padding: 10
 .btnlink { font-family: var(--pixel); font-size: 13px; letter-spacing: 1px; color: var(--chalk); background: var(--ink-solid); padding: 14px 18px; margin: 4px; text-decoration: none; box-shadow: 0 -4px 0 0 var(--chalk), 0 4px 0 0 var(--chalk), -4px 0 0 0 var(--chalk), 4px 0 0 0 var(--chalk), 0 8px 0 0 #000; }
 .btnlink:focus-visible { outline: 4px dashed var(--t3); outline-offset: 6px; }
 .hidden { display: none !important; }
+input[type=email], input[type=password] {
+  width: 100%; font: 26px var(--body); color: var(--chalk); background: var(--ink-solid);
+  border: 0; padding: 10px 12px; border-radius: 0; box-shadow: inset 0 0 0 4px #3f5a45;
+}
+input[type=email]:focus, input[type=password]:focus { outline: none; box-shadow: inset 0 0 0 4px var(--flag); }
+.acct { background: var(--ink-solid); padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+.acct p { margin: 0; }
+.acct b, .acctnote b { color: var(--flag); font-weight: 400; }
+.tabs { display: flex; gap: 6px; flex-wrap: wrap; }
+.tabs button[aria-pressed="true"] { background: var(--flag); color: #241a00; box-shadow: 0 -4px 0 0 var(--flag), 0 4px 0 0 #b38a00, -4px 0 0 0 var(--flag), 4px 0 0 0 var(--flag), 0 8px 0 0 #6e5500; }
+.linkbtn, .linkbtn:active { background: none; box-shadow: none; color: var(--dim); font-family: var(--body); font-size: 19px; letter-spacing: 0; text-decoration: underline; padding: 4px 2px; margin: 0; transform: none; align-self: flex-start; }
+.acctnote { display: flex; flex-direction: column; gap: 8px; }
+.acctnote p { margin: 0; }
+.modal { position: fixed; inset: 0; z-index: 20; background: rgba(0,0,0,.72); display: flex; align-items: center; justify-content: center; padding: 16px; }
+.fb.ok { color: var(--t2); }
+.small { font-size: 17px; }
+.lb .sq { font-size: 15px; letter-spacing: 1px; }
+.star { display: inline-block; margin-left: 7px; vertical-align: 1px; line-height: 0; }
+.star svg { fill: var(--flag); filter: drop-shadow(1px 1px 0 #000); }
+#msDays .who { white-space: normal; }
 
 @media (max-width: 480px) {
   body { font-size: 20px; }
@@ -252,9 +271,9 @@ footer { font-size: 17px; color: var(--dim); background: var(--ink); padding: 10
       <li>Your first accepted answer locks in, so think rare before you hit enter.</li>
       <li>All the answers are revealed at full time. New prompts at midnight Eastern.</li>
     </ul>
-    <h3>Your locker (saved on this device)</h3>
+    <h3 id="lockerHead">Your locker (saved on this device)</h3>
     <div class="locker" id="locker"></div>
-    <div class="field">
+    <div class="field" id="nameField">
       <label for="name">Your name on today's table</label>
       <input type="text" id="name" maxlength="24" placeholder="e.g. Yugo #7" autocomplete="nickname">
     </div>
@@ -263,7 +282,15 @@ footer { font-size: 17px; color: var(--dim); background: var(--ink); padding: 10
     <div class="btns">
       <button id="startBtn" type="button">KICK OFF</button>
       <button id="practiceBtn" class="ghost" type="button">PRACTICE</button>
-      <button id="tableBtn" class="ghost hidden" type="button">TODAY'S TABLE</button>
+      <button id="tableBtn" class="ghost hidden" type="button">TABLES</button>
+    </div>
+    <div class="acct hidden" id="acctBox">
+      <p id="acctLine">Optional: make a free account to keep your streak on any device and join the all-time table. You can always play without one.</p>
+      <div class="btns">
+        <button class="ghost sm" id="signInBtn" type="button">SIGN IN / CREATE ACCOUNT</button>
+        <button class="ghost sm hidden" id="myStatsBtn" type="button">MY STATS</button>
+        <button class="ghost sm hidden" id="signOutBtn" type="button">SIGN OUT</button>
+      </div>
     </div>
   </section>
 
@@ -319,6 +346,7 @@ footer { font-size: 17px; color: var(--dim); background: var(--ink); padding: 10
     <div class="panel" id="lockerPanel">
       <h2>YOUR LOCKER</h2>
       <div class="locker" id="locker2"></div>
+      <div class="acctnote hidden" id="endAcct"></div>
     </div>
     <div class="panel hidden" id="tableWrap">
       <div class="th"><h2>TODAY'S TABLE</h2><button class="ghost sm" id="refreshBtn" type="button">REFRESH</button></div>
@@ -346,14 +374,52 @@ footer { font-size: 17px; color: var(--dim); background: var(--ink); padding: 10
   <!-- RANKINGS -->
   <section id="rankings" class="hidden">
     <div class="panel">
-      <div class="th"><h2>TODAY'S TABLE</h2><button class="ghost sm" id="rkBack" type="button">◀ BACK</button></div>
+      <div class="th"><h2 id="rkTitle">TODAY'S TABLE</h2><button class="ghost sm" id="rkBack" type="button">◀ BACK</button></div>
+      <div class="tabs" role="group" aria-label="Which table">
+        <button class="ghost sm" id="tabToday" type="button" aria-pressed="true">TODAY</button>
+        <button class="ghost sm" id="tabAll" type="button" aria-pressed="false">ALL-TIME</button>
+      </div>
+      <div class="acct hidden" id="allJoin">
+        <p>Want to see your name on here? <b>Create a free account</b> and your results from this device come with you. You can still play without one.</p>
+        <div class="btns"><button id="joinBtn" type="button">CREATE ACCOUNT</button><button class="ghost sm" id="joinSignIn" type="button">I HAVE ONE: SIGN IN</button></div>
+      </div>
       <p class="dim" id="rkSummary"></p>
       <ol class="lb" id="lbFull"></ol>
+      <ol class="lb hidden" id="lbAll"></ol>
       <div class="btns"><button class="ghost sm" id="rkRefresh" type="button">REFRESH</button></div>
     </div>
   </section>
 
-  <footer><span id="modeLine"></span> Prototype: rarity tiers are hand-set for now and will be tuned from real answers.</footer>
+  <!-- MY STATS (accounts) -->
+  <section id="mystats" class="hidden">
+    <div class="panel">
+      <div class="th"><h2>MY STATS</h2><button class="ghost sm" id="msBack" type="button">◀ BACK</button></div>
+      <p class="dim" id="msLine"></p>
+      <div class="locker" id="msTiles"></div>
+      <h3>Your days</h3>
+      <ol class="lb" id="msDays"></ol>
+    </div>
+  </section>
+
+  <!-- SIGN IN / CREATE ACCOUNT (optional) -->
+  <div id="authModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="authTitle">
+    <div class="panel cardbox">
+      <div class="th"><h2 id="authTitle">SIGN IN</h2><button class="ghost sm" id="authClose" type="button">CLOSE</button></div>
+      <div class="tabs" id="authTabs">
+        <button class="ghost sm" id="authTabIn" type="button" aria-pressed="true">SIGN IN</button>
+        <button class="ghost sm" id="authTabUp" type="button" aria-pressed="false">CREATE ACCOUNT</button>
+      </div>
+      <div class="field hidden" id="fName"><label for="aName">Your name on every table</label><input type="text" id="aName" maxlength="24" autocomplete="nickname" placeholder="e.g. Yugo #7"><span class="dim small">This name stays with your account, so pick one you like.</span></div>
+      <div class="field" id="fEmail"><label for="aEmail">Email</label><input type="email" id="aEmail" autocomplete="email" autocapitalize="off" spellcheck="false"></div>
+      <div class="field" id="fPass"><label for="aPass" id="aPassLabel">Password</label><input type="password" id="aPass" autocomplete="current-password"></div>
+      <p class="fb" id="authMsg" aria-live="polite"></p>
+      <div class="btns"><button id="authGo" type="button">SIGN IN</button></div>
+      <button class="linkbtn" id="authForgot" type="button">Forgot password?</button>
+      <p class="dim small">Accounts are optional. Playing without one works exactly the same.</p>
+    </div>
+  </div>
+
+  <footer><span id="modeLine"></span> New prompts every day at midnight Eastern.</footer>
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
@@ -504,7 +570,7 @@ function renderLocker(el) {
 
 /* ---------- Online layer ---------- */
 let sb = null;
-try { if (SB_URL && SB_KEY && window.supabase) sb = window.supabase.createClient(SB_URL, SB_KEY, { auth: { persistSession: false } }); } catch { sb = null; }
+try { if (SB_URL && SB_KEY && window.supabase) sb = window.supabase.createClient(SB_URL, SB_KEY, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, storageKey: "olimpico-auth" } }); } catch { sb = null; }
 const ME = (() => {
   let id = store.get("olimpico:device");
   if (!id) { id = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : Math.random().toString(36).slice(2) + Date.now().toString(36); store.set("olimpico:device", id); }
@@ -529,6 +595,7 @@ async function pushPlay(row) {
   queue.push(row);
   const keep = [];
   for (const r of queue) {
+    if (r.user_id && (!ACCOUNT || ACCOUNT.id !== r.user_id)) delete r.user_id; /* signed out since: save it as a guest result */
     try { const { error } = await withTimeout(sb.from("plays").insert(r)); if (error && error.code !== "23505") throw error; }
     catch (e) { keep.push(r); }
   }
@@ -552,7 +619,7 @@ async function loadRemote() {
 async function fetchToday() {
   if (!sb) return null;
   try {
-    const { data, error } = await withTimeout(sb.from("plays").select("device_id,player,prompt_id,canon,tier,points,created_at").eq("day", KEY).limit(5000));
+    const { data, error } = await withTimeout(sb.from("plays").select("device_id,player,prompt_id,canon,tier,points,created_at,user_id").eq("day", KEY).limit(5000));
     if (error) throw error; return data || [];
   } catch { return null; }
 }
@@ -741,7 +808,7 @@ const total = () => S.results.reduce((s, r) => s + TIERS[r.tier].p, 0);
 function save() { if (S.mode === "daily") store.set("olimpico:" + KEY, { ver: POOL_VER, picks: S.picks, idx: S.idx, results: S.results, promptStart: S.promptStart, attempts: S.attempts }); }
 window.claude?.hot?.snapshot?.(() => ({ key: KEY, S }));
 
-function show(id) { for (const s of ["intro", "play", "break", "end", "rankings"]) $(s).classList.toggle("hidden", s !== id); document.body.classList.toggle("playing", id === "play" || id === "break"); scrollTo(0, 0); }
+function show(id) { for (const s of ["intro", "play", "break", "end", "rankings", "mystats"]) $(s).classList.toggle("hidden", s !== id); document.body.classList.toggle("playing", id === "play" || id === "break"); scrollTo(0, 0); }
 function hud() { const t = total(); $("hudDist").textContent = metres(t) + " M"; $("hudPts").textContent = t; }
 
 function renderLadder() {
@@ -814,7 +881,9 @@ function lockIn(m, guess) {
   S.idx++; S.promptStart = null; S.attempts = []; save();
   if (S.mode === "daily" && sb) {
     const log = [...attempts, guess].filter(Boolean).join(" | ").slice(-80);
-    pushPlay({ day: KEY, device_id: ME, player: myName(), prompt_id: p.id, guess: log, canon: m ? m.canon : null, tier, points: TIERS[tier].p });
+    const row = { day: KEY, device_id: ME, player: playerName(), prompt_id: p.id, guess: log, canon: m ? m.canon : null, tier, points: TIERS[tier].p };
+    if (ACCOUNT) row.user_id = ACCOUNT.id;
+    pushPlay(row).then(() => { if (ACCOUNT && S.idx >= 7) acctSync().then(() => acctUI()); });
   }
   showBreak(m, tier);
   moveBall(total()); hud(); celebrate(tier);
@@ -872,6 +941,7 @@ function finish() {
   countdown();
   renderLocker($("locker2"));
   $("lockerPanel").classList.toggle("hidden", S.mode === "practice");
+  renderEndAcct();
   renderReveal(null);
   if (S.mode === "daily" && sb) {
     $("tableWrap").classList.remove("hidden"); $("lb").innerHTML = '<li><span></span><span class="who">Loading…</span><span></span></li>';
@@ -927,8 +997,8 @@ let TABLE = null, rankFrom = "end";
 function tableFrom(rows) {
   const by = new Map();
   for (const r of rows) {
-    const e = by.get(r.device_id) || { id: r.device_id, name: r.player, total: 0, n: 0, last: "" };
-    e.total += r.points; e.n += 1;
+    const e = by.get(r.device_id) || { id: r.device_id, name: r.player, total: 0, n: 0, last: "", acct: false };
+    e.total += r.points; e.n += 1; if (r.user_id) e.acct = true;
     if (r.created_at > e.last) { e.last = r.created_at; e.name = r.player; }
     by.set(r.device_id, e);
   }
@@ -940,6 +1010,7 @@ function tableFrom(rows) {
 function rankRow(e) {
   const li = document.createElement("li"); li.dataset.rank = e.rank; if (e.id === ME) li.className = "me";
   const who = document.createElement("span"); who.className = "who"; who.textContent = e.name;
+  if (e.acct) who.append(pixelStar());
   if (e.n < 7) { const s = document.createElement("small"); s.textContent = ` · ${e.n}/7`; who.append(s); }
   if (e.id === ME) { const s = document.createElement("small"); s.textContent = " · you"; who.append(s); }
   const tot = document.createElement("span"); tot.className = "tot"; tot.textContent = metres(e.total) + "M";
@@ -964,12 +1035,21 @@ function renderTable(rows) {
   $("rkSummary").textContent = n ? `${n} ${n === 1 ? "player" : "players"} today${n > 50 ? " · showing the top 50" : ""}.` : "Nobody has played today yet.";
   fillList($("lbFull"), TABLE, 50);
 }
-async function openRankings() {
-  const vis = ["intro", "end"].find(s => !$(s).classList.contains("hidden"));
+let rkTab = "today";
+async function openRankings(tab) {
+  const vis = ["intro", "end", "mystats"].find(s => !$(s).classList.contains("hidden"));
   if (vis) rankFrom = vis;
   show("rankings");
-  if (!TABLE) $("rkSummary").textContent = "Loading…";
-  renderTable(await fetchToday());
+  await setRkTab(tab === "all" ? "all" : "today");
+}
+async function setRkTab(tab) {
+  rkTab = tab;
+  $("tabToday").setAttribute("aria-pressed", tab === "today"); $("tabAll").setAttribute("aria-pressed", tab === "all");
+  $("rkTitle").textContent = tab === "all" ? "ALL-TIME TABLE" : "TODAY'S TABLE";
+  $("lbFull").classList.toggle("hidden", tab !== "today"); $("lbAll").classList.toggle("hidden", tab !== "all");
+  $("allJoin").classList.toggle("hidden", !(tab === "all" && !ACCOUNT && sb));
+  if (tab === "today") { if (!TABLE) $("rkSummary").textContent = "Loading…"; renderTable(await fetchToday()); }
+  else await loadAllTime();
 }
 async function refreshTable() { $("refreshBtn").disabled = true; const rows = await fetchToday(); renderTable(rows); if (rows) renderReveal(rows); $("refreshBtn").disabled = false; }
 
@@ -986,24 +1066,270 @@ async function liveIntro() {
   $("liveLine").textContent = n ? `${n} ${n === 1 ? "player has" : "players have"} kicked off today.` : "Nobody has played today yet. Set the distance to beat.";
 }
 
+/* ---------- Optional accounts: same game, plus your history on any device and the all-time table ---------- */
+let ACCOUNT = null, ACCT_ROWS = null, ACCT_RANK = null;
+const STAR_PX = ["....#....", "....#....", "...###...", "#########", ".#######.", "..#####..", "..##.##..", ".##...##.", ".#.....#."];
+const STAR_SVG = '<svg viewBox="0 0 9 9" width="13" height="13" aria-hidden="true" shape-rendering="crispEdges">' +
+  STAR_PX.map((row, y) => [...row].map((c, x) => c === "#" ? `<rect x="${x}" y="${y}" width="1" height="1"/>` : "").join("")).join("") + "</svg>";
+function pixelStar() { const s = document.createElement("span"); s.className = "star"; s.title = "Has an Olímpico account"; s.innerHTML = STAR_SVG; return s; }
+const playerName = () => ACCOUNT ? ACCOUNT.name : myName();
+const fmtDist = pts => { const m = pts * 105 / 700; return m >= 1000 ? (m / 1000).toFixed(1) + " KM" : Math.round(m) + " M"; };
+const dayLabel = k => new Date(k + "T12:00:00").toLocaleDateString("en-US", { month: "short", day: "numeric" });
+function acctDays() {
+  const by = new Map();
+  for (const r of ACCT_ROWS || []) {
+    const d = by.get(r.day) || { day: r.day, total: 0, n: 0, tiers: [], devices: new Set() };
+    d.total += r.points; d.n++; d.tiers.push(r.tier); d.devices.add(r.device_id); by.set(r.day, d);
+  }
+  return [...by.values()].sort((a, b) => a.day < b.day ? 1 : -1);
+}
+function playedElsewhereToday() {
+  if (!ACCOUNT || !ACCT_ROWS) return null;
+  const saved = loadSaved(); if (saved && (saved.results.length || saved.promptStart)) return null; /* this device is the one playing */
+  const rows = ACCT_ROWS.filter(r => r.day === KEY && r.device_id !== ME);
+  return rows.length ? { n: rows.length, total: rows.reduce((s, r) => s + r.points, 0) } : null;
+}
+async function acctInit() {
+  if (!sb || !sb.auth) return;
+  try {
+    sb.auth.onAuthStateChange((event, session) => {
+      if (event === "PASSWORD_RECOVERY") setTimeout(() => openAuth("reset"), 0);
+      if (event === "SIGNED_OUT") { ACCOUNT = null; ACCT_ROWS = null; ACCT_RANK = null; acctUI(); }
+    });
+    const { data } = await withTimeout(sb.auth.getSession(), 5000);
+    if (data && data.session) await acctSignedIn(data.session.user);
+  } catch (e) { /* accounts unavailable: guest play is unaffected */ }
+  acctUI();
+}
+async function acctSignedIn(user) {
+  let name = null;
+  try { const { data } = await withTimeout(sb.from("profiles").select("display_name").eq("id", user.id).single()); name = data && data.display_name; } catch {}
+  ACCOUNT = { id: user.id, email: user.email, name: name || (user.user_metadata && user.user_metadata.display_name) || String(user.email || "Player").split("@")[0] };
+  try { await withTimeout(sb.rpc("claim_device", { dev: ME })); } catch {} /* bring this device's earlier results along */
+  await acctSync();
+}
+async function acctSync() {
+  if (!ACCOUNT) return;
+  try {
+    const { data, error } = await withTimeout(sb.from("plays").select("day,prompt_id,tier,points,device_id,created_at").eq("user_id", ACCOUNT.id).order("created_at").limit(10000));
+    if (error) throw error; ACCT_ROWS = data || [];
+  } catch { return; }
+  /* days played on other devices count toward this device's locker and streak */
+  const hist = store.get("olimpico:history") || {}; let changed = false;
+  for (const d of acctDays()) if (hist[d.day] === undefined && (d.day < KEY || d.n >= 7)) { hist[d.day] = d.total; changed = true; }
+  if (changed) store.set("olimpico:history", hist);
+}
+function acctUI() {
+  const on = !!ACCOUNT;
+  $("acctBox").classList.toggle("hidden", !sb);
+  $("signInBtn").classList.toggle("hidden", on); $("myStatsBtn").classList.toggle("hidden", !on); $("signOutBtn").classList.toggle("hidden", !on);
+  const line = $("acctLine"); line.textContent = "";
+  if (on) { line.append("Signed in as "); const b = document.createElement("b"); b.textContent = ACCOUNT.name; line.append(b, ". Your streak follows you to any device, and your results count on the all-time table."); }
+  else line.textContent = "Optional: make a free account to keep your streak on any device and join the all-time table. You can always play without one.";
+  $("nameField").classList.toggle("hidden", on);
+  $("lockerHead").textContent = on ? "Your locker (saved to your account)" : "Your locker (saved on this device)";
+  renderLocker($("locker"));
+  const el = playedElsewhereToday();
+  if (el) {
+    $("startBtn").textContent = el.n >= 7 ? "PLAYED TODAY" : "STARTED ELSEWHERE"; $("startBtn").disabled = true;
+    $("liveLine").textContent = el.n >= 7
+      ? `You already played today on another device: ${fmtDist(el.total)} upfield. Come back after midnight Eastern, or try Practice.`
+      : `You started today's round on another device (${el.n}/7). Finish it there.`;
+  } else if (/PLAYED TODAY|STARTED ELSEWHERE/.test($("startBtn").textContent)) { $("startBtn").textContent = "KICK OFF"; promptsReady(); liveIntro(); }
+  if (!$("end").classList.contains("hidden")) { renderLocker($("locker2")); renderEndAcct(); }
+}
+function renderEndAcct() {
+  const box = $("endAcct"); box.innerHTML = "";
+  const vis = sb && S.mode === "daily"; box.classList.toggle("hidden", !vis); if (!vis) return;
+  const p = document.createElement("p");
+  if (ACCOUNT) {
+    p.append("Saved to your account, "); const b = document.createElement("b"); b.textContent = ACCOUNT.name; p.append(b, ".");
+    const btn = document.createElement("button"); btn.className = "ghost sm"; btn.type = "button"; btn.textContent = "MY STATS"; btn.addEventListener("click", openMyStats);
+    const all = document.createElement("button"); all.className = "ghost sm"; all.type = "button"; all.textContent = "ALL-TIME TABLE"; all.addEventListener("click", () => openRankings("all"));
+    const row = document.createElement("div"); row.className = "btns"; row.append(btn, all); box.append(p, row);
+  } else {
+    p.textContent = "Want this on the all-time table? Make a free account and today's result comes with you. Optional.";
+    const btn = document.createElement("button"); btn.className = "ghost sm"; btn.type = "button"; btn.textContent = "CREATE ACCOUNT"; btn.addEventListener("click", () => openAuth("up"));
+    const row = document.createElement("div"); row.className = "btns"; row.append(btn); box.append(p, row);
+  }
+}
+
+/* all-time table */
+async function loadAllTime() {
+  $("rkSummary").textContent = "Loading…"; $("lbAll").innerHTML = "";
+  try {
+    const { data, error } = await withTimeout(sb.rpc("alltime_table", { max_rows: 50 }));
+    if (error) throw error; renderAllTime(data || []);
+  } catch { $("rkSummary").textContent = "Couldn't load the all-time table. Try Refresh."; }
+  $("allJoin").classList.toggle("hidden", !!ACCOUNT || rkTab !== "all");
+}
+function renderAllTime(rows) {
+  const ol = $("lbAll"); ol.innerHTML = "";
+  const players = rows.length ? +rows[0].players : 0;
+  $("rkSummary").textContent = players
+    ? `${players} ${players === 1 ? "player" : "players"} with accounts, ranked by total distance${players > 50 ? " · top 50" : ""}.`
+    : "Nobody's on the all-time table yet. Make an account and you're first.";
+  let last = 0;
+  for (const r of rows) {
+    if (+r.rank > last + 1 && last >= 50) ol.append(gapRow());
+    last = +r.rank;
+    const li = document.createElement("li"); li.dataset.rank = r.rank; if (ACCOUNT && r.user_id === ACCOUNT.id) { li.className = "me"; ACCT_RANK = { rank: +r.rank, players }; }
+    const who = document.createElement("span"); who.className = "who"; who.textContent = r.display_name; who.append(pixelStar());
+    if (ACCOUNT && r.user_id === ACCOUNT.id) { const sm = document.createElement("small"); sm.textContent = " · you"; who.append(sm); }
+    const tot = document.createElement("span"); tot.className = "tot"; tot.textContent = fmtDist(+r.total);
+    const pts = document.createElement("small"); pts.textContent = `${r.days} ${+r.days === 1 ? "day" : "days"} · best ${fmtDist(+r.best).toLowerCase()}`; tot.append(pts);
+    li.append(who, tot); ol.append(li);
+  }
+  if (ACCOUNT && !rows.some(r => r.user_id === ACCOUNT.id)) $("rkSummary").textContent += ` You're signed in as ${ACCOUNT.name}: finish a daily round and you'll appear here.`;
+}
+
+/* my stats */
+async function openMyStats() {
+  if (!ACCOUNT) return openAuth("in");
+  show("mystats"); $("msLine").textContent = "Loading your history…";
+  await acctSync();
+  try { const { data } = await withTimeout(sb.rpc("alltime_table", { max_rows: 1 })); const me = (data || []).find(r => r.user_id === ACCOUNT.id); ACCT_RANK = me ? { rank: +me.rank, players: +me.players } : null; } catch {}
+  renderMyStats();
+}
+function renderMyStats() {
+  const days = acctDays().filter(d => d.day < KEY || d.n >= 7);
+  const totals = days.map(d => d.total), sum = totals.reduce((a, b) => a + b, 0);
+  const keys = days.map(d => d.day).sort(); const set = new Set(keys);
+  let streak = 0, k = set.has(KEY) ? KEY : utcToKey(keyToUTC(KEY) - 864e5);
+  while (set.has(k)) { streak++; k = utcToKey(keyToUTC(k) - 864e5); }
+  let top = 0, run = 0, prev = null;
+  for (const d of keys) { run = prev && keyToUTC(d) - keyToUTC(prev) === 864e5 ? run + 1 : 1; top = Math.max(top, run); prev = d; }
+  const olim = (ACCT_ROWS || []).filter(r => r.tier === 5).length;
+  $("msLine").textContent = `${ACCOUNT.name} · ${days.length ? `first played ${dayLabel(keys[0])}` : "no completed days yet"}`;
+  const tiles = [["Days", days.length], ["Total", days.length ? fmtDist(sum) : "–"], ["Average", days.length ? fmtDist(Math.round(sum / days.length)) : "–"], ["Best day", days.length ? fmtDist(Math.max(...totals)) : "–"],
+    ["Streak", streak], ["Top streak", top], ["Olímpicos", olim], ["All-time", ACCT_RANK ? `#${ACCT_RANK.rank}` : "–"]];
+  const box = $("msTiles"); box.innerHTML = "";
+  for (const [label, val] of tiles) { const d = document.createElement("div"); d.className = "stat"; const b = document.createElement("b"); b.textContent = val; const s = document.createElement("span"); s.textContent = label; d.append(b, s); box.append(d); }
+  const ol = $("msDays"); ol.innerHTML = "";
+  if (!days.length) { const li = document.createElement("li"); li.dataset.rank = ""; const s = document.createElement("span"); s.className = "who"; s.textContent = "Play today's round and it shows up here."; li.append(s); ol.append(li); }
+  for (const d of days.slice(0, 60)) {
+    const li = document.createElement("li"); li.dataset.rank = "#" + puzzleNo(d.day);
+    const who = document.createElement("span"); who.className = "who"; who.textContent = dayLabel(d.day) + " ";
+    const sq = document.createElement("small"); sq.className = "sq"; sq.style.display = "block"; sq.textContent = d.tiers.map(t => TIERS[t].sq).join(""); who.append(sq);
+    const tot = document.createElement("span"); tot.className = "tot"; tot.textContent = fmtDist(d.total);
+    const pts = document.createElement("small"); pts.textContent = `${d.total} pts`; tot.append(pts);
+    li.append(who, tot); ol.append(li);
+  }
+}
+
+/* sign in / create account / reset password */
+let authMode = "in";
+/* Password-reset emails need a real email service connected to Supabase (its built-in sender only reaches the project team).
+   Turn this on once custom SMTP is set up under Supabase -> Authentication -> SMTP Settings. */
+const RESET_EMAILS = false;
+function openAuth(mode) {
+  authMode = mode || "in"; $("authMsg").textContent = ""; $("authMsg").className = "fb";
+  if (authMode === "up" && !$("aName").value) $("aName").value = (store.get("olimpico:name") || "").trim().slice(0, 24);
+  if (authMode !== "reset") $("aPass").value = "";
+  renderAuth(); $("authModal").classList.remove("hidden");
+  setTimeout(() => (authMode === "up" ? $("aName") : authMode === "reset" ? $("aPass") : $("aEmail")).focus(), 30);
+}
+function closeAuth() { $("authModal").classList.add("hidden"); }
+function renderAuth() {
+  const m = authMode;
+  $("authTitle").textContent = { in: "SIGN IN", up: "CREATE ACCOUNT", forgot: "RESET PASSWORD", reset: "NEW PASSWORD" }[m];
+  $("authTabs").classList.toggle("hidden", m === "forgot" || m === "reset");
+  $("authTabIn").setAttribute("aria-pressed", m === "in"); $("authTabUp").setAttribute("aria-pressed", m === "up");
+  $("fName").classList.toggle("hidden", m !== "up");
+  $("fEmail").classList.toggle("hidden", m === "reset");
+  $("fPass").classList.toggle("hidden", m === "forgot");
+  $("aPassLabel").textContent = m === "in" ? "Password" : "New password (8+ characters)";
+  $("aPass").setAttribute("autocomplete", m === "in" ? "current-password" : "new-password");
+  $("authGo").textContent = { in: "SIGN IN", up: "CREATE ACCOUNT", forgot: "SEND RESET LINK", reset: "SAVE PASSWORD" }[m];
+  $("authForgot").classList.toggle("hidden", m === "up" || m === "reset" || (!RESET_EMAILS && m === "in"));
+  $("authForgot").textContent = m === "forgot" ? "Back to sign in" : "Forgot password?";
+}
+function authError(e) {
+  const msg = String((e && e.message) || e || "");
+  if (/invalid login/i.test(msg)) return "Wrong email or password.";
+  if (/already registered|already been registered|already exists/i.test(msg)) return "That email already has an account. Sign in instead.";
+  if (/rate limit|too many|security purposes/i.test(msg)) return "Too many tries. Wait a minute and try again.";
+  if (/not confirmed/i.test(msg)) return "Confirm your email first (check your inbox), then sign in.";
+  if (/timeout|fetch|network/i.test(msg)) return "Couldn't reach the server. Check your connection.";
+  return msg || "Something went wrong. Try again.";
+}
+async function authSubmit() {
+  const m = authMode, email = $("aEmail").value.trim(), pass = $("aPass").value, name = $("aName").value.trim();
+  const say = (txt, ok) => { $("authMsg").textContent = txt; $("authMsg").className = "fb " + (ok ? "ok" : "no"); };
+  if (m !== "reset" && !/^\S+@\S+\.\S+$/.test(email)) return say("Enter your email address.");
+  if ((m === "in" || m === "up" || m === "reset") && pass.length < (m === "in" ? 1 : 8)) return say(m === "in" ? "Enter your password." : "Use at least 8 characters for your password.");
+  if (m === "up") {
+    if (!name) return say("Pick a name for the tables.");
+    if (badName(name)) return say("Pick a different name. That one isn't allowed on the table.");
+  }
+  $("authGo").disabled = true; say("…", true);
+  try {
+    if (m === "up") {
+      const { data: taken } = await withTimeout(sb.rpc("name_taken", { nm: name }));
+      if (taken) { $("authGo").disabled = false; return say("That name is taken. Try adding a number or your team."); }
+      const { data, error } = await withTimeout(sb.auth.signUp({ email, password: pass, options: { data: { display_name: name }, emailRedirectTo: location.origin + "/" } }), 10000);
+      if (error) throw error;
+      if (data && data.session) { await acctSignedIn(data.user); acctUI(); say(`Account made. You're on the tables as ${ACCOUNT.name}.`, true); setTimeout(closeAuth, 1400); afterAuthRefresh(); }
+      else say("Almost there: check your email to confirm your account, then sign in.", true);
+    } else if (m === "in") {
+      const { data, error } = await withTimeout(sb.auth.signInWithPassword({ email, password: pass }), 10000);
+      if (error) throw error;
+      await acctSignedIn(data.user); acctUI(); say("Signed in.", true); setTimeout(closeAuth, 700); afterAuthRefresh();
+    } else if (m === "forgot") {
+      const { error } = await withTimeout(sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin + "/" }), 10000);
+      if (error) throw error;
+      say("If that email has an account, a reset link is on its way.", true);
+    } else if (m === "reset") {
+      const { data, error } = await withTimeout(sb.auth.updateUser({ password: pass }), 10000);
+      if (error) throw error;
+      if (data && data.user && !ACCOUNT) await acctSignedIn(data.user);
+      acctUI(); say("Password saved. You're signed in.", true); setTimeout(closeAuth, 1200);
+    }
+  } catch (e) { say(authError(e)); }
+  $("authGo").disabled = false;
+}
+function afterAuthRefresh() { if (!$("rankings").classList.contains("hidden")) setRkTab(rkTab); }
+async function signOut() {
+  try { await withTimeout(sb.auth.signOut(), 5000); } catch {}
+  ACCOUNT = null; ACCT_ROWS = null; ACCT_RANK = null; acctUI();
+}
+$("signInBtn").addEventListener("click", () => openAuth("in"));
+$("signOutBtn").addEventListener("click", signOut);
+$("myStatsBtn").addEventListener("click", openMyStats);
+$("msBack").addEventListener("click", () => show("intro"));
+$("authClose").addEventListener("click", closeAuth);
+$("authModal").addEventListener("click", e => { if (e.target === $("authModal")) closeAuth(); });
+$("authTabIn").addEventListener("click", () => { authMode = "in"; $("authMsg").textContent = ""; renderAuth(); });
+$("authTabUp").addEventListener("click", () => { authMode = "up"; $("authMsg").textContent = ""; renderAuth(); });
+$("authForgot").addEventListener("click", () => { authMode = authMode === "forgot" ? "in" : "forgot"; $("authMsg").textContent = ""; renderAuth(); });
+$("authGo").addEventListener("click", authSubmit);
+for (const id of ["aName", "aEmail", "aPass"]) $(id).addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); authSubmit(); } });
+document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("authModal").classList.contains("hidden")) closeAuth(); });
+
 /* ---------- Wiring ---------- */
 $("submitBtn").addEventListener("click", () => { tryGuess(); if (phase === "answering") $("guess").focus(); });
 $("guess").addEventListener("keydown", e => { if (e.key === "Enter" || e.keyCode === 13) { e.preventDefault(); tryGuess(); } });
 $("name").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); $("startBtn").click(); } });
 $("nextBtn").addEventListener("click", () => S.idx >= 7 ? finish() : loadPrompt());
 $("startBtn").addEventListener("click", () => {
-  if (sb && !$("name").value.trim()) { $("liveLine").textContent = "Add your name first so teammates know whose score it is."; $("name").focus(); return; }
-  if (badName($("name").value)) { $("liveLine").textContent = "Pick a different name. That one isn't allowed on the table."; $("name").focus(); return; }
+  const elsewhere = playedElsewhereToday();
+  if (elsewhere) { acctUI(); return; }
+  if (sb && !ACCOUNT && !$("name").value.trim()) { $("liveLine").textContent = "Add your name first so teammates know whose score it is."; $("name").focus(); return; }
+  if (!ACCOUNT && badName($("name").value)) { $("liveLine").textContent = "Pick a different name. That one isn't allowed on the table."; $("name").focus(); return; }
   if (!promptsReady()) return;
   startRound("daily");
 });
 $("practiceBtn").addEventListener("click", () => startRound("practice"));
 $("practiceBtn2").addEventListener("click", () => startRound("practice"));
 $("refreshBtn").addEventListener("click", refreshTable);
-$("openTable").addEventListener("click", openRankings);
-$("tableBtn").addEventListener("click", openRankings);
+$("openTable").addEventListener("click", () => openRankings("today"));
+$("tableBtn").addEventListener("click", () => openRankings("today"));
 $("rkBack").addEventListener("click", () => show(rankFrom));
-$("rkRefresh").addEventListener("click", async () => { $("rkRefresh").disabled = true; renderTable(await fetchToday()); $("rkRefresh").disabled = false; });
+$("rkRefresh").addEventListener("click", async () => { $("rkRefresh").disabled = true; await setRkTab(rkTab); $("rkRefresh").disabled = false; });
+$("tabToday").addEventListener("click", () => setRkTab("today"));
+$("tabAll").addEventListener("click", () => setRkTab("all"));
+$("joinBtn").addEventListener("click", () => openAuth("up"));
+$("joinSignIn").addEventListener("click", () => openAuth("in"));
 $("name").addEventListener("input", e => store.set("olimpico:name", e.target.value.slice(0, 24)));
 $("copyBtn").addEventListener("click", async () => {
   const txt = $("share").textContent;
@@ -1123,6 +1449,7 @@ async function start(data) {
   $("pnum").textContent = puzzleNo(KEY);
   $("name").value = store.get("olimpico:name") || "";
   liveIntro();
+  acctInit();
   const saved = loadSaved();
   if (!saved) S.picks = dayPicks(KEY);
   if (saved && saved.results.length >= 7) { S = { mode: "daily", attempts: [], promptStart: null, ...saved }; moveBall(total(), true); finish(); return; }
@@ -1135,7 +1462,7 @@ async function start(data) {
   }
   show("intro");
 }
-async function boot(data) { await start(data); if (location.hash === "#table" && sb) openRankings(); }
+async function boot(data) { await start(data); if (location.hash === "#table" && sb) openRankings("today"); if (location.hash === "#alltime" && sb) openRankings("all"); }
 window.claude?.hot?.ready ? window.claude.hot.ready(boot) : boot(window.claude?.hot?.data ?? {});
 </script>
 </body>
