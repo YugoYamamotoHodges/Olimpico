@@ -163,7 +163,43 @@ button[disabled] { filter: grayscale(.8) brightness(.7); cursor: default; }
 .big small { font-size: 14px; color: var(--dim); margin-left: 8px; }
 .goal { font-family: var(--pixel); font-size: 26px; color: var(--flag); text-shadow: 4px 4px 0 #b33; animation: blink .6s steps(2) 6; }
 .share { font-family: var(--body); white-space: pre; background: var(--ink-solid); padding: 12px; font-size: 22px; overflow-x: auto; }
-.reveal { display: flex; flex-direction: column; gap: 14px; }
+.reveal { display: flex; flex-direction: column; }
+.ar { border-top: 2px solid #22382a; }
+.ar:last-child { border-bottom: 2px solid #22382a; }
+.arhead, .arhead:active { all: unset; box-sizing: border-box; width: 100%; display: grid; grid-template-columns: 18px 14px minmax(0, 1fr) auto 14px; gap: 10px; align-items: center; padding: 12px 4px; cursor: pointer; transform: none; }
+.arhead:hover { background: rgba(255,255,255,.03); }
+.arhead:focus-visible { outline: 4px dashed var(--t3); outline-offset: -4px; }
+.arnum { font-family: var(--pixel); font-size: 10px; color: var(--dim); }
+.ti { width: 12px; height: 12px; background: var(--c); box-shadow: inset -3px -3px 0 rgba(0,0,0,.28); justify-self: center; }
+.ti.miss { background: none; box-shadow: none; outline: 2px dashed #6b7f6e; outline-offset: -2px; }
+.arbody { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.arq { font-family: var(--pixel); font-size: 8px; line-height: 1.5; color: var(--dim); text-transform: uppercase; letter-spacing: .5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ar.open .arq { white-space: normal; }
+.arans { font-family: var(--pixel); font-size: 12px; line-height: 1.5; color: var(--chalk); overflow-wrap: anywhere; }
+.arwho { font-size: 15px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.arwho b { color: var(--t3); font-weight: 400; }
+.arpts { font-family: var(--pixel); font-size: 12px; color: var(--c); text-align: right; }
+.archev { font-size: 16px; color: var(--dim); text-align: center; transition: transform .15s steps(2); }
+.ar.open .archev { transform: rotate(180deg); color: var(--chalk); }
+.arpanel { display: flex; flex-direction: column; gap: 10px; padding: 0 4px 16px 28px; }
+.chips { display: flex; flex-wrap: wrap; gap: 5px; }
+.chip, .chip:active { font-family: var(--body); font-size: 15px; letter-spacing: 0; color: var(--c); background: #0f1d14; border: 0; margin: 0; padding: 3px 7px; cursor: pointer; transform: none; box-shadow: inset 0 0 0 2px #2c4433; }
+.chip b { font-weight: 400; color: var(--dim); }
+.chip[aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--c); background: #13261a; }
+.chip[aria-pressed="true"] b { color: var(--chalk); }
+.arsearch { width: 100%; font: 18px var(--body); color: var(--chalk); background: #0f1d14; border: 0; padding: 8px 10px; border-radius: 0; box-shadow: inset 0 0 0 2px #2c4433; -webkit-appearance: none; appearance: none; }
+.arsearch:focus { outline: none; box-shadow: inset 0 0 0 2px var(--flag); }
+.arlist { list-style: none; margin: 0; padding: 0 4px 0 0; max-height: 300px; overflow-y: scroll; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--chalk) #0f1d14; }
+.arlist::-webkit-scrollbar { width: 10px; } .arlist::-webkit-scrollbar-track { background: #0f1d14; } .arlist::-webkit-scrollbar-thumb { background: var(--chalk); border: 2px solid #0f1d14; }
+.arlist li { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 8px 6px; border-bottom: 1px solid #1a2b20; font-size: 18px; }
+.arlist li.me { background: color-mix(in srgb, var(--c) 16%, transparent); box-shadow: inset 3px 0 0 0 var(--c); }
+.arlist .an { overflow-wrap: anywhere; display: flex; flex-direction: column; }
+.arlist .an small { color: var(--dim); font-size: 14px; }
+.arlist li.me .an small { color: var(--c); }
+.arlist .ap { font-family: var(--pixel); font-size: 9px; color: var(--c); }
+.arfoot { display: flex; justify-content: space-between; font-size: 15px; color: var(--dim); }
+.arempty { margin: 0; }
+.h2sub { font-size: 8px; color: var(--dim); letter-spacing: 1px; margin-left: 8px; vertical-align: 2px; }
 .card { background: var(--ink-solid); padding: 14px; display: flex; flex-direction: column; gap: 10px; box-shadow: inset 4px 0 0 0 var(--c); }
 .card .q { font-family: var(--pixel); font-size: 11px; line-height: 1.6; }
 .pick { font-size: 20px; }
@@ -355,8 +391,8 @@ input[type=email]:focus, input[type=password]:focus { outline: none; box-shadow:
       <div class="btns"><button id="openTable" type="button">FULL TABLE ▶</button></div>
     </div>
     <div class="panel">
-      <h2>THE ANSWERS</h2>
-      <p class="dim" id="revealNote">Rarest first. Percentages show how many players gave each answer today.</p>
+      <h2>THE ANSWERS <span class="h2sub">TAP A PROMPT FOR EVERY ANSWER</span></h2>
+      <p class="dim" id="revealNote">Rarest first. Filter by tier, or search for any answer.</p>
       <div class="reveal" id="reveal"></div>
     </div>
   </section>
@@ -877,7 +913,7 @@ function lockIn(m, guess) {
   const p = POOL[S.picks[S.idx]];
   const tier = m ? m.tier : 0;
   const attempts = S.attempts.slice();
-  S.results.push({ pid: p.id, guess, canon: m ? m.canon : null, tier, tries: attempts.length });
+  S.results.push({ pid: p.id, guess, canon: m ? m.canon : null, tier, tries: attempts.length, last: m ? "" : (attempts[attempts.length - 1] || "") });
   S.idx++; S.promptStart = null; S.attempts = []; save();
   if (S.mode === "daily" && sb) {
     const log = [...attempts, guess].filter(Boolean).join(" | ").slice(-80);
@@ -947,49 +983,91 @@ function finish() {
     $("tableWrap").classList.remove("hidden"); $("lb").innerHTML = '<li><span></span><span class="who">Loading…</span><span></span></li>';
     fetchToday().then(rows => { renderTable(rows); renderReveal(rows); });
   } else $("tableWrap").classList.add("hidden");
-  $("revealNote").textContent = sb && S.mode === "daily" ? "Rarest first. Percentages show how many players gave each answer today." : "Rarest first.";
+  $("revealNote").textContent = "Rarest first. Filter by tier, or search for any answer.";
 }
 
+function tierIcon(tier) { const s = document.createElement("span"); s.className = "ti" + (tier ? "" : " miss"); s.style.setProperty("--c", TIERS[tier].c); s.setAttribute("aria-hidden", "true"); return s; }
 function renderReveal(rows) {
   const box = $("reveal"); box.innerHTML = "";
+  const fmtN = k => k.toLocaleString("en-US");
   S.results.forEach((r, i) => {
     const p = POOL.find(x => x.id === r.pid);
     if (!p) return;
     const here = rows ? rows.filter(x => x.prompt_id === p.id) : [];
     const counts = new Map(); for (const x of here) if (x.canon) counts.set(x.canon, (counts.get(x.canon) || 0) + 1);
-    const n = here.length;
-    const T = TIERS[r.tier];
-    const card = document.createElement("div"); card.className = "card"; card.style.setProperty("--c", T.c);
-    const q = document.createElement("div"); q.className = "q"; q.textContent = `${i + 1}. ${p.q}`;
-    const pick = document.createElement("p"); pick.className = "pick";
-    const b = document.createElement("b"); b.textContent = r.canon ? `${r.canon} · ${T.n} +${T.p}` : "No answer · +0";
-    pick.append("You: ", b);
-    if (r.tries) pick.append(` (${r.tries} wrong ${r.tries === 1 ? "guess" : "guesses"} first)`);
-    card.append(q, pick);
-    const more = document.createElement("details");
-    const moreBody = document.createElement("div");
-    let hiddenCount = 0;
-    for (let tier = 5; tier >= 1; tier--) {
-      const list = p.a.filter(a => a[1] === tier).map(a => a[0]);
-      if (!list.length) continue;
-      list.sort((a, b) => (counts.get(b) || 0) - (counts.get(a) || 0) || a.localeCompare(b));
-      const row = document.createElement("div"); row.className = "tierrow"; row.style.setProperty("--c", TIERS[tier].c);
-      const h = document.createElement("h3"); h.textContent = `${TIERS[tier].n.toUpperCase()} · ${TIERS[tier].p}`;
-      const ans = document.createElement("div"); ans.className = "ans";
-      for (const name of list) {
-        const s = document.createElement("span"); s.textContent = name;
-        if (name === r.canon) s.className = "me";
-        if (n && counts.get(name)) { const em = document.createElement("em"); em.textContent = Math.round(counts.get(name) / n * 100) + "%"; s.append(em); }
-        ans.append(s);
-      }
-      row.append(h, ans);
-      if (tier >= 4) card.append(row); else { moreBody.append(row); hiddenCount += list.length; }
+    const live = !!rows, T = TIERS[r.tier];
+    const item = document.createElement("div"); item.className = "ar"; item.style.setProperty("--c", T.c);
+    /* the row: number, tier icon, prompt, your answer, how many others chose it, points */
+    const head = document.createElement("button"); head.type = "button"; head.className = "arhead"; head.setAttribute("aria-expanded", "false");
+    const num = document.createElement("span"); num.className = "arnum"; num.textContent = i + 1;
+    const body = document.createElement("span"); body.className = "arbody";
+    const q = document.createElement("span"); q.className = "arq"; q.textContent = p.q;
+    const ans = document.createElement("span"); ans.className = "arans";
+    ans.textContent = r.canon || (r.last ? `“${r.last}”` : "No answer");
+    body.append(q, ans);
+    if (r.canon && live) {
+      const others = Math.max(0, (counts.get(r.canon) || 1) - 1);
+      const who = document.createElement("span"); who.className = "arwho";
+      if (others) { const b = document.createElement("b"); b.textContent = fmtN(others); who.append(b, ` ${others === 1 ? "other" : "others"} chose this`); }
+      else who.textContent = "Nobody else chose this";
+      body.append(who);
     }
-    if (hiddenCount) {
-      const sum = document.createElement("summary"); sum.textContent = `SHOW ${hiddenCount} MORE ANSWERS`;
-      more.append(sum, moreBody); card.append(more);
+    const pts = document.createElement("span"); pts.className = "arpts"; pts.textContent = T.p;
+    const chev = document.createElement("span"); chev.className = "archev"; chev.setAttribute("aria-hidden", "true"); chev.textContent = "▾";
+    head.append(num, tierIcon(r.tier), body, pts, chev);
+    /* the dropdown: tier chips with counts, search, every answer (100 at a time, more on scroll) */
+    const panel = document.createElement("div"); panel.className = "arpanel hidden";
+    const all = p.a.map(a => ({ name: a[0], tier: a[1], keys: [a[0], ...a.slice(2)].map(norm), c: counts.get(a[0]) || 0 }))
+      .sort((x, y) => y.tier - x.tier || y.c - x.c || x.name.localeCompare(y.name));
+    const chips = document.createElement("div"); chips.className = "chips"; chips.setAttribute("role", "group"); chips.setAttribute("aria-label", "Filter by tier");
+    let tierOn = 0, query = "", shown = [], limit = 100;
+    const chipFor = (tier, label, count) => {
+      const c = document.createElement("button"); c.type = "button"; c.className = "chip"; c.dataset.tier = tier;
+      c.style.setProperty("--c", tier ? TIERS[tier].c : "var(--chalk)");
+      c.setAttribute("aria-pressed", tier === 0 ? "true" : "false");
+      const l = document.createElement("span"); l.textContent = label; const k = document.createElement("b"); k.textContent = count; c.append(l, " ", k);
+      c.addEventListener("click", () => { tierOn = tier; for (const o of chips.children) o.setAttribute("aria-pressed", o === c ? "true" : "false"); refilter(); });
+      return c;
+    };
+    chips.append(chipFor(0, "All", all.length));
+    for (let tier = 5; tier >= 1; tier--) { const k = all.filter(a => a.tier === tier).length; if (k) chips.append(chipFor(tier, TIERS[tier].n, k)); }
+    const search = document.createElement("input"); search.type = "search"; search.className = "arsearch";
+    search.placeholder = "Search all answers…"; search.setAttribute("aria-label", `Search answers for prompt ${i + 1}`);
+    search.autocomplete = "off"; search.spellcheck = false; search.setAttribute("autocapitalize", "off");
+    search.addEventListener("input", () => { query = norm(search.value); refilter(); });
+    const list = document.createElement("ul"); list.className = "arlist";
+    const empty = document.createElement("p"); empty.className = "dim small hidden arempty"; empty.textContent = "No answers match.";
+    const foot = document.createElement("div"); foot.className = "arfoot"; const fl = document.createElement("span"), fr = document.createElement("span"); foot.append(fl, fr);
+    function rowFor(a) {
+      const li = document.createElement("li"); li.style.setProperty("--c", TIERS[a.tier].c);
+      if (a.name === r.canon) li.className = "me";
+      const s = document.createElement("span"); s.className = "an"; s.textContent = a.name;
+      if (a.name === r.canon) { const y = document.createElement("small"); y.textContent = "your pick"; s.append(y); }
+      else if (live && a.c) { const y = document.createElement("small"); y.textContent = `${fmtN(a.c)} chose this`; s.append(y); }
+      const pt = document.createElement("span"); pt.className = "ap"; pt.textContent = "+" + TIERS[a.tier].p;
+      li.append(tierIcon(a.tier), s, pt); return li;
     }
-    box.append(card);
+    function paint() {
+      const from = list.children.length;
+      for (const a of shown.slice(from, limit)) list.append(rowFor(a));
+      const n = Math.min(limit, shown.length);
+      fl.textContent = `${fmtN(n)} of ${fmtN(shown.length)} answers`;
+      fr.textContent = shown.length > limit ? "Scroll for more" : "";
+      empty.classList.toggle("hidden", shown.length > 0); foot.classList.toggle("hidden", !shown.length);
+    }
+    function refilter() {
+      shown = all.filter(a => (!tierOn || a.tier === tierOn) && (!query || a.keys.some(k => k.includes(query))));
+      limit = 100; list.innerHTML = ""; list.scrollTop = 0; paint();
+    }
+    list.addEventListener("scroll", () => { if (shown.length > limit && list.scrollTop + list.clientHeight > list.scrollHeight - 60) { limit += 100; paint(); } });
+    panel.append(chips, search, list, empty, foot);
+    head.addEventListener("click", () => {
+      const open = panel.classList.contains("hidden");
+      panel.classList.toggle("hidden", !open); head.setAttribute("aria-expanded", open ? "true" : "false"); item.classList.toggle("open", open);
+      if (open && !shown.length && !list.children.length) refilter();
+    });
+    item.append(head, panel);
+    box.append(item);
   });
 }
 
@@ -1111,7 +1189,7 @@ async function acctSignedIn(user) {
 async function acctSync() {
   if (!ACCOUNT) return;
   try {
-    const { data, error } = await withTimeout(sb.from("plays").select("day,prompt_id,tier,points,device_id,created_at").eq("user_id", ACCOUNT.id).order("created_at").limit(10000));
+    const { data, error } = await withTimeout(sb.from("plays").select("day,prompt_id,tier,points,device_id,created_at,canon").eq("user_id", ACCOUNT.id).order("created_at").limit(10000));
     if (error) throw error; ACCT_ROWS = data || [];
   } catch { return; }
   /* days played on other devices count toward this device's locker and streak */
@@ -1130,6 +1208,8 @@ function acctUI() {
   $("lockerHead").textContent = on ? "Your locker (saved to your account)" : "Your locker (saved on this device)";
   renderLocker($("locker"));
   const el = playedElsewhereToday();
+  /* finished today's round on another device: bring the whole round here (answers, share card, today's answers) */
+  if (el && el.n >= 7 && !$("intro").classList.contains("hidden") && restoreFromAccount()) return;
   if (el) {
     $("startBtn").textContent = el.n >= 7 ? "PLAYED TODAY" : "STARTED ELSEWHERE"; $("startBtn").disabled = true;
     $("liveLine").textContent = el.n >= 7
@@ -1137,6 +1217,18 @@ function acctUI() {
       : `You started today's round on another device (${el.n}/7). Finish it there.`;
   } else if (/PLAYED TODAY|STARTED ELSEWHERE/.test($("startBtn").textContent)) { $("startBtn").textContent = "KICK OFF"; promptsReady(); liveIntro(); }
   if (!$("end").classList.contains("hidden")) { renderLocker($("locker2")); renderEndAcct(); }
+}
+function restoreFromAccount() {
+  const picks = dayPicks(KEY); if (picks.length !== 7 || !ACCT_ROWS) return false;
+  const byId = new Map(ACCT_ROWS.filter(r => r.day === KEY).map(r => [r.prompt_id, r]));
+  const results = [];
+  for (const i of picks) {
+    const p = POOL[i], r = p && byId.get(p.id); if (!r) return false;
+    results.push({ pid: p.id, guess: r.canon || "", canon: r.canon || null, tier: r.tier, tries: 0 });
+  }
+  S = { mode: "daily", picks, idx: 7, results, promptStart: null, attempts: [] };
+  save(); moveBall(total(), true); hud(); finish();
+  return true;
 }
 function renderEndAcct() {
   const box = $("endAcct"); box.innerHTML = "";
@@ -1146,7 +1238,8 @@ function renderEndAcct() {
     p.append("Saved to your account, "); const b = document.createElement("b"); b.textContent = ACCOUNT.name; p.append(b, ".");
     const btn = document.createElement("button"); btn.className = "ghost sm"; btn.type = "button"; btn.textContent = "MY STATS"; btn.addEventListener("click", openMyStats);
     const all = document.createElement("button"); all.className = "ghost sm"; all.type = "button"; all.textContent = "ALL-TIME TABLE"; all.addEventListener("click", () => openRankings("all"));
-    const row = document.createElement("div"); row.className = "btns"; row.append(btn, all); box.append(p, row);
+    const out = document.createElement("button"); out.className = "linkbtn"; out.type = "button"; out.textContent = "Sign out"; out.addEventListener("click", signOut);
+    const row = document.createElement("div"); row.className = "btns"; row.append(btn, all); box.append(p, row, out);
   } else {
     p.textContent = "Want this on the all-time table? Make a free account and today's result comes with you. Optional.";
     const btn = document.createElement("button"); btn.className = "ghost sm"; btn.type = "button"; btn.textContent = "CREATE ACCOUNT"; btn.addEventListener("click", () => openAuth("up"));
