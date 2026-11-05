@@ -151,6 +151,8 @@ async function resolveManagers(cond) {
 }
 
 /* ---------- building an answer list ---------- */
+/* people who should never show up as a fun answer, whatever Wikidata lists them as */
+const BLOCKED = /^(Jimmy Savile)$/i;
 export async function buildRows(cond, apps = []) {
   const posTok = cond.match(/__POS_(Q\d+)__/), posSet = posTok ? await positionSet(posTok[1]) : null;
   if (posTok) cond = cond.replace(posTok[0], POS_TRIPLE);
@@ -167,6 +169,7 @@ export async function buildRows(cond, apps = []) {
     const qid = x.item.value.split("/").pop(); if (seen.has(qid)) continue; seen.add(qid);
     const name = cleanLabel(x.label.value);
     if (/^Q\d+$/.test(name)) continue;
+    if (BLOCKED.test(name)) continue;
     let verified = true, appsShown = null;
     for (const n of apps) {
       const am = x["a" + n] ? +x["a" + n].value : null, unknown = x["u" + n] ? +x["u" + n].value > 0 : true;

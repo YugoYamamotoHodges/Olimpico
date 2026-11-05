@@ -128,7 +128,7 @@ export function allIdeas() {
     cond: `__SENIOR_NT_${cid}_1__\n  ${IS_PLAYER}\n  ${NOT_WOMEN}\n  __POS_${pos}__`, apps: ["1"], min: 20, minKnown: 8 }) });
   for (const [id, phrase] of AWARDS) ideas.push({ family: "award", key: "award:" + id, make: async () => ({
     id: "award-" + id.toLowerCase(), ents: [id], q: `Name a winner of ${phrase}`, hint: "Any year.", tpl: "award", params: { tpl: "award", a: { id, label: phrase } },
-    cond: has("P166", "wd:" + id, 1), min: 8, minKnown: 6 }) });
+    cond: has("P166", "wd:" + id, 1), min: 15, minKnown: 6 }) }); /* Wikidata misses winners on small award lists, so need 15+ */
   for (const [id, phrase] of TROPHIES) { const cond = `?ed wdt:P3450 wd:${id} ; wdt:P1346 ?item . ?item wdt:P31/wdt:P279* wd:Q476028 .`; ideas.push({ family: "trophy", key: "trophy:" + id, make: async () => ({
     id: "won-" + id.toLowerCase(), ents: [id], q: `Name a club that has won ${phrase}`, hint: "Every edition. Clubs, past or present.", tpl: "custom", params: { tpl: "custom", cond },
     cond, min: 8, minKnown: 5,
