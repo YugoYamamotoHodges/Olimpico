@@ -1,17 +1,17 @@
-/* Olímpico autopilot: keeps the next week of prompts planned so all you do is review.
+/* Olímpico autopilot: keeps the next week of prompts scheduled. You just check them on the Studio's Schedule page.
 
    Every run:
-     1. Looks at the next DAYS_AHEAD days. Any day with fewer than 7 prompts (approved + planned drafts)
-        gets new drafts, built from Wikidata, mixed by family, checked for difficulty, never repeated.
-        They're saved as drafts with a planned day and slot; players can't see drafts.
-   Night run (MODE=night) also:
-     2. Approves tomorrow's planned drafts you didn't get to, starring the Studio's top suggested
-        Olímpico, so the game never has to repeat old prompts. (Turn off with AUTO_APPROVE=false.)
+     1. Schedules any planned drafts from earlier runs (and tidies them: blocked names out, thin award lists cut).
+     2. Looks at the next DAYS_AHEAD days. Any day with fewer than 7 prompts gets new ones, built from Wikidata,
+        mixed by family, checked for difficulty, never repeated. Each goes straight onto the schedule with the
+        Studio's top suggested Olímpico starred. Edit or remove any of them from the Studio's Schedule page.
+   With AUTO_APPROVE=false it saves drafts for review instead, and only the night run (MODE=night)
+   schedules tomorrow's leftovers so the game never repeats old prompts.
 
    Env: SUPABASE_SECRET_KEY (required unless DRY_RUN), MODE=plan|night, DRY_RUN=1, DAYS_AHEAD=7, AUTO_APPROVE=true */
 import { readFileSync, writeFileSync, appendFileSync, existsSync, mkdirSync } from "node:fs";
 import { createClient } from "@supabase/supabase-js";
-import { buildRows, difficulty, toDbRow, rowsFromDb, tierRows, suggestions } from "./engine.mjs";
+import { buildRows, difficulty, toDbRow, pickOlimpico, BLOCKED } from "./engine.mjs";
 import { allIdeas } from "./catalog.mjs";
 import { describe, fillDay, addDays, etToday, ENT_GAP } from "./plan.mjs";
 
@@ -62,11 +62,40 @@ for (const k of Object.keys(skip)) if (skip[k].until < today) delete skip[k];
 mkdirSync(new URL("./state/", import.meta.url).pathname, { recursive: true });
 function saveSkip() { if (DRY) return; writeFileSync(SKIP_FILE, JSON.stringify(skip, null, 1)); }
 
+/* Schedule planned drafts for days from..to: tidy them, star an Olímpico if none, keep their planned slot if free. */
+async function approvePlanned(from, to, title) {
+  const { data, error } = await sb.from("prompts").select("id").eq("status", "draft").gte("meta->plan->>day", from).lte("meta->plan->>day", to);
+  if (error) throw new Error("Supabase: " + error.message);
+  if (!data.length) return;
+  say(`\n## ${title}`);
+  const taken = {};
+  for (const { id } of data) {
+    const row = await fullRow(id), day = row.meta.plan.day;
+    if (!taken[day]) { const { data: live } = await sb.from("prompts").select("slot").eq("status", "approved").eq("day", day); taken[day] = new Set((live || []).map(r => r.slot)); }
+    /* tidy: drop blocked names; award lists that are too short are missing real winners */
+    row.answers = row.answers.filter(a => !BLOCKED.test(a[0]));
+    if (row.meta.rows) row.meta.rows = row.meta.rows.filter(x => !BLOCKED.test(x.n));
+    if (row.template === "award" && row.answers.length < 15) { row.status = "cut"; row.updated_at = new Date().toISOString(); await write(row); say(`- cut (only ${row.answers.length} winners on Wikidata, real list is longer): ${row.q}`); continue; }
+    let slot = row.meta.plan.slot; if (taken[day].has(slot)) { slot = 0; while (taken[day].has(slot)) slot++; }
+    if (slot > 6) { say(`- ${day} is full, left as a draft: ${row.q}`); continue; }
+    const star = pickOlimpico(row);
+    row.status = "approved"; row.day = day; row.slot = slot; taken[day].add(slot);
+    row.meta.auto = { ...(row.meta.auto || {}), scheduled: new Date().toISOString(), reviewed: false };
+    row.updated_at = new Date().toISOString();
+    await write(row);
+    say(`- ${day}: ${row.q} · Olímpico: ${star}`);
+  }
+}
+
 async function main() {
-  say(`Olímpico autopilot · ${MODE}${DRY ? " · DRY RUN (nothing saved)" : ""} · today ${today} (Eastern)`);
+  say(`Olímpico autopilot · ${MODE}${AUTO_APPROVE ? " · schedules directly" : " · drafts for review"}${DRY ? " · DRY RUN (nothing saved)" : ""} · today ${today} (Eastern)`);
+  const last0 = addDays(today, DAYS_AHEAD);
+  /* 1. planned drafts → schedule (all of them when auto-approving; at night, tomorrow's leftovers otherwise) */
+  if (AUTO_APPROVE) await approvePlanned(tomorrow, last0, "Scheduled earlier drafts");
+  else if (MODE === "night") await approvePlanned(tomorrow, tomorrow, `Auto-approved for ${tomorrow}`);
   const rows = await loadAll();
   const existing = new Set(rows.map(r => r.id));
-  const last = addDays(today, DAYS_AHEAD);
+  const last = last0;
 
   /* what's already on each day: approved prompts plus planned drafts */
   const placed = [], slots = {};
@@ -126,12 +155,18 @@ async function main() {
       if (g.reuse) {
         const row = await fullRow(g.reuse);
         row.meta = { ...(row.meta || {}), plan: { day, slot } };
-        await write(row); lines.push(`↺ ${row.q}`);
+        let star = "";
+        if (AUTO_APPROVE) { star = pickOlimpico(row); row.status = "approved"; row.day = day; row.slot = slot; row.meta.auto = { ...(row.meta.auto || {}), scheduled: new Date().toISOString() }; }
+        row.updated_at = new Date().toISOString();
+        await write(row); lines.push(`↺ ${row.q}${star ? ` · Olímpico: ${star}` : ""}`);
       } else {
         const s = g.spec;
-        await write(toDbRow({ id: s.id, q: s.q, hint: s.hint, template: s.tpl, params: s.params, rows: g.answers,
-          extraMeta: { plan: { day, slot }, auto: { family: g.idea.family, kind: g.idea.kind || null, ents: s.ents, known: g.diff.known, total: g.diff.total, built: new Date().toISOString() } } }));
-        lines.push(`${s.q} — ${g.diff.total} answers, ${g.diff.known} well known (e.g. ${g.diff.top5.slice(0, 3).join(", ")})`);
+        const row = toDbRow({ id: s.id, q: s.q, hint: s.hint, template: s.tpl, params: s.params, rows: g.answers,
+          extraMeta: { plan: { day, slot }, auto: { family: g.idea.family, kind: g.idea.kind || null, ents: s.ents, known: g.diff.known, total: g.diff.total, built: new Date().toISOString(), reviewed: false } } });
+        let star = "";
+        if (AUTO_APPROVE) { star = pickOlimpico(row); row.status = "approved"; row.day = day; row.slot = slot; row.meta.auto.scheduled = new Date().toISOString(); }
+        await write(row);
+        lines.push(`${s.q} — ${g.diff.total} answers, ${g.diff.known} well known (e.g. ${g.diff.top5.slice(0, 3).join(", ")})${star ? ` · Olímpico: ${star}` : ""}`);
       }
     }
     if (got.length < open) lines.push(`⚠️ Only found ${got.length} of ${open} fitting prompts: the idea catalog is running low (add more in automation/catalog.mjs).`);
@@ -144,33 +179,6 @@ async function main() {
 
   say(`\nIdeas still unused: ${left.map(([f, n]) => `${f} ${n}`).join(", ")} (about ${Math.floor(left.reduce((a, [, n]) => a + n, 0) / 7)} days' worth before checks)`);
 
-  /* ---------- 2. night: approve tomorrow's leftovers so nothing repeats ---------- */
-  if (MODE === "night" && AUTO_APPROVE) {
-    const { data, error } = await sb.from("prompts").select("id").eq("status", "draft").eq("meta->plan->>day", tomorrow);
-    if (error) throw new Error("Supabase: " + error.message);
-    const { data: live } = await sb.from("prompts").select("slot").eq("status", "approved").eq("day", tomorrow);
-    const taken = new Set((live || []).map(r => r.slot));
-    say(`\n## Auto-approved for ${tomorrow}`);
-    if (!data.length) say("Nothing left to approve: you reviewed them all.");
-    for (const { id } of data) {
-      const row = await fullRow(id);
-      let slot = row.meta.plan.slot; if (taken.has(slot)) { slot = 0; while (taken.has(slot)) slot++; }
-      if (slot > 6) { say(`- skipped (day full): ${row.q}`); continue; }
-      const rs = rowsFromDb(row); tierRows(rs, (row.meta && row.meta.gamma) || 1);
-      let pick = rs.find(r => r.star);
-      if (!pick) {
-        pick = suggestions(rs)[0] || rs.filter(r => r.v !== false).sort((a, b) => a.share - b.share)[0];
-        const i = row.answers.findIndex(a => a[0] === pick.name);
-        row.answers[i] = [row.answers[i][0], 5, ...row.answers[i].slice(2)];
-        const m = row.meta.rows && row.meta.rows.find(x => x.n === pick.name); if (m) m.s = true;
-      }
-      row.status = "approved"; row.day = tomorrow; row.slot = slot; taken.add(slot);
-      row.meta.auto = { ...(row.meta.auto || {}), fallback: new Date().toISOString() };
-      row.updated_at = new Date().toISOString();
-      await write(row);
-      say(`- ${row.q} · Olímpico: ${pick.name}`);
-    }
-  }
   if (SUMMARY) appendFileSync(SUMMARY, out.join("\n") + "\n");
 }
 
