@@ -1,13 +1,12 @@
 # Prompt autopilot
 
-Keeps the next 7 days of Olímpico prompts planned, so your only job is reviewing them and picking the Olímpicos.
+Keeps the next 7 days of Olímpico prompts scheduled, each with a suggested Olímpico, so your only job is checking them.
 
 ## What it does
 
-A GitHub Action (`.github/workflows/autopilot.yml`) runs twice a day:
+A GitHub Action (`.github/workflows/autopilot.yml`) runs twice a day, at about 9:00 am and 9:30 pm Eastern. Any day in the next week with fewer than 7 prompts gets new ones, built from Wikidata like the Studio's. They go **straight onto the schedule** with the Studio's top suggested Olímpico starred.
 
-- **~9:00 am Eastern:** every day in the next week that has fewer than 7 prompts gets new drafts. Each draft is built from Wikidata like the Studio's, and saved with a **planned day and slot**. Players never see drafts.
-- **~9:30 pm Eastern:** the same, and then any of **tomorrow's** drafts you haven't approved go live, with the Studio's top suggested Olímpico starred. That way the game never falls back to repeating old prompts. To switch this off, add a repository variable `AUTO_APPROVE` = `false` (Settings → Secrets and variables → Actions → Variables).
+If you'd rather approve everything yourself, add a repository variable `AUTO_APPROVE` = `false` (Settings → Secrets and variables → Actions → Variables). The autopilot then saves drafts instead, and only schedules tomorrow's leftovers at night so the game never repeats.
 
 ### Keeping prompts fair
 
@@ -21,9 +20,10 @@ The ideas live in `catalog.mjs`. To add more, add a club, pair, country, award o
 
 ## Your part
 
-1. Open the Studio → **Drafts**. The autopilot's drafts are grouped by day.
-2. Open one, star 1–2 Olímpicos (the suggestions are a good start), and click **Approve & schedule**. It keeps its planned day, and the next draft opens automatically.
-3. Don't like one? Click **Cut**. The next run plans a replacement.
+Open the Studio → **Schedule**. Prompts you haven't looked at yet are marked *autopilot · not checked*.
+
+- **Edit** opens a prompt. Change the Olímpico, rename answers ("Real Madrid Club de Fútbol" → "Real Madrid"), remove bad ones, then **Save changes**. That marks it checked.
+- **Replace** (or *Remove from schedule* in the editor) drops a prompt for good. The next run fills the slot with a new one.
 
 ## Setup (once)
 

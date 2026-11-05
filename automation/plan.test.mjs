@@ -83,3 +83,16 @@ test("allowed() blocks a fourth fun prompt and a same-day entity", () => {
   assert.equal(allowed({ family: "club", ents: ["Q1"] }, "2026-11-06", [{ day: "2026-11-08", family: "pair", ents: ["Q1", "Q2"] }]), false);
   assert.equal(allowed({ family: "club", ents: ["Q1"] }, "2026-11-06", [{ day: "2026-11-10", family: "pair", ents: ["Q1", "Q2"] }]), true);
 });
+
+import { pickOlimpico } from "./engine.mjs";
+test("pickOlimpico stars the best-known answer in the rarest tier, and leaves an existing star alone", () => {
+  const names = ["Messi", "Ronaldo", "Neymar", "Mbappé", "Kane", "Salah", "Modrić", "Obscure One", "Rare But Known", "Very Rare"];
+  const pv = [9e6, 8e6, 3e6, 3e6, 2e6, 2e6, 1e6, 500, 60000, 900];
+  const row = { answers: names.map(n => [n, 1]), meta: { gamma: 1, rows: names.map((n, i) => ({ n, pv: pv[i], v: true })) } };
+  const name = pickOlimpico(row);
+  assert.equal(name, "Modrić"); // best-known answer in the rarest tier, same as the Studio's first suggestion
+  assert.deepEqual(row.answers.find(a => a[1] === 5)[0], "Modrić");
+  assert.equal(row.meta.rows.find(x => x.n === "Modrić").s, true);
+  assert.equal(pickOlimpico(row), "Modrić", "second call keeps the existing star");
+  assert.equal(row.answers.filter(a => a[1] === 5).length, 1);
+});

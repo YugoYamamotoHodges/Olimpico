@@ -152,7 +152,7 @@ async function resolveManagers(cond) {
 
 /* ---------- building an answer list ---------- */
 /* people who should never show up as a fun answer, whatever Wikidata lists them as */
-const BLOCKED = /^(Jimmy Savile)$/i;
+export const BLOCKED = /^(Jimmy Savile)$/i;
 export async function buildRows(cond, apps = []) {
   const posTok = cond.match(/__POS_(Q\d+)__/), posSet = posTok ? await positionSet(posTok[1]) : null;
   if (posTok) cond = cond.replace(posTok[0], POS_TRIPLE);
@@ -234,4 +234,18 @@ export function toDbRow({ id, q, hint, template, params, rows, status = "draft",
 export function rowsFromDb(row) {
   const m = row.meta && row.meta.rows ? Object.fromEntries(row.meta.rows.map(x => [x.n, x])) : {};
   return (row.answers || []).map(([n, t, ...al]) => { const x = m[n] || {}; return { name: n, qid: x.q || null, pv: x.pv ?? Math.pow(10, 5 - Math.min(4, t)), sl: x.sl || 0, article: x.a || "", al, star: t === 5 || !!x.s, manual: x.t != null, tier: x.t != null ? x.t : (t === 5 ? 4 : t), v: x.v !== false, apps: x.ap ?? null }; });
+}
+
+/* Star one Olímpico on a stored database row (the Studio's top suggestion), unless one is already starred.
+   Returns the starred answer's name. */
+export function pickOlimpico(row) {
+  const already = (row.answers || []).find(a => a[1] === 5);
+  if (already) return already[0];
+  const rs = rowsFromDb(row); tierRows(rs, (row.meta && row.meta.gamma) || 1);
+  const pick = suggestions(rs)[0] || rs.filter(r => r.v !== false).sort((a, b) => a.share - b.share)[0];
+  if (!pick) return null;
+  const i = row.answers.findIndex(a => a[0] === pick.name);
+  row.answers[i] = [row.answers[i][0], 5, ...row.answers[i].slice(2)];
+  const m = row.meta && row.meta.rows && row.meta.rows.find(x => x.n === pick.name); if (m) m.s = true;
+  return pick.name;
 }

@@ -175,6 +175,7 @@ td input[type=text] { padding: 4px 6px; font-size: 14px; }
   <!-- SCHEDULE -->
   <section id="v-schedule" class="hidden card">
     <div class="row" style="justify-content:space-between"><h2>SCHEDULE</h2><button id="refreshSched" type="button">Refresh</button></div>
+    <p class="small dim">The autopilot keeps the next week full, each prompt with a suggested Olímpico. Tap Edit to check one: change the Olímpico, fix names, then Save. Replace drops a prompt and the autopilot fills the slot at its next run (about 9 am / 9:30 pm).</p>
     <p class="small dim">Each day needs 7 prompts. Days in red will repeat old prompts unless you approve more.</p>
     <div id="schedList"></div>
   </section>
@@ -688,7 +689,7 @@ async function loadDrafts() {
   const other = data.filter(r => !planned.includes(r));
   queue = [...planned, ...other].map(r => r.id);
   if (planned.length) {
-    const tip = el("p", "small dim", "Planned by the autopilot. Star 1–2 Olímpicos and approve; each keeps its planned day. Anything you haven't approved by about 9:30 pm the night before goes live with the suggested Olímpico. Cut a prompt and the autopilot replaces it.");
+    const tip = el("p", "small dim", "Planned by the autopilot. It schedules these itself at its next run with the suggested Olímpico, or approve one now to schedule it with your pick.");
     list.append(tip);
   }
   let lastDay = null;
@@ -774,7 +775,8 @@ $("saveBtn").addEventListener("click", async () => {
     if (stars < 1 || stars > 2) return setStatus("editStatus", "A live prompt needs 1 or 2 Olímpico answers (★).", "err");
     const keys = new Map(); for (const r of d.rows) for (const n of [r.name, ...r.al]) { const k = norm(n); if (keys.has(k) && keys.get(k) !== r) return setStatus("editStatus", `"${n}" points to two answers. Remove it from one of them.`, "err"); keys.set(k, r); }
   }
-  try { await saveDraft(d); setStatus("editStatus", d.status === "approved" ? "Saved. Live for everyone who opens the game from now on." : "Saved.", "ok"); } catch (e) { setStatus("editStatus", e.message, "err"); }
+  if (d.auto && d.status === "approved") d.auto = { ...d.auto, reviewed: true }; /* you've checked this autopilot prompt */
+  try { await saveDraft(d); setStatus("editStatus", d.status === "approved" ? (d.day > etToday() ? `Saved. Goes live ${d.day}.` : "Saved. Live for everyone who opens the game from now on.") : "Saved.", "ok"); } catch (e) { setStatus("editStatus", e.message, "err"); }
 });
 $("rebuildBtn").addEventListener("click", async () => {
   const d = editing, p = d.params || {};
@@ -794,6 +796,11 @@ $("rebuildBtn").addEventListener("click", async () => {
 $("cutBtn").addEventListener("click", async () => {
   if (editing.status === "approved") {
     if (editing.day && editing.day <= etToday()) return setStatus("editStatus", "This prompt is already live today or earlier, so it can't be removed. You can still edit its answers.", "err");
+    if (editing.auto) { /* autopilot prompt: drop it for good; the next autopilot run fills the slot with a new one */
+      editing.status = "cut"; editing.day = null; editing.slot = null; editing.plan = null;
+      try { await saveDraft(editing); } catch (e) { editing.status = "approved"; return setStatus("editStatus", e.message, "err"); }
+      setStatus("editStatus", "Removed. The autopilot puts a new prompt in this slot at its next run (about 9 am or 9:30 pm).", "ok"); setTimeout(() => go("schedule"), 1400); return;
+    }
     const { error } = await sb.from("prompts").update({ status: "draft", day: null, slot: null }).eq("id", editing.id);
     if (error) return setStatus("editStatus", error.message, "err");
     editing.status = "draft"; editing.day = null; setStatus("editStatus", "Removed from the schedule. It's back in Drafts.", "ok"); setTimeout(() => go("schedule"), 900); return;
@@ -847,7 +854,7 @@ $("approveBtn").addEventListener("click", async () => {
 async function loadSchedule() {
   const box = $("schedList"); box.innerHTML = "<p class='dim'>Loading…</p>";
   const today = etToday();
-  const { data, error } = await sb.from("prompts").select("id,q,day,slot,template").eq("status", "approved").gte("day", today).order("day").order("slot");
+  const { data, error } = await sb.from("prompts").select("id,q,day,slot,template,auto:meta->auto").eq("status", "approved").gte("day", today).order("day").order("slot");
   const { data: drafts } = await sb.from("prompts").select("id,q,plan:meta->plan").eq("status", "draft").not("meta->plan", "is", null);
   box.innerHTML = "";
   if (error) { box.append(el("p", "status err", error.message)); return; }
@@ -856,17 +863,18 @@ async function loadSchedule() {
     const db = data.filter(r => r.day === day), dbIds = new Set(db.map(r => r.id));
     const builtin = builtinIds(day).filter(id => !dbIds.has(id)).map(id => ({ id, q: (POOL.find(p => p.id === id) || {}).q || id, builtin: true }));
     const all = [...db, ...builtin], n = all.length;
-    const planned = (drafts || []).filter(r => r.plan && r.plan.day === day).sort((a, b) => a.plan.slot - b.plan.slot);
+    const planned = (drafts || []).filter(r => r.plan && r.plan.day === day && !dbIds.has(r.id)).sort((a, b) => a.plan.slot - b.plan.slot);
     const row = el("div", "day" + (n + planned.length < 7 ? " short" : ""));
     const left = el("div"); left.append(el("b", "", day), el("div", "small dim", `${Math.min(n, 7)}/7${planned.length ? ` + ${planned.length} to review` : ""}${i === 0 ? " · today" : ""}`));
     const right = el("div", "small");
     for (const p of all) {
       const line = el("div", "", "• " + p.q);
+      if (p.auto && !p.auto.reviewed) { const t = el("span", "small", "  autopilot · not checked"); t.style.color = "var(--warn)"; line.append(t); }
       if (!p.builtin) { const ed = el("button", "", "Edit"); ed.type = "button"; ed.style.marginLeft = "8px"; ed.style.padding = "1px 6px";
         ed.addEventListener("click", async () => { const { data: full, error: e } = await sb.from("prompts").select("*").eq("id", p.id).single(); if (e) return alert(e.message); openEditor(rowToDraft(full)); });
         line.append(ed); }
       else { line.append(el("span", "small dim", "  (run Setup → Import to edit)")); }
-      if (!p.builtin && i > 0) { const u = el("button", "danger", "Unschedule"); u.type = "button"; u.style.marginLeft = "8px"; u.style.padding = "1px 6px"; u.addEventListener("click", async () => { const { error: e } = await sb.from("prompts").update({ status: "draft", day: null, slot: null }).eq("id", p.id); if (e) alert(e.message); loadSchedule(); }); line.append(u); }
+      if (!p.builtin && i > 0) { const u = el("button", "danger", "Unschedule"); u.type = "button"; u.style.marginLeft = "8px"; u.style.padding = "1px 6px"; u.addEventListener("click", async () => { const { error: e } = await sb.from("prompts").update(p.auto ? { status: "cut", day: null, slot: null } : { status: "draft", day: null, slot: null }).eq("id", p.id); if (e) alert(e.message); loadSchedule(); }); if (p.auto) { u.textContent = "Replace"; u.title = "Remove it; the autopilot schedules a new prompt here at its next run"; } line.append(u); }
       right.append(line);
     }
     for (const p of planned) { const line = el("div", "dim", "◦ " + p.q + " (draft) "); const rv = el("button", "", "Review"); rv.type = "button"; rv.style.padding = "1px 6px"; rv.addEventListener("click", () => openDraft(p.id)); line.append(rv); right.append(line); }
