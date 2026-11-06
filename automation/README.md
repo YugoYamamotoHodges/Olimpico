@@ -10,11 +10,27 @@ If you'd rather approve everything yourself, add a repository variable `AUTO_APP
 
 ### Keeping prompts fair
 
-An answer counts as **well known** if its English Wikipedia page had at least 50,000 views over the past year (about 140 a day). A prompt is used only if enough of its answers are well known: 15 for a club's players, 8 for a national-team position, and 6–8 for most others. Prompts like "born in Lagos" fail this check and get skipped. Ideas that fail rest for 60 days before being retried.
+An answer counts as **well known** if its English Wikipedia page had at least 50,000 views over the past year (about 140 a day). A prompt is used only if enough of its answers are well known: 15 for a club's players, 8 for a national-team position, and 6–8 for most others. Obscure ideas fail this check and get skipped. Birthdays, birthplaces, politicians, actors, cricketers and knights were retired as too obscure. Ideas that fail rest for 60 days before being retried.
+
+### Checking answers against a second source
+
+Club, two-club and national-team prompts are also checked against English Wikipedia's player categories ("Arsenal F.C. players", "England men's international footballers"):
+
+- **On both**: confirmed.
+- **Wikidata only**: still accepted as correct, but never picked as the Olímpico. The Studio outlines these in orange so you can check them.
+- **Wikipedia only**: added, since Wikidata missed them.
+
+The newer fun prompts come from Wikipedia lists (league categories, World Cup and Euro squad boxes, club season pages, goal lists), and every name must also be a footballer on Wikidata.
+
+### Rarity
+
+Tiers come from how likely a player is to think of each answer. That's estimated from two things: how many language Wikipedias cover the answer (long-term worldwide fame) and its English Wikipedia views over the past year (current buzz). The weights were fitted to what players actually answered from Nov 2 to 6. The old views-only rule put 40% of real answers in Scorpion or Olímpico; the fitted one puts about 10% there, as intended. People and things (clubs, countries, grounds) get their own weights. The Studio's "Rarity spread" slider still stretches or flattens them per prompt.
+
+To redo the tiers on prompts already scheduled (and take retired prompt types off the schedule), run **Prompt autopilot** with mode **maint**. Prompts already played never change.
 
 ### Keeping it varied
 
-Each day aims for 2 fun prompts, 1 club, 1 national team, 1 two-club link, 1 of manager/award/trophy, plus 1 spare (usually not fun). A club or country rests 4 days before it appears again. Fun prompts of the same kind (birthdays, birthplaces, "club names with…", grounds, heights, jobs, family) rest 3 days. No prompt is ever used twice.
+Each day aims for 2 fun prompts, 1 club, 1 national team, 1 two-club link, 1 of manager/award/trophy, plus 1 spare (usually not fun). A club or country rests 4 days before it appears again. Fun prompts of the same kind rest 3 days. The kinds are: two leagues, surname letters, FC Icons, World Cup squads, Euro and Copa squads, famous club seasons, "countries X scored against", college players, "club names with…", grounds, heights and family. No prompt is ever used twice.
 
 The ideas live in `catalog.mjs`. To add more, add a club, pair, country, award or fun idea there.
 

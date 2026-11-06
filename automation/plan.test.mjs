@@ -13,7 +13,7 @@ function makePool() {
   for (let i = 0; i < 40; i++) pool.nation.push({ family: "nation", key: "nat" + i, ents: ["N" + (i % 10)] });
   for (let i = 0; i < 10; i++) pool.award.push({ family: "award", key: "aw" + i, ents: ["A" + i] });
   for (let i = 0; i < 6; i++) pool.trophy.push({ family: "trophy", key: "tr" + i, ents: ["T" + i] });
-  const kinds = ["bday", "born", "clubword", "job", "height", "family", "groundword", "history"];
+  const kinds = ["family", "born", "clubword", "job", "height", "family", "groundword", "history"];
   for (let i = 0; i < 40; i++) pool.fun.push({ family: "fun", key: "fun" + i, kind: kinds[i % kinds.length], ents: [] });
   return pool;
 }
@@ -56,7 +56,7 @@ test("too-hard prompts are skipped and replaced", async () => {
 
 test("partly filled days only get the open slots, respecting what's there", async () => {
   const pool = makePool();
-  const placed = [{ day: "2026-11-06", family: "fun", ents: [], kind: "bday" }, { day: "2026-11-06", family: "fun", ents: [], kind: "born" },
+  const placed = [{ day: "2026-11-06", family: "fun", ents: [], kind: "family" }, { day: "2026-11-06", family: "fun", ents: [], kind: "born" },
     { day: "2026-11-06", family: "fun", ents: [], kind: "job" }, { day: "2026-11-05", family: "club", ents: ["C3"], kind: null }];
   const got = await fillDay("2026-11-06", 4, placed, pool, okBuild, { rand: seeded(11) });
   assert.equal(got.length, 4);
@@ -65,7 +65,7 @@ test("partly filled days only get the open slots, respecting what's there", asyn
 });
 
 test("runs out gracefully when nothing fits", async () => {
-  const pool = { fun: [{ family: "fun", key: "only", kind: "bday", ents: [] }] };
+  const pool = { fun: [{ family: "fun", key: "only", kind: "family", ents: [] }] };
   const got = await fillDay("2026-11-06", 7, [], pool, okBuild, { rand: seeded(1) });
   assert.equal(got.length, 1);
 });
@@ -73,7 +73,7 @@ test("runs out gracefully when nothing fits", async () => {
 test("describe reads hand-made, Studio-made and autopilot prompts", () => {
   assert.deepEqual(describe({ id: "ballon", template: "builtin" }), { family: "classic", ents: [], kind: null });
   assert.deepEqual(describe({ id: "club-q18656", template: "club_players", params: { a: { id: "Q18656" } } }), { family: "club", ents: ["Q18656"], kind: null });
-  assert.equal(describe({ id: "fun-bday-xmas", template: "fun", params: { a: { id: "bday-xmas" } } }).kind, "bday");
+  assert.equal(describe({ id: "fun-father", template: "fun", params: { a: { id: "bday-xmas" } } }).kind, "family");
   assert.deepEqual(describe({ id: "x", template: "fun", auto: { family: "fun", kind: "born", ents: [] } }), { family: "fun", ents: [], kind: "born" });
 });
 

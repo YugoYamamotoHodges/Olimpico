@@ -68,7 +68,14 @@ export async function canonicalTitles(titles) {
 const titleCache = new Map();
 export async function enwikiTitle(qid) {
   if (titleCache.has(qid)) return titleCache.get(qid);
-  const r = await fetch(`https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${qid}&props=sitelinks&sitefilter=enwiki&format=json`, { headers: HEADERS, signal: AbortSignal.timeout(20000) }).then(r => r.json());
+  let r = null;
+  for (let attempt = 0; attempt < 5 && !r; attempt++) {
+    await turn();
+    try { const res = await fetch(`https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${qid}&props=sitelinks&sitefilter=enwiki&format=json`, { headers: HEADERS, signal: AbortSignal.timeout(20000) });
+      if (res.ok && /json/.test(res.headers.get("content-type") || "")) r = await res.json(); else await sleep(3000 * (attempt + 1));
+    } catch { await sleep(2000); }
+  }
+  if (!r) throw new Error("Wikidata didn't answer for " + qid);
   const t = r.entities && r.entities[qid] && r.entities[qid].sitelinks && r.entities[qid].sitelinks.enwiki ? r.entities[qid].sitelinks.enwiki.title : null;
   titleCache.set(qid, t);
   return t;
@@ -99,7 +106,10 @@ export async function seasonSquad(page) {
     const level = heads[i][1].length;
     let end = w.length;
     for (let k = i + 1; k < heads.length; k++) if (heads[k][1].length <= level) { end = heads[k].index; break; }
-    for (const t of links(w.slice(heads[i].index, end))) titles.add(t);
+    const part = w.slice(heads[i].index, end);
+    for (const t of links(part)) titles.add(t);
+    /* {{sortname|Steven|Gerrard}} or {{sortname|First|Last|Link target}} */
+    for (const m of part.matchAll(/\{\{\s*sortname\s*\|([^|}]+)\|([^|}]+)(?:\|([^|}=]*))?/gi)) { const t = (m[3] && m[3].trim()) || `${m[1].trim()} ${m[2].trim()}`; titles.add(t); }
     if (titles.size > 25) break;
   }
   return [...titles];

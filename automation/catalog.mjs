@@ -2,6 +2,7 @@
    and, for fun ones, a "kind" (so two birthday prompts or two birthplace prompts never land close together).
    Ideas are only ever used once: a prompt's id is fixed, and ids already in the database are skipped. */
 import { has, IS_PLAYER, NOT_WOMEN, POSITIONS, sparql } from "./engine.mjs";
+import { enwikiTitle, category, intersect, titlesCore, canonicalTitles, squadBox, seasonSquad, intlGoalOpponents, playedCollege, categoryTitles } from "./wiki.mjs";
 
 /* Well-known clubs, pinned to their Wikidata ids (checked by hand; name search picked women's, futsal and U-23 teams).
    "Name a player who has played for …" uses all of them; "… has managed …" uses those marked m. */
@@ -52,10 +53,8 @@ const TROPHIES = [["Q11152", "the EFL Cup (League Cup)"], ["Q483794", "the Copa 
 /* ---------- fun ideas: creative, still built from Wikidata so every answer is checked ---------- */
 const MEN = "FILTER NOT EXISTS { ?item wdt:P21 wd:Q6581072 }";
 const FOOTBALLER = "?item wdt:P106 wd:Q937857 .";
-const INTL = `?item wdt:P54 ?ntx . ?ntx wdt:P31 wd:Q135408445 . ${MEN}`;
+const INTL = `?item p:P54/ps:P54 ?ntx . ?ntx wdt:P31 wd:Q135408445 . ${MEN}`;   /* p:/ps: reads old clubs too (wdt: hides them when a current club is marked preferred) */
 const fame = n => `?item wikibase:sitelinks ?slx . FILTER(?slx >= ${n})`;
-const bday = (m, d) => `?item wdt:P54 ?ntx . ?ntx wdt:P31 wd:Q135408445 .\n  ?item p:P569/psv:P569 ?dv . ?dv wikibase:timeValue ?dob ; wikibase:timePrecision 11 . FILTER(MONTH(?dob) = ${m} && DAY(?dob) = ${d})`;
-const bornIn = city => `?item wdt:P19 ?pob . ?pob wdt:P131* wd:${city} . ${FOOTBALLER}`;
 const ukClubWord = w => `?item wdt:P31 wd:Q476028 ; wdt:P17 wd:Q145 ; rdfs:label ?cl . FILTER(LANG(?cl) = "en" && CONTAINS(?cl, "${w}") && !REGEX(?cl, "Women|Ladies|L\\\\.F\\\\.C|W\\\\.F\\\\.C|Reserves|U2[0-9]|U1[0-9]|Academy|Girls"))`;
 const anyClubWord = (w, n) => `?item wdt:P31 wd:Q476028 ; rdfs:label ?cl . FILTER(LANG(?cl) = "en" && REGEX(?cl, "${w}") && !REGEX(?cl, "Women|Ladies|Femen|Reserves|U2[0-9]|U1[0-9]|U-?2[0-3]|Academy|Girls| B$| II$"))\n  ${fame(n)}`;
 /* p:P115/ps:P115 reads every home-ground statement, so former grounds (White Hart Lane, Highbury) count too */
@@ -64,74 +63,130 @@ const job = q => `${FOOTBALLER}\n  ?item wdt:P106 wd:${q} .`;
 const tall = (op, m) => `${FOOTBALLER}\n  ?item p:P2048/psn:P2048/wikibase:quantityAmount ?ht . FILTER(?ht ${op} ${m})`;
 
 const FUN = {
-  politician: { kind: "job", q: "Name a footballer who also went into politics", hint: "Players Wikidata also lists as politicians. Any country, any era.", core: job("Q82955"), post: MEN },
-  actor: { kind: "job", q: "Name a footballer who has also worked as an actor", hint: "Players Wikidata also lists as actors. Cameos count.", core: job("Q33999"), post: MEN },
   singer: { kind: "job", q: "Name a footballer who has also released music", hint: "Players Wikidata also lists as singers or musicians.", core: `${FOOTBALLER}\n  VALUES ?mus { wd:Q177220 wd:Q639669 wd:Q2252262 } ?item wdt:P106 ?mus .`, post: MEN },
   father: { kind: "family", q: "Name an international footballer whose father also played professionally", hint: "Men's senior internationals whose dad was a pro too.", core: `${FOOTBALLER}\n  ?item wdt:P22 ?fa . ?fa wdt:P106 wd:Q937857 .`, post: INTL },
   brother: { kind: "family", q: "Name an international footballer whose brother also played professionally", hint: "Men's senior internationals with a brother who was a pro too.", core: `${FOOTBALLER}\n  ?item wdt:P3373 ?sib . ?sib wdt:P106 wd:Q937857 ; wdt:P21 wd:Q6581097 .`, post: INTL },
-  knight: { kind: "honour", q: "Name a footballer who has been knighted", hint: "Sir … Players knighted in the UK honours, including managers who played.", core: `${FOOTBALLER}\n  ?item wdt:P166 wd:Q833163 .`, post: MEN, min: 8, minKnown: 6 },
   tall: { kind: "height", q: "Name an international footballer who is 1.96 m (6 ft 5 in) or taller", hint: "Men's senior internationals. Height as listed on Wikidata.", core: tall(">=", 1.96), post: INTL },
   short: { kind: "height", q: "Name an international footballer who is 1.65 m (5 ft 5 in) or shorter", hint: "Men's senior internationals. Height as listed on Wikidata.", core: tall("<=", 1.65), post: INTL },
-  "bday-xmas": { kind: "bday", q: "Name an international footballer born on Christmas Day", hint: "Men's senior internationals, any country, born 25 December.", core: bday(12, 25), post: MEN },
-  "bday-ny": { kind: "bday", q: "Name an international footballer born on New Year's Day", hint: "Men's senior internationals, any country, born 1 January.", core: bday(1, 1), post: MEN },
-  "bday-val": { kind: "bday", q: "Name an international footballer born on Valentine's Day", hint: "Men's senior internationals, any country, born 14 February.", core: bday(2, 14), post: MEN },
-  "bday-hallo": { kind: "bday", q: "Name an international footballer born on Halloween", hint: "Men's senior internationals, any country, born 31 October.", core: bday(10, 31), post: MEN },
-  "bday-july4": { kind: "bday", q: "Name an international footballer born on the Fourth of July", hint: "Men's senior internationals, any country, born 4 July.", core: bday(7, 4), post: MEN },
-  "born-london": { kind: "born", q: "Name an international footballer born in London", hint: "Men's senior internationals for any country.", core: bornIn("Q84"), post: INTL },
-  "born-manchester": { kind: "born", q: "Name an international footballer born in Manchester", hint: "City of Manchester. Men's senior internationals for any country.", core: bornIn("Q18125"), post: INTL },
-  "born-liverpool": { kind: "born", q: "Name an international footballer born in Liverpool", hint: "City of Liverpool. Men's senior internationals for any country.", core: bornIn("Q24826"), post: INTL },
-  "born-glasgow": { kind: "born", q: "Name an international footballer born in Glasgow", hint: "Men's senior internationals for any country.", core: bornIn("Q4093"), post: INTL },
-  "born-paris": { kind: "born", q: "Name an international footballer born in Paris", hint: "City of Paris. Men's senior internationals for any country.", core: bornIn("Q90"), post: INTL },
-  "born-amsterdam": { kind: "born", q: "Name an international footballer born in Amsterdam", hint: "Men's senior internationals for any country.", core: bornIn("Q727"), post: INTL },
-  "born-lisbon": { kind: "born", q: "Name an international footballer born in Lisbon", hint: "Men's senior internationals for any country.", core: bornIn("Q597"), post: INTL },
-  "born-madrid": { kind: "born", q: "Name an international footballer born in Madrid", hint: "Men's senior internationals for any country.", core: bornIn("Q2807"), post: INTL },
-  "born-barcelona": { kind: "born", q: "Name an international footballer born in Barcelona", hint: "City of Barcelona. Men's senior internationals for any country.", core: bornIn("Q1492"), post: INTL },
-  "born-rome": { kind: "born", q: "Name an international footballer born in Rome", hint: "Men's senior internationals for any country.", core: bornIn("Q220"), post: INTL },
-  "born-rio": { kind: "born", q: "Name an international footballer born in Rio de Janeiro", hint: "Men's senior internationals for any country.", core: bornIn("Q8678"), post: INTL },
-  "born-saopaulo": { kind: "born", q: "Name an international footballer born in São Paulo", hint: "City of São Paulo. Men's senior internationals for any country.", core: bornIn("Q174"), post: INTL },
-  "born-ba": { kind: "born", q: "Name an international footballer born in Buenos Aires", hint: "City of Buenos Aires. Men's senior internationals for any country.", core: bornIn("Q1486"), post: INTL },
-  "born-nyc": { kind: "born", q: "Name a pro footballer born in New York City", hint: "Any of the five boroughs. Men and women, any era.", core: bornIn("Q60"), post: "" },
-  "born-la": { kind: "born", q: "Name a pro footballer born in Los Angeles", hint: "City of Los Angeles. Men and women, any era.", core: bornIn("Q65"), post: "" },
-  "club-rovers": { kind: "clubword", q: "Name a British club with “Rovers” in its name", hint: "Men's clubs in the UK, any level, past or present.", core: ukClubWord("Rovers"), post: "" },
-  "club-wanderers": { kind: "clubword", q: "Name a British club with “Wanderers” in its name", hint: "Men's clubs in the UK, any level, past or present.", core: ukClubWord("Wanderers"), post: "" },
-  "club-athletic": { kind: "clubword", q: "Name a British club with “Athletic” in its name", hint: "Men's clubs in the UK, any level, past or present.", core: ukClubWord("Athletic"), post: "" },
-  "club-albion": { kind: "clubword", q: "Name a British club with “Albion” in its name", hint: "Men's clubs in the UK, any level, past or present.", core: ukClubWord("Albion"), post: "" },
-  "club-county": { kind: "clubword", q: "Name a British club with “County” in its name", hint: "Men's clubs in the UK, any level, past or present.", core: ukClubWord("County"), post: "" },
-  "club-real": { kind: "clubword", q: "Name a club with “Real” in its name", hint: "Any country. Real Madrid is the easy one.", core: anyClubWord("^Real ", 8), post: "" },
-  "club-inter": { kind: "clubword", q: "Name a club with “Inter” in its name", hint: "Any country. As a word, so Internacional counts too.", core: anyClubWord("(^| )Inter", 8), post: "" },
-  "club-sporting": { kind: "clubword", q: "Name a club with “Sporting” in its name", hint: "Any country, any level.", core: anyClubWord("Sporting", 8), post: "" },
-  "club-dynamo": { kind: "clubword", q: "Name a club with “Dynamo” or “Dinamo” in its name", hint: "Any country. Either spelling counts.", core: anyClubWord("D[iy]namo", 8), post: "" },
-  "club-olympique": { kind: "clubword", q: "Name a club with “Olympique” or “Olympiacos” in its name", hint: "Any country.", core: anyClubWord("Olympi(que|acos|akos)", 6), post: "" },
-  "ground-park": { kind: "groundword", q: "Name a British football ground with “Park” in its name", hint: "Grounds in the UK used by a football club, past or present. Villa Park is a start.", core: groundWord("Park"), post: "" },
-  "ground-road": { kind: "groundword", q: "Name a British football ground with “Road” in its name", hint: "Grounds in the UK used by a football club.", core: groundWord("Road"), post: "" },
-  "ground-lane": { kind: "groundword", q: "Name a British football ground with “Lane” in its name", hint: "Grounds in the UK used by a football club, past or present.", core: groundWord("Lane"), post: "", min: 6, minKnown: 5 },
-  "club-old": { kind: "history", q: "Name a football club founded before 1880", hint: "Any country. Founding year as listed on Wikidata.", core: `?item wdt:P31 wd:Q476028 ; wdt:P571 ?inc . FILTER(YEAR(?inc) < 1880)\n  ${fame(10)}`, post: "" },
-  "stadium-70k": { kind: "ground", q: "Name a football stadium that holds 70,000 or more", hint: "Grounds used by football teams. Capacity as listed on Wikidata.", core: `?tm p:P115/ps:P115 ?item ; wdt:P641 wd:Q2736 . ?item wdt:P1083 ?cap . FILTER(?cap >= 70000)`, post: "" },
+  "club-rovers": { kind: "clubword", things: true, q: "Name a British club with “Rovers” in its name", hint: "Men's clubs in the UK, any level, past or present.", core: ukClubWord("Rovers"), post: "" },
+  "club-wanderers": { kind: "clubword", things: true, q: "Name a British club with “Wanderers” in its name", hint: "Men's clubs in the UK, any level, past or present.", core: ukClubWord("Wanderers"), post: "" },
+  "club-athletic": { kind: "clubword", things: true, q: "Name a British club with “Athletic” in its name", hint: "Men's clubs in the UK, any level, past or present.", core: ukClubWord("Athletic"), post: "" },
+  "club-albion": { kind: "clubword", things: true, q: "Name a British club with “Albion” in its name", hint: "Men's clubs in the UK, any level, past or present.", core: ukClubWord("Albion"), post: "" },
+  "club-county": { kind: "clubword", things: true, q: "Name a British club with “County” in its name", hint: "Men's clubs in the UK, any level, past or present.", core: ukClubWord("County"), post: "" },
+  "club-real": { kind: "clubword", things: true, q: "Name a club with “Real” in its name", hint: "Any country. Real Madrid is the easy one.", core: anyClubWord("^Real ", 8), post: "" },
+  "club-inter": { kind: "clubword", things: true, q: "Name a club with “Inter” in its name", hint: "Any country. As a word, so Internacional counts too.", core: anyClubWord("(^| )Inter", 8), post: "" },
+  "club-sporting": { kind: "clubword", things: true, q: "Name a club with “Sporting” in its name", hint: "Any country, any level.", core: anyClubWord("Sporting", 8), post: "" },
+  "club-dynamo": { kind: "clubword", things: true, q: "Name a club with “Dynamo” or “Dinamo” in its name", hint: "Any country. Either spelling counts.", core: anyClubWord("D[iy]namo", 8), post: "" },
+  "club-olympique": { kind: "clubword", things: true, q: "Name a club with “Olympique” or “Olympiacos” in its name", hint: "Any country.", core: anyClubWord("Olympi(que|acos|akos)", 6), post: "" },
+  "ground-park": { kind: "groundword", things: true, q: "Name a British football ground with “Park” in its name", hint: "Grounds in the UK used by a football club, past or present. Villa Park is a start.", core: groundWord("Park"), post: "" },
+  "ground-road": { kind: "groundword", things: true, q: "Name a British football ground with “Road” in its name", hint: "Grounds in the UK used by a football club.", core: groundWord("Road"), post: "" },
+  "ground-lane": { kind: "groundword", things: true, q: "Name a British football ground with “Lane” in its name", hint: "Grounds in the UK used by a football club, past or present.", core: groundWord("Lane"), post: "", min: 6, minKnown: 5 },
+  "club-old": { kind: "history", things: true, q: "Name a football club founded before 1880", hint: "Any country. Founding year as listed on Wikidata.", core: `?item wdt:P31 wd:Q476028 ; wdt:P571 ?inc . FILTER(YEAR(?inc) < 1880)\n  ${fame(10)}`, post: "" },
+  "stadium-70k": { kind: "ground", things: true, q: "Name a football stadium that holds 70,000 or more", hint: "Grounds used by football teams. Capacity as listed on Wikidata.", core: `?tm p:P115/ps:P115 ?item ; wdt:P641 wd:Q2736 . ?item wdt:P1083 ?cap . FILTER(?cap >= 70000)`, post: "" },
 };
+
+/* ---------- fun ideas built from English Wikipedia lists (each answer must also be a footballer on Wikidata) ----------
+   `titles` fetches the answer list when the idea is built; it's then saved as a plain query, so the Studio's
+   "Rebuild answers" works on these too. */
+const FOOTBALLER_POST = `${FOOTBALLER}\n  ${MEN}`;
+const LEAGUES = { pl: ["the Premier League", "Premier League players"], laliga: ["La Liga", "La Liga players"], seriea: ["Serie A", "Serie A players"],
+  bundesliga: ["the Bundesliga", "Bundesliga players"], ligue1: ["Ligue 1", "Ligue 1 players"], mls: ["MLS", "Major League Soccer players"],
+  eredivisie: ["the Eredivisie", "Eredivisie players"], primeira: ["Portugal's Primeira Liga", "Primeira Liga players"] };
+const LEAGUE_PAIRS = [["pl", "laliga"], ["pl", "seriea"], ["pl", "bundesliga"], ["pl", "ligue1"], ["pl", "mls"], ["pl", "eredivisie"], ["pl", "primeira"],
+  ["laliga", "seriea"], ["laliga", "bundesliga"], ["laliga", "ligue1"], ["laliga", "mls"], ["laliga", "primeira"], ["seriea", "bundesliga"], ["seriea", "ligue1"],
+  ["seriea", "mls"], ["bundesliga", "ligue1"], ["ligue1", "mls"], ["eredivisie", "laliga"]];
+/* surname initial, from Wikipedia's sort key ("Zaha, Wilfried") */
+const initial = m => (m.sk || m.title.replace(/\s*\(.*\)$/, "").split(" ").pop()).normalize("NFD").replace(/[̀-ͯ]/g, "").toUpperCase()[0];
+const LETTERS = ["Z", "Y", "V", "J", "K", "I", "O", "W", "U"];
+/* EA Sports FC Icons in FC 25, FC 26 or FC 27 (from the in-game lists; every name is checked against Wikipedia and Wikidata) */
+const ICONS = ["Pelé", "Diego Maradona", "Zinedine Zidane", "Johan Cruyff", "Franz Beckenbauer", "Bobby Charlton", "Garrincha", "Andrés Iniesta", "Paolo Maldini",
+  "Gerd Müller", "Ferenc Puskás", "Lev Yashin", "Roberto Baggio", "Franco Baresi", "Gianluigi Buffon", "Cafu", "Carlos Alberto Torres", "Eusébio", "Thierry Henry",
+  "Zlatan Ibrahimović", "Oliver Kahn", "Marco van Basten", "Xavi", "Zico", "Dennis Bergkamp", "George Best", "Iker Casillas", "Alessandro Del Piero", "Toni Kroos",
+  "Lothar Matthäus", "Bobby Moore", "Andrea Pirlo", "Raúl (footballer)", "Rivaldo", "Roberto Rivellino", "Roberto Carlos", "Gabriel Batistuta", "Emilio Butragueño",
+  "Fabio Cannavaro", "Eric Cantona", "Didier Drogba", "Kenny Dalglish", "Samuel Eto'o", "Luís Figo", "Philipp Lahm", "Hugo Sánchez", "Jairzinho", "Kaká", "Gary Lineker",
+  "Marcelo (footballer, born 1988)", "Alessandro Nesta", "Ruud van Nistelrooy", "Carles Puyol", "Alan Shearer", "Sócrates", "Hristo Stoichkov", "Francesco Totti",
+  "Javier Zanetti", "Gareth Bale", "David Beckham", "Laurent Blanc", "Petr Čech", "Giorgio Chiellini", "Marcel Desailly", "Rio Ferdinand", "Steven Gerrard",
+  "Gheorghe Hagi", "Fernando Hierro", "Geoff Hurst", "Mario Kempes", "Miroslav Klose", "Ronald Koeman", "Michael Laudrup", "Pavel Nedvěd", "Michael Owen",
+  "Franck Ribéry", "Juan Román Riquelme", "Wayne Rooney", "Paul Scholes", "Andriy Shevchenko", "Lilian Thuram", "Edwin van der Sar", "Robin van Persie",
+  "Patrick Vieira", "John Barnes", "Dunga", "Patrick Kluivert", "Frank Lampard", "Claude Makélélé", "Emmanuel Petit", "Robert Pires", "Frank Rijkaard", "Ian Rush",
+  "Davor Šuker", "Fernando Torres", "Nemanja Vidić", "Ian Wright", "Xabi Alonso", "Cha Bum-kun", "Gianfranco Zola", "Ashley Cole", "Sol Campbell", "Hernán Crespo",
+  "Michael Essien", "Gennaro Gattuso", "Luis Hernández (footballer, born 1968)", "Roy Keane", "Henrik Larsson", "Juan Sebastián Verón", "Gianluca Zambrotta",
+  "Mia Hamm", "Nadine Angerer", "Birgit Prinz", "Alex Morgan", "Homare Sawa", "Camille Abily", "Julie Foudy", "Aya Miyama", "Lotta Schelin", "Caroline Seger",
+  "Kelly Smith", "Steffi Jones", "Marinette Pichon", "Sissi (footballer)"];
+async function iconTitles() { const m = await canonicalTitles(ICONS); return new Set(m.values()); }
+const WC = [["Argentina", 1986], ["West Germany", 1990], ["Brazil", 1994], ["France", 1998], ["Brazil", 2002], ["Italy", 2006], ["Spain", 2010], ["Germany", 2014],
+  ["France", 2018], ["Argentina", 2022], ["Spain", 2026]];
+const EURO = [["Netherlands", 1988], ["Denmark", 1992], ["Germany", 1996], ["France", 2000], ["Greece", 2004], ["Spain", 2008], ["Spain", 2012], ["Portugal", 2016],
+  ["Italy", 2020], ["Spain", 2024]];
+const COPA = [["Brazil", 2019], ["Argentina", 2021], ["Argentina", 2024]];
+const nice = c => (c === "Netherlands" ? "the Netherlands" : c);
+/* famous club teams: every player in the squad section of that season's Wikipedia page who is also listed as having played for the club on Wikidata */
+const SEASONS = [
+  ["2003–04 Arsenal F.C. season", "Q9617", "Arsenal's 2003–04 “Invincibles”"], ["1998–99 Manchester United F.C. season", "Q18656", "Manchester United's 1998–99 Treble-winning team"],
+  ["2008–09 FC Barcelona season", "Q7156", "Barcelona's 2008–09 Treble-winning team"], ["2014–15 FC Barcelona season", "Q7156", "Barcelona's 2014–15 Treble-winning team (the MSN era)"],
+  ["2004–05 Liverpool F.C. season", "Q1130849", "Liverpool's 2004–05 Champions League-winning team (Istanbul)"], ["2019–20 Liverpool F.C. season", "Q1130849", "Liverpool's 2019–20 title-winning team"],
+  ["2015–16 Leicester City F.C. season", "Q19481", "Leicester City's 2015–16 title-winning team"], ["2004–05 Chelsea F.C. season", "Q9616", "Chelsea's 2004–05 title-winning team (Mourinho's first)"],
+  ["2011–12 Chelsea F.C. season", "Q9616", "Chelsea's 2011–12 Champions League-winning team"], ["2017–18 Manchester City F.C. season", "Q50602", "Manchester City's 2017–18 “Centurions”"],
+  ["2022–23 Manchester City F.C. season", "Q50602", "Manchester City's 2022–23 Treble-winning team"], ["2012–13 FC Bayern Munich season", "Q15789", "Bayern Munich's 2012–13 Treble-winning team"],
+  ["2009–10 Inter Milan season", "Q631", "Inter Milan's 2009–10 Treble-winning team"], ["2016–17 Real Madrid CF season", "Q8682", "Real Madrid's 2016–17 Champions League-winning team"],
+  ["2006–07 AC Milan season", "Q1543", "AC Milan's 2006–07 Champions League-winning team"], ["2003–04 FC Porto season", "Q128446", "Porto's 2003–04 Champions League-winning team"],
+  ["1994–95 AFC Ajax season", "Q81888", "Ajax's 1994–95 Champions League-winning team"]];
+const SCORERS = ["Lionel Messi", "Cristiano Ronaldo", "Harry Kane", "Neymar", "Kylian Mbappé", "Romelu Lukaku", "Robert Lewandowski", "Zlatan Ibrahimović",
+  "Thierry Henry", "Wayne Rooney", "Luis Suárez", "Miroslav Klose", "Erling Haaland"];
+const NATION_TEAM = "?item wdt:P31/wdt:P279* wd:Q6979593 .";   /* a national association football team */
+
+const WIKI_FUN = {};
+for (const [a, b] of LEAGUE_PAIRS) WIKI_FUN[`league-${a}-${b}`] = { kind: "league", q: `Name a player who has played in both ${LEAGUES[a][0]} and ${LEAGUES[b][0]}`,
+  hint: "Men's top flights. Any era (the Premier League means 1992 onwards).", titles: () => intersect([LEAGUES[a][1], LEAGUES[b][1]]), post: FOOTBALLER_POST, min: 40, minKnown: 15 };
+for (const L of LETTERS) WIKI_FUN[`letter-pl-${L.toLowerCase()}`] = { kind: "letter", q: `Name a Premier League player whose surname starts with ${L}`,
+  hint: `Anyone who has played in the Premier League (1992 onwards). Surname as it's usually written: “El Zhar” counts as Z.`,
+  titles: async () => new Set((await category("Premier League players")).filter(m => !/^List of /.test(m.title) && initial(m) === L).map(m => m.title)), post: FOOTBALLER_POST, min: 20, minKnown: 10 };
+WIKI_FUN["icons"] = { kind: "icon", q: "Name a player who has an Icon card in EA Sports FC", hint: "Icons from FC 25, FC 26 or FC 27 Ultimate Team. Men and women.", titles: iconTitles, post: FOOTBALLER, min: 60, minKnown: 30 };
+for (const [k, lg] of [["pl", "pl"], ["laliga", "laliga"], ["seriea", "seriea"]]) WIKI_FUN[`icons-${k}`] = { kind: "icon", q: `Name an EA Sports FC Icon who played in ${LEAGUES[lg][0]}`,
+  hint: "Icons from FC 25, FC 26 or FC 27 Ultimate Team.", titles: async () => { const i = await iconTitles(), l = await categoryTitles(LEAGUES[lg][1]); return new Set([...i].filter(t => l.has(t))); }, post: FOOTBALLER, min: 10, minKnown: 8 };
+for (const [c, y] of WC) WIKI_FUN[`squad-wc-${c.toLowerCase().replace(/ /g, "")}-${y}`] = { kind: "squad-wc", q: `Name a player from ${nice(c)}'s ${y} World Cup-winning squad`,
+  hint: "Anyone in the tournament squad, played or not.", titles: async () => new Set(await squadBox(`${c} squad ${y} FIFA World Cup`)), post: FOOTBALLER, min: 18, minKnown: 8 };
+for (const [c, y] of EURO) WIKI_FUN[`squad-euro-${c.toLowerCase()}-${y}`] = { kind: "squad-euro", q: `Name a player from ${nice(c)}'s Euro ${y}-winning squad`,
+  hint: "Anyone in the tournament squad, played or not.", titles: async () => new Set(await squadBox(`${c} squad UEFA Euro ${y}`)), post: FOOTBALLER, min: 18, minKnown: 8 };
+for (const [c, y] of COPA) WIKI_FUN[`squad-copa-${c.toLowerCase()}-${y}`] = { kind: "squad-euro", q: `Name a player from ${c}'s ${y} Copa América-winning squad`,
+  hint: "Anyone in the tournament squad, played or not.", titles: async () => new Set(await squadBox(`${c} squad ${y} Copa América`)), post: FOOTBALLER, min: 18, minKnown: 8 };
+for (const [page, club, label] of SEASONS) WIKI_FUN["season-" + page.split(" ")[0].replace("–", "") + "-" + club.toLowerCase()] = { kind: "squad-club", q: `Name a player from ${label}`,
+  hint: "Anyone in the squad that season, even for one game.", titles: async () => new Set(await seasonSquad(page)), post: `${FOOTBALLER}\n  ?item p:P54/ps:P54 wd:${club} .`, min: 18, minKnown: 10 };
+for (const p of SCORERS) WIKI_FUN["scored-" + p.split(" ").pop().toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "")] = { kind: "scored", things: true,
+  q: `Name a country ${p} has scored against`, hint: "His goals for his national team. Former countries count under their old name (West Germany, Serbia and Montenegro).",
+  titles: async () => new Set(await intlGoalOpponents(p)), post: NATION_TEAM, min: 15, minKnown: 8, nameFromTitle: true };
+WIKI_FUN["college-usmnt"] = { kind: "college", q: "Name a USMNT player who played college soccer in the US", hint: "Men's senior national team players who played for a US college team first.",
+  titles: async () => { const c = await playedCollege(), u = await categoryTitles("United States men's international soccer players"); return new Set([...u].filter(t => c.has(t))); }, post: FOOTBALLER, min: 30, minKnown: 10 };
+WIKI_FUN["college-pl"] = { kind: "college", q: "Name a Premier League player who played US college soccer", hint: "Anyone who played for a US college team and later in the Premier League.",
+  titles: async () => { const c = await playedCollege(), u = await categoryTitles("Premier League players"); return new Set([...u].filter(t => c.has(t))); }, post: FOOTBALLER, min: 12, minKnown: 6 };
+
+/* Wikipedia's player categories for clubs ("Arsenal F.C. players"); two clubs = players in both */
+const clubCats = ids => async () => ({ cats: await Promise.all(ids.map(async id => { const t = await enwikiTitle(id); if (!t) throw new Error("no English Wikipedia page for " + id); return t + " players"; })) });
 
 /* ---------- the catalog ---------- */
 export function allIdeas() {
   const ideas = [];
   for (const [label, id] of CLUBS) { const a = { id, label }; ideas.push({ family: "club", key: "club:" + id, make: async () => ({
     id: "club-" + id.toLowerCase(), ents: [id], q: `Name a player who has played for ${label}`, hint: "Men's first team, any era. Loans count.", tpl: "club_players", params: { tpl: "club_players", a },
-    cond: `${has("P54", "wd:" + id, 1)}\n  ${IS_PLAYER}\n  ${NOT_WOMEN}`, apps: ["1"], min: 30, minKnown: 15 }) }); }
+    cond: `${has("P54", "wd:" + id, 1)}\n  ${IS_PLAYER}\n  ${NOT_WOMEN}`, apps: ["1"], min: 30, minKnown: 15, cross: clubCats([id]) }) }); }
   for (const [label, id, m] of CLUBS) { if (!m) continue; const a = { id, label }; ideas.push({ family: "manager", key: "mgr:" + id, make: async () => ({
     id: "mgr-" + id.toLowerCase(), ents: [id], q: `Name someone who has managed ${label}`, hint: "Head coaches only, permanent or caretaker. Any era.", tpl: "managers", params: { tpl: "managers", a },
     cond: `__MANAGERS_${id}__`, min: 10, minKnown: 6 }) }); }
   for (const [n1, n2] of PAIRS) { const a = C[n1], b = C[n2]; if (!a || !b) throw new Error("unknown club in PAIRS: " + (a ? n2 : n1)); ideas.push({ family: "pair", key: `pair:${a.id}|${b.id}`, make: async () => {
     const [x, y] = [a, b].sort((m, n) => m.id.localeCompare(n.id));
     return { id: `both-${x.id}-${y.id}`.toLowerCase(), ents: [a.id, b.id], q: `Name a player who has played for both ${a.label} and ${b.label}`, hint: "Men's first teams, any era. Loans count.", tpl: "two_clubs", params: { tpl: "two_clubs", a, b },
-      cond: `${has("P54", "wd:" + a.id, 1)}\n  ${has("P54", "wd:" + b.id, 2)}\n  ${IS_PLAYER}\n  ${NOT_WOMEN}`, apps: ["1", "2"], min: 8, minKnown: 6 };
+      cond: `${has("P54", "wd:" + a.id, 1)}\n  ${has("P54", "wd:" + b.id, 2)}\n  ${IS_PLAYER}\n  ${NOT_WOMEN}`, apps: ["1", "2"], min: 8, minKnown: 6, cross: clubCats([a.id, b.id]) };
   } }); }
   for (const [cid, label] of COUNTRIES) for (const pos of Object.keys(POSITIONS)) ideas.push({ family: "nation", key: `nat:${cid}:${pos}`, make: async () => ({
     id: `natpos-${cid}-${pos}`.toLowerCase(), ents: [cid], q: `Name a ${POSITIONS[pos]} who has played for ${label}`, hint: "Men's senior national team. Youth caps don't count.", tpl: "nation_position", params: { tpl: "nation_position", a: { id: cid, label }, pos },
-    cond: `__SENIOR_NT_${cid}_1__\n  ${IS_PLAYER}\n  ${NOT_WOMEN}\n  __POS_${pos}__`, apps: ["1"], min: 20, minKnown: 8 }) });
+    cond: `__SENIOR_NT_${cid}_1__\n  ${IS_PLAYER}\n  ${NOT_WOMEN}\n  __POS_${pos}__`, apps: ["1"], min: 20, minKnown: 8,
+    cross: async () => ({ cats: [cid === "Q30" ? "United States men's international soccer players" : `${label.replace(/^the /, "")} men's international footballers`], extras: false }) }) });
   for (const [id, phrase] of AWARDS) ideas.push({ family: "award", key: "award:" + id, make: async () => ({
     id: "award-" + id.toLowerCase(), ents: [id], q: `Name a winner of ${phrase}`, hint: "Any year.", tpl: "award", params: { tpl: "award", a: { id, label: phrase } },
     cond: has("P166", "wd:" + id, 1), min: 15, minKnown: 6 }) }); /* Wikidata misses winners on small award lists, so need 15+ */
   for (const [id, phrase] of TROPHIES) { const cond = `?ed wdt:P3450 wd:${id} ; wdt:P1346 ?item . ?item wdt:P31/wdt:P279* wd:Q476028 .`; ideas.push({ family: "trophy", key: "trophy:" + id, make: async () => ({
     id: "won-" + id.toLowerCase(), ents: [id], q: `Name a club that has won ${phrase}`, hint: "Every edition. Clubs, past or present.", tpl: "custom", params: { tpl: "custom", cond },
-    cond, min: 8, minKnown: 5,
+    cond, min: 8, minKnown: 5, people: false,
     /* only use a trophy if Wikidata knows the winner of nearly every edition, so no real winner is missing */
     precheck: async () => {
       const cov = await sparql(`SELECT (COUNT(DISTINCT ?ed) AS ?n) (COUNT(DISTINCT ?edw) AS ?w) WHERE { ?ed wdt:P3450 wd:${id} . OPTIONAL { ?ed wdt:P1346 ?x . BIND(?ed AS ?edw) } }`);
@@ -141,7 +196,18 @@ export function allIdeas() {
   /* fun prompts are saved with their full query, so the Studio's "Rebuild answers" works even for ideas it doesn't list */
   for (const [k, f] of Object.entries(FUN)) { const cond = "__CORE__" + f.core + "__POST__" + (f.post || ""); ideas.push({ family: "fun", kind: f.kind, key: "fun:" + k, make: async () => ({
     id: "fun-" + k, ents: [], q: f.q, hint: f.hint, tpl: "fun", params: { tpl: "custom", cond, fun: k },
-    cond, min: f.min || 12, minKnown: f.minKnown || 8 }) }); }
+    cond, min: f.min || 12, minKnown: f.minKnown || 8, people: !f.things }) }); }
+  /* Wikipedia-list ideas: the list is fetched at build time, then stored as a normal query */
+  for (const [k, f] of Object.entries(WIKI_FUN)) ideas.push({ family: "fun", kind: f.kind, key: "fun:" + k, make: async () => ({
+    id: "fun-" + k, ents: [], q: f.q, hint: f.hint, tpl: "fun", params: { tpl: "custom", fun: k }, people: !f.things,
+    min: f.min || 12, minKnown: f.minKnown || 8, nameFromTitle: !!f.nameFromTitle,
+    prepare: async spec => {
+      const titles = await f.titles();
+      if (titles.size < (f.min || 12)) return `Wikipedia list has only ${titles.size} names`;
+      spec.cond = spec.params.cond = "__CORE__" + titlesCore(titles) + "__POST__" + (f.post || "");
+      spec.source = titles.size;
+      return null;
+    } }) });
   return ideas;
 }
-export const FUN_KINDS = Object.fromEntries(Object.entries(FUN).map(([k, f]) => ["fun-" + k, f.kind]));
+export const FUN_KINDS = Object.fromEntries([...Object.entries(FUN), ...Object.entries(WIKI_FUN)].map(([k, f]) => ["fun-" + k, f.kind]));

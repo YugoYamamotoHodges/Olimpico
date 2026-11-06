@@ -1,0 +1,36 @@
+/* One-off tidy of prompts already on the schedule (days after today only; nothing already played changes):
+   1. prompt types that were retired as too obscure (birthdays, birthplaces, politicians, actors, cricketers, knights)
+      come off the schedule; the next autopilot run fills the gaps with new prompts.
+   2. every other scheduled prompt with answer data gets its tiers redone with the fitted rarity model.
+      Stars (Olímpico picks) and tiers you set by hand are kept. */
+import { rowsFromDb, tierRows, modelFor } from "./engine.mjs";
+import { etToday } from "./plan.mjs";
+export const RETIRED = /^fun-(politician|actor|cricketer|knight|bday-|born-)/;
+export async function maint(sb, { DRY, say }) {
+  const today = etToday();
+  const { data, error } = await sb.from("prompts").select("*").eq("status", "approved").gt("day", today).order("day");
+  if (error) throw new Error("Supabase: " + error.message);
+  say(`\n## Tidying ${data.length} scheduled prompts after ${today}${DRY ? " (dry run)" : ""}`);
+  for (const row of data) {
+    if (RETIRED.test(row.id)) {
+      row.status = "cut"; row.day = null; row.slot = null;
+      if (row.meta) { delete row.meta.plan; row.meta.auto = { ...(row.meta.auto || {}), retired: new Date().toISOString() }; }
+      row.updated_at = new Date().toISOString();
+      if (!DRY) { const { error: e } = await sb.from("prompts").upsert(row); if (e) throw new Error(e.message); }
+      say(`- removed (retired type): ${row.q}`);
+      continue;
+    }
+    if (!(row.meta && row.meta.rows && row.meta.rows.length)) continue;
+    const model = row.meta.model || modelFor(row.template, row.params, row.q);
+    const rs = rowsFromDb(row);
+    const before = [1, 2, 3, 4, 5].map(t => row.answers.filter(a => a[1] === t).length);
+    tierRows(rs, model);
+    const byName = new Map(rs.map(r => [r.name, r]));
+    row.answers = row.answers.map(([n, t, ...al]) => { const r = byName.get(n); return [n, t === 5 ? 5 : r ? r.tier : t, ...al]; });
+    row.meta.model = model; delete row.meta.gamma;
+    const after = [1, 2, 3, 4, 5].map(t => row.answers.filter(a => a[1] === t).length);
+    row.updated_at = new Date().toISOString();
+    if (!DRY) { const { error: e } = await sb.from("prompts").update({ answers: row.answers, meta: row.meta, updated_at: row.updated_at }).eq("id", row.id); if (e) throw new Error(e.message); }
+    say(`- ${row.day} ${row.q}: tiers ${before.join("/")} → ${after.join("/")}`);
+  }
+}

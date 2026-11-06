@@ -1,7 +1,7 @@
 import fs from 'fs';
 import { allIdeas } from '../catalog.mjs';
-import { buildRows, difficulty, toDbRow, pickOlimpico, crossCheck, suggestions, tierRows, RARITY } from '../engine.mjs';
-const want = (process.env.ONLY || 'fun:league-pl-laliga,fun:league-seriea-mls,fun:league-pl-eredivisie,fun:letter-pl-z,fun:letter-pl-q,fun:letter-pl-u,fun:icons,fun:icons-pl,fun:icons-seriea,fun:squad-wc-germany-2014,fun:squad-wc-westgermany-1990,fun:squad-wc-spain-2026,fun:squad-euro-greece-2004,fun:squad-euro-spain-2008,fun:squad-copa-argentina-2021,fun:season-200304-q9617,fun:season-199899-q18656,fun:season-201516-q19481,fun:season-200809-q7156,fun:season-201718-q50602,fun:season-200405-q1130849,fun:scored-messi,fun:scored-ronaldo,fun:scored-kane,fun:scored-pulisic,fun:college-usmnt,fun:college-pl,club:Q9617,club:Q204357,pair:Q18656|Q5794,nat:Q30:Q193592,nat:Q142:Q336286').split(',');
+import { buildRows, difficulty, toDbRow, pickOlimpico, crossCheck, suggestions, tierRows, RARITY, titleNames } from '../engine.mjs';
+const want = (process.env.ONLY || 'fun:season-201920-q1130849,fun:season-201718-q50602,fun:season-202223-q50602,fun:season-201617-q8682,fun:father,fun:tall').split(',');
 const ideas = allIdeas().filter(i => want.includes(i.key));
 console.log('ideas', ideas.length, 'missing', want.filter(k => !ideas.some(i => i.key === k)));
 const out = [];
@@ -10,7 +10,7 @@ for (const idea of ideas) {
   try {
     const s = await idea.make();
     if (s.prepare) { const why = await s.prepare(s); if (why) { console.log(`✗ ${s.id}: ${why}`); out.push({ id: s.id, q: s.q, fail: why }); continue; } }
-    const rows = await buildRows(s.cond, s.apps || []);
+    const rows = await buildRows(s.cond, s.apps || []); if (s.nameFromTitle) titleNames(rows);
     let cr = null; if (s.cross) { const x = await s.cross(); cr = await crossCheck(rows, x.cats, { extras: x.extras !== false }); }
     const d = difficulty(rows);
     const row = toDbRow({ id: s.id, q: s.q, hint: s.hint, template: s.tpl, params: s.params, rows, people: s.people !== false });

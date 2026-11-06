@@ -10,9 +10,9 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "plan = only add drafts · night = also approve tomorrow's unreviewed drafts"
+        description: "plan = only add drafts · night = also approve tomorrow's unreviewed drafts · maint = retier scheduled prompts and drop retired types"
         type: choice
-        options: [plan, night]
+        options: [plan, night, maint]
         default: plan
       dry_run:
         description: "Dry run (build and report, save nothing)"

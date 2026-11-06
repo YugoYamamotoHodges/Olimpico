@@ -157,7 +157,7 @@ td input[type=text] { padding: 4px 6px; font-size: 14px; }
     <p class="small dim" id="esum"></p>
     <div class="row">
       <div class="field" style="max-width:320px"><label for="gamma">Rarity spread <span id="gammaVal"></span></label><input type="range" id="gamma" min="0.4" max="1.6" step="0.05" value="1"></div>
-      <p class="small dim" style="flex:1;min-width:240px">Estimated share is the chance a player thinks of that answer, from how often its Wikipedia page is read. Higher spread = famous names dominate more. Tiers follow the shares: the top 50% of recall is Tap-In, then Through Ball to 75%, Rabona to 90%, the rest Scorpion. You pick the Olímpico (★).</p>
+      <p class="small dim" style="flex:1;min-width:240px">Estimated share is the chance a player thinks of that answer, from how many Wikipedias cover it and how often its English page is read (weights fitted to real players' answers). Higher spread = famous names dominate more. Tiers follow the shares: the top 50% of recall is Tap-In, then Through Ball to 75%, Rabona to 90%, the rest Scorpion. You pick the Olímpico (★).</p>
     </div>
     <div><h3>Suggested Olímpico picks (rare but findable)</h3><div class="chips" id="suggest"></div></div>
     <div class="row"><div class="field" style="max-width:320px"><label for="filter">Find an answer</label><input type="text" id="filter" placeholder="Type to filter…"></div><button id="addAnswer" type="button">+ Add answer</button><button id="onlyUnk" type="button" aria-pressed="false">Show only ? (no appearance data)</button></div>
@@ -337,7 +337,7 @@ function query(cond, apps = [], withPos = false) {
   OPTIONAL { ?item skos:altLabel ?alt . FILTER(LANG(?alt) = "en") }
 } GROUP BY ?item ?label ?sl ?article LIMIT 4000`;
 }
-function cleanLabel(s) { return s.replace(/\s*\(.*?\)\s*$/, "").replace(/\s+(A\.F\.C\.|F\.C\.|AFC|FC)$/, "").trim(); }
+function cleanLabel(s) { return s.replace(/\s*\(.*?\)\s*$/, "").replace(/\s+(A\.F\.C\.|F\.C\.|AFC|FC)$/, "").replace(/\s+(men's\s+)?national\s+(association\s+)?(football|soccer)\s+team$/i, "").trim(); }
 
 async function fetchViews(rows, onProgress) {
   const now = new Date(), end = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 0)), start = new Date(Date.UTC(end.getUTCFullYear() - 1, end.getUTCMonth() + 1, 1));
@@ -407,9 +407,20 @@ function buildAliases(rows) {
   for (const r of rows) r.al = [...r.cand].filter(a => owners.get(norm(a)).size === 1 && !(owners.get(norm(a)).has(r) && rows.some(o => o !== r && norm(o.name) === norm(a)))).slice(0, 8);
   for (const r of rows) { delete r.cand; delete r.alts; }
 }
-/* rarity: share_i proportional to views^gamma; tiers by cumulative share */
-function tierRows(rows, gamma) {
-  const w = rows.map(r => Math.pow(Math.max(1, r.pv), gamma)), sum = w.reduce((a, b) => a + b, 0) || 1;
+/* rarity: share ∝ views^a × (languages+1)^b, times the "spread" slider; tiers by cumulative share.
+   Weights fitted to players' real answers (same as the autopilot's engine.mjs). People and things get different weights. */
+const RARITY = { people: { a: 0.35, b: 1.0 }, things: { a: 0.17, b: 1.8 } };
+const THING_FUN = /^(club-|ground-|stadium-|scored-)/;
+function defaultModel(template, params, q = "") {
+  const p = params || {};
+  if (template === "builtin") return /\b(club|country|countries|stadium|ground|team|skill|kit|derby|nickname|position|league)s?\b/i.test(q) && !/\b(player|manager|coach|scorer|winner of the)\b/i.test(q) ? RARITY.things : RARITY.people;
+  if (template === "fun" || p.fun) return THING_FUN.test(p.fun || (p.a && p.a.id) || "") ? RARITY.things : RARITY.people;
+  if (template === "custom" && /Q476028|Q6979593|P115|P1083/.test(p.cond || "")) return RARITY.things;
+  return RARITY.people;
+}
+function tierRows(rows, model, spread = 1) {
+  const { a, b } = model || RARITY.people;
+  const w = rows.map(r => Math.pow(Math.max(1, r.pv), a * spread) * Math.pow((r.sl || 0) + 1, b * spread)), sum = w.reduce((x, y) => x + y, 0) || 1;
   rows.forEach((r, i) => { r.share = w[i] / sum; });
   const sorted = rows.slice().sort((a, b) => b.share - a.share);
   let c = 0;
@@ -417,28 +428,31 @@ function tierRows(rows, gamma) {
   for (const r of rows) if (!r.manual) r.tier = r.auto;
 }
 function suggestions(rows) {
-  const four = rows.filter(r => r.auto === 4 && !r.star && r.v !== false).sort((a, b) => b.pv - a.pv);
+  const crossed = rows.some(r => r.c); /* Wikipedia checked too: only answers both sources agree on */
+  const four = rows.filter(r => r.auto === 4 && !r.star && r.v !== false && (!crossed || r.c === "both")).sort((a, b) => b.share - a.share);
   return four.slice(0, 8);
 }
 
 function makeDraft(id, q, hint, template, params, rows) {
-  tierRows(rows, 1);
-  return { id, q, hint, template, params, gamma: 1, rows, status: "draft" };
+  const model = defaultModel(template, params, q);
+  tierRows(rows, model, 1);
+  return { id, q, hint, template, params, model, spread: 1, rows, status: "draft" };
 }
 function draftToRow(d, extra = {}) {
   const answers = d.rows.map(r => [r.name, r.star ? 5 : r.tier, ...r.al]);
-  const meta = { gamma: d.gamma, rows: d.rows.map(r => ({ n: r.name, q: r.qid, pv: r.pv, sl: r.sl, t: r.manual ? r.tier : null, s: !!r.star, a: r.article, v: r.v !== false, ap: r.apps ?? null })) };
+  const meta = { model: d.model, spread: d.spread, rows: d.rows.map(r => ({ n: r.name, q: r.qid, pv: r.pv, sl: r.sl, t: r.manual ? r.tier : null, s: !!r.star, a: r.article, v: r.v !== false, ap: r.apps ?? null, c: r.c || null })) };
   if (d.plan) meta.plan = d.plan; if (d.auto) meta.auto = d.auto; /* autopilot's planned day/slot and notes */
   return { id: d.id, q: d.q, hint: d.hint, answers, template: d.template, params: d.params, meta, status: d.status, updated_at: new Date().toISOString(), ...extra };
 }
 function rowToDraft(row) {
   const m = row.meta && row.meta.rows ? Object.fromEntries(row.meta.rows.map(x => [x.n, x])) : {};
-  const rows = (row.answers || []).map(([n, t, ...al]) => { const x = m[n] || {}; return { name: n, qid: x.q || null, pv: x.pv ?? null, sl: x.sl || 0, article: x.a || "", al, star: t === 5 || !!x.s, manual: x.t != null, tier: x.t != null ? x.t : (t === 5 ? 4 : t), v: x.v !== false, apps: x.ap ?? null }; });
+  const rows = (row.answers || []).map(([n, t, ...al]) => { const x = m[n] || {}; return { name: n, qid: x.q || null, pv: x.pv ?? null, sl: x.sl || 0, article: x.a || "", al, star: t === 5 || !!x.s, manual: x.t != null, tier: x.t != null ? x.t : (t === 5 ? 4 : t), v: x.v !== false, apps: x.ap ?? null, c: x.c || null }; });
   if (!(row.meta && row.meta.rows)) rows.forEach(r => { if (!r.star) r.manual = true; });
   const hasPv = rows.every(r => r.pv != null);
   if (!hasPv) rows.forEach(r => { if (r.pv == null) r.pv = Math.pow(10, 5 - Math.min(4, r.tier)); });
-  const d = { id: row.id, q: row.q, hint: row.hint || "", template: row.template, params: row.params, gamma: (row.meta && row.meta.gamma) || 1, rows, status: row.status, day: row.day, slot: row.slot, plan: (row.meta && row.meta.plan) || null, auto: (row.meta && row.meta.auto) || null };
-  tierRows(d.rows, d.gamma);
+  const meta = row.meta || {};
+  const d = { id: row.id, q: row.q, hint: row.hint || "", template: row.template, params: row.params, model: meta.model || defaultModel(row.template, row.params, row.q), spread: meta.spread || 1, rows, status: row.status, day: row.day, slot: row.slot, plan: (row.meta && row.meta.plan) || null, auto: (row.meta && row.meta.auto) || null };
+  tierRows(d.rows, d.model, d.spread);
   return d;
 }
 async function saveDraft(d) {
@@ -517,39 +531,12 @@ const MEN = "FILTER NOT EXISTS { ?item wdt:P21 wd:Q6581072 }";
 const FOOTBALLER = "?item wdt:P106 wd:Q937857 .";
 const INTL = `?item wdt:P54 ?ntx . ?ntx wdt:P31 wd:Q135408445 . ${MEN}`; /* has played for a men's senior national team */
 const fame = n => `?item wikibase:sitelinks ?slx . FILTER(?slx >= ${n})`;
-/* day-precision dates only: Wikidata stores "born 1987, day unknown" as 1 January, which would flood New Year's Day */
-const bday = (m, d) => `?item wdt:P54 ?ntx . ?ntx wdt:P31 wd:Q135408445 .\n  ?item p:P569/psv:P569 ?dv . ?dv wikibase:timeValue ?dob ; wikibase:timePrecision 11 . FILTER(MONTH(?dob) = ${m} && DAY(?dob) = ${d})`;
-const bornIn = city => `?item wdt:P19 ?pob . ?pob wdt:P131* wd:${city} . ${FOOTBALLER}`;
 const clubWord = w => `?item wdt:P31 wd:Q476028 ; wdt:P17 wd:Q145 ; rdfs:label ?cl . FILTER(LANG(?cl) = "en" && CONTAINS(?cl, "${w}") && !REGEX(?cl, "Women|Ladies|L\\\\.F\\\\.C|W\\\\.F\\\\.C|Reserves|U2[0-9]|U1[0-9]|Academy|Girls"))`;
 /* each idea: core = a lean query that finds candidates; post = extra checks run on each batch of candidates (cheap there) */
 const FUN = {
-  politician: { q: "Name a footballer who also went into politics", hint: "Players Wikidata also lists as politicians. Any country, any era.", core: `${FOOTBALLER}\n  ?item wdt:P106 wd:Q82955 .`, post: MEN, min: 15 },
-  actor:      { q: "Name a footballer who has also worked as an actor", hint: "Players Wikidata also lists as actors. Cameos count.", core: `${FOOTBALLER}\n  ?item wdt:P106 wd:Q33999 .`, post: MEN, min: 15 },
-  cricketer:  { q: "Name a footballer who also played cricket", hint: "Players Wikidata also lists as cricketers. Mostly old-school multi-sport stars.", core: `${FOOTBALLER}\n  ?item wdt:P106 wd:Q12299841 .\n  ${fame(3)}`, post: MEN, min: 15 },
   father:     { q: "Name an international footballer whose father also played professionally", hint: "Men's senior internationals whose dad was a pro too.", core: `${FOOTBALLER}\n  ?item wdt:P22 ?fa . ?fa wdt:P106 wd:Q937857 .`, post: INTL, min: 20 },
   brother:    { q: "Name an international footballer whose brother also played professionally", hint: "Men's senior internationals with a brother who was a pro too.", core: `${FOOTBALLER}\n  ?item wdt:P3373 ?sib . ?sib wdt:P106 wd:Q937857 ; wdt:P21 wd:Q6581097 .`, post: INTL, min: 20 },
-  knight:     { q: "Name a footballer who has been knighted", hint: "Sir … Players knighted in the UK honours, including managers who played.", core: `${FOOTBALLER}\n  ?item wdt:P166 wd:Q833163 .`, post: MEN, min: 8 },
   tall:       { q: "Name an international footballer who is 1.96 m (6 ft 5 in) or taller", hint: "Men's senior internationals. Height as listed on Wikidata.", core: `${FOOTBALLER}\n  ?item p:P2048/psn:P2048/wikibase:quantityAmount ?ht . FILTER(?ht >= 1.96)`, post: INTL, min: 15 },
-  "bday-xmas":  { q: "Name an international footballer born on Christmas Day", hint: "Men's senior internationals, any country, born 25 December.", core: bday(12, 25), post: MEN, min: 15 },
-  "bday-ny":    { q: "Name an international footballer born on New Year's Day", hint: "Men's senior internationals, any country, born 1 January.", core: bday(1, 1), post: MEN, min: 15 },
-  "bday-val":   { q: "Name an international footballer born on Valentine's Day", hint: "Men's senior internationals, any country, born 14 February.", core: bday(2, 14), post: MEN, min: 15 },
-  "bday-hallo": { q: "Name an international footballer born on Halloween", hint: "Men's senior internationals, any country, born 31 October.", core: bday(10, 31), post: MEN, min: 15 },
-  "bday-july4": { q: "Name an international footballer born on the Fourth of July", hint: "Men's senior internationals, any country, born 4 July.", core: bday(7, 4), post: MEN, min: 15 },
-  "bday-leap":  { q: "Name an international footballer born on 29 February", hint: "Leap-day babies. Men's senior internationals, any country.", core: bday(2, 29), post: MEN, min: 8 },
-  "born-london":   { q: "Name an international footballer born in London", hint: "Men's senior internationals for any country.", core: bornIn("Q84"), post: INTL, min: 20 },
-  "born-manchester": { q: "Name an international footballer born in Manchester", hint: "City of Manchester. Men's senior internationals for any country.", core: bornIn("Q18125"), post: INTL, min: 15 },
-  "born-liverpool": { q: "Name an international footballer born in Liverpool", hint: "City of Liverpool. Men's senior internationals for any country.", core: bornIn("Q24826"), post: INTL, min: 15 },
-  "born-glasgow":  { q: "Name an international footballer born in Glasgow", hint: "Men's senior internationals for any country.", core: bornIn("Q4093"), post: INTL, min: 15 },
-  "born-paris":    { q: "Name an international footballer born in Paris", hint: "City of Paris. Men's senior internationals for any country.", core: bornIn("Q90"), post: INTL, min: 15 },
-  "born-marseille": { q: "Name an international footballer born in Marseille", hint: "Men's senior internationals for any country.", core: bornIn("Q23482"), post: INTL, min: 10 },
-  "born-amsterdam": { q: "Name an international footballer born in Amsterdam", hint: "Men's senior internationals for any country.", core: bornIn("Q727"), post: INTL, min: 15 },
-  "born-lisbon":   { q: "Name an international footballer born in Lisbon", hint: "Men's senior internationals for any country.", core: bornIn("Q597"), post: INTL, min: 15 },
-  "born-madrid":   { q: "Name an international footballer born in Madrid", hint: "Men's senior internationals for any country.", core: bornIn("Q2807"), post: INTL, min: 15 },
-  "born-rio":      { q: "Name an international footballer born in Rio de Janeiro", hint: "Men's senior internationals for any country.", core: bornIn("Q8678"), post: INTL, min: 15 },
-  "born-saopaulo": { q: "Name an international footballer born in São Paulo", hint: "City of São Paulo. Men's senior internationals for any country.", core: bornIn("Q174"), post: INTL, min: 15 },
-  "born-ba":       { q: "Name an international footballer born in Buenos Aires", hint: "City of Buenos Aires. Men's senior internationals for any country.", core: bornIn("Q1486"), post: INTL, min: 15 },
-  "born-montevideo": { q: "Name an international footballer born in Montevideo", hint: "Men's senior internationals for any country.", core: bornIn("Q1335"), post: INTL, min: 15 },
-  "born-lagos":    { q: "Name an international footballer born in Lagos", hint: "Men's senior internationals for any country.", core: bornIn("Q8673"), post: INTL, min: 10 },
   "club-rovers":    { q: "Name a British club with “Rovers” in its name", hint: "Men's clubs in the UK, any level, past or present.", core: clubWord("Rovers"), post: "", min: 10 },
   "club-wanderers": { q: "Name a British club with “Wanderers” in its name", hint: "Men's clubs in the UK, any level, past or present.", core: clubWord("Wanderers"), post: "", min: 8 },
   "club-athletic":  { q: "Name a British club with “Athletic” in its name", hint: "Men's clubs in the UK, any level, past or present.", core: clubWord("Athletic"), post: "", min: 10 },
@@ -719,11 +706,11 @@ function editorMode() {
   $("cutBtn").textContent = live ? "Remove from schedule" : "Cut";
   $("backBtn").textContent = live ? "← Back to schedule" : "← Back to drafts";
 }
-function openEditor(d) { editing = d; filterText = ""; showAll = false; onlyUnk = false; $("onlyUnk").setAttribute("aria-pressed", "false"); $("filter").value = ""; $("eq").value = d.q; $("eh").value = d.hint; $("gamma").value = d.gamma; go("editor"); editorMode(); renderEditor(); }
+function openEditor(d) { editing = d; filterText = ""; showAll = false; onlyUnk = false; $("onlyUnk").setAttribute("aria-pressed", "false"); $("filter").value = ""; $("eq").value = d.q; $("eh").value = d.hint; $("gamma").value = d.spread; go("editor"); editorMode(); renderEditor(); }
 function renderEditor() {
   const d = editing; if (!d) return;
-  $("gammaVal").textContent = "(" + (+d.gamma).toFixed(2) + ")";
-  tierRows(d.rows, d.gamma);
+  $("gammaVal").textContent = "(" + (+d.spread).toFixed(2) + ")";
+  tierRows(d.rows, d.model, d.spread);
   const counts = [1, 2, 3, 4, 5].map(t => d.rows.filter(r => (r.star ? 5 : r.tier) === t).length);
   const stars = counts[4];
   $("esum").textContent = `${d.rows.length} answers · by tier: Tap-In ${counts[0]}, Through Ball ${counts[1]}, Rabona ${counts[2]}, Scorpion ${counts[3]}, Olímpico ${stars}${stars < 1 || stars > 2 ? "  · pick 1 or 2 Olímpico answers" : ""}${d.rows.some(r => r.v === false) ? `  · ${d.rows.filter(r => r.v === false).length} marked ? (no appearance data)` : ""}`;
@@ -740,6 +727,8 @@ function renderEditor() {
     const tr = el("tr");
     const st = el("button", "star", "★"); st.type = "button"; st.setAttribute("aria-pressed", !!r.star); st.title = "Make this an Olímpico answer"; st.addEventListener("click", () => toggleStar(r));
     const nm = el("input"); nm.type = "text"; nm.value = r.name; nm.addEventListener("change", () => { r.name = nm.value.trim() || r.name; });
+    if (r.c === "wd") { nm.style.borderColor = "var(--warn)"; nm.title = "Wikidata lists this answer but English Wikipedia's category doesn't. Kept as correct; never suggested as the Olímpico. Check it."; }
+    else if (r.c === "wp") nm.title = "Added from English Wikipedia (Wikidata missed it).";
     const al = el("input"); al.type = "text"; al.value = r.al.join(", "); al.placeholder = "nicknames, spellings"; al.addEventListener("change", () => { r.al = al.value.split(",").map(s => s.trim()).filter(Boolean); });
     const sh = el("div", "share"); const t = r.star ? 5 : r.tier; sh.style.setProperty("--c", TIERS[t][1]);
     const bar = el("i"); bar.style.width = Math.max(1, r.share / maxShare * 100) + "%"; sh.append(bar, el("span", "", (r.share * 100 < 0.1 ? "<0.1" : (r.share * 100).toFixed(1)) + "%"));
@@ -761,7 +750,7 @@ function toggleStar(r) {
   const d = editing; if (!r.star && d.rows.filter(x => x.star).length >= 2) { setStatus("editStatus", "Two Olímpico answers max. Unstar one first.", "err"); return; }
   r.star = !r.star; setStatus("editStatus", ""); renderEditor();
 }
-$("gamma").addEventListener("input", () => { editing.gamma = +$("gamma").value; renderEditor(); });
+$("gamma").addEventListener("input", () => { editing.spread = +$("gamma").value; renderEditor(); });
 $("onlyUnk").addEventListener("click", () => { onlyUnk = !onlyUnk; $("onlyUnk").setAttribute("aria-pressed", String(onlyUnk)); renderEditor(); });
 $("filter").addEventListener("input", () => { filterText = $("filter").value; renderEditor(); });
 $("eq").addEventListener("input", () => { editing.q = $("eq").value; });
@@ -786,7 +775,7 @@ $("rebuildBtn").addEventListener("click", async () => {
     const spec = specFor(p.tpl, p.a, p.b, p.pos, p.cond);
     const fresh = await buildRows(spec.cond, $("usePv").checked, spec.apps || []);
     const old = new Map(d.rows.map(r => [r.qid || norm(r.name), r]));
-    for (const r of fresh) { const o = old.get(r.qid) || old.get(norm(r.name)); if (o) { r.star = o.star; if (o.manual) { r.manual = true; r.tier = o.tier; } r.al = [...new Set([...r.al, ...o.al])]; r.name = o.name; } }
+    for (const r of fresh) { const o = old.get(r.qid) || old.get(norm(r.name)); if (o) { r.c = o.c; r.star = o.star; if (o.manual) { r.manual = true; r.tier = o.tier; } r.al = [...new Set([...r.al, ...o.al])]; r.name = o.name; } }
     const added = fresh.filter(r => !old.has(r.qid) && !old.has(norm(r.name))).length;
     d.rows = fresh; await saveDraft(d); renderEditor();
     setStatus("editStatus", `Rebuilt: ${fresh.length} answers (${added} new). Your stars and tier changes were kept.`, "ok");
