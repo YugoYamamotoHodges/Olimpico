@@ -12,6 +12,9 @@ on:
         description: "Script under automation/probes/ to run"
         default: probe.mjs
 
+permissions:
+  contents: write
+
 jobs:
   probe:
     runs-on: ubuntu-latest
@@ -28,8 +31,14 @@ jobs:
         run: |
           mkdir -p probes/out
           node "probes/${{ inputs.script }}" 2>&1 | tee probes/out/log.txt
-      - uses: actions/upload-artifact@v4
+      # results go to the probe-out branch (only files under automation/, so no site deploy)
+      - name: Save output
         if: always()
-        with:
-          name: probe-out
-          path: automation/probes/out
+        working-directory: automation
+        run: |
+          cp -r probes/out /tmp/out
+          git config user.name "probe-bot"; git config user.email "probe-bot@users.noreply.github.com"
+          git checkout --orphan probe-out-tmp
+          git rm -rfq . ; mkdir -p probes ; cp -r /tmp/out probes/out
+          git add probes/out && git commit -qm "probe ${{ github.run_id }}"
+          git push -qf origin HEAD:probe-out
