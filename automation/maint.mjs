@@ -3,7 +3,7 @@
       come off the schedule; the next autopilot run fills the gaps with new prompts.
    2. every other scheduled prompt with answer data gets its tiers redone with the fitted rarity model.
       Stars (Olímpico picks) and tiers you set by hand are kept. */
-import { rowsFromDb, tierRows, modelFor } from "./engine.mjs";
+import { rowsFromDb, tierRows, modelFor, pickOlimpico } from "./engine.mjs";
 import { etToday } from "./plan.mjs";
 export const RETIRED = /^fun-(politician|actor|cricketer|knight|bday-|born-)/;
 export async function maint(sb, { DRY, say }) {
@@ -28,9 +28,21 @@ export async function maint(sb, { DRY, say }) {
     const byName = new Map(rs.map(r => [r.name, r]));
     row.answers = row.answers.map(([n, t, ...al]) => { const r = byName.get(n); return [n, t === 5 ? 5 : r ? r.tier : t, ...al]; });
     row.meta.model = model; delete row.meta.gamma;
+    /* autopilot prompts you haven't checked yet: re-pick the Olímpico with the new rule (most findable Scorpion answer) */
+    let repick = "";
+    if (row.meta.auto && !row.meta.auto.reviewed && !row.meta.rows.some(x => x.t != null)) {
+      const old = row.answers.filter(a => a[1] === 5).map(a => a[0]);
+      row.answers = row.answers.map(([n, t, ...al]) => [n, t === 5 ? 4 : t, ...al]);
+      for (const x of row.meta.rows) x.s = false;
+      tierRows(rs, model);
+      const tierOf = new Map(rs.map(r => [r.name, r.tier]));
+      row.answers = row.answers.map(([n, t, ...al]) => [n, tierOf.get(n) ?? t, ...al]);
+      const now = pickOlimpico(row);
+      if (now && !old.includes(now)) repick = ` · Olímpico ${old.join(" & ") || "none"} → ${now}`;
+    }
     const after = [1, 2, 3, 4, 5].map(t => row.answers.filter(a => a[1] === t).length);
     row.updated_at = new Date().toISOString();
     if (!DRY) { const { error: e } = await sb.from("prompts").update({ answers: row.answers, meta: row.meta, updated_at: row.updated_at }).eq("id", row.id); if (e) throw new Error(e.message); }
-    say(`- ${row.day} ${row.q}: tiers ${before.join("/")} → ${after.join("/")}`);
+    say(`- ${row.day} ${row.q}: tiers ${before.join("/")} → ${after.join("/")}${repick}`);
   }
 }
