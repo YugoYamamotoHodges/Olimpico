@@ -220,8 +220,8 @@ export function tierRows(rows, model = RARITY.people) {
 export function suggestions(rows) {
   /* when Wikipedia was checked too, only answers both sources agree on can be the Olímpico */
   const crossed = rows.some(r => r.c);
-  /* the most findable of the rare answers: highest estimated share within Scorpion */
-  return rows.filter(r => r.auto === 4 && !r.star && r.v !== false && (!crossed || r.c === "both")).sort((a, b) => b.share - a.share).slice(0, 8);
+  /* the most findable of the rare answers: the most-read page within Scorpion (current players people still know) */
+  return rows.filter(r => r.auto === 4 && !r.star && r.v !== false && (!crossed || r.c === "both")).sort((a, b) => b.pv - a.pv).slice(0, 8);
 }
 
 /* ---------- difficulty ---------- */
