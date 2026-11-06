@@ -480,8 +480,9 @@ const POOL = [];
 
 /* ---------- Matching ---------- */
 const STRIP = new Set(["fc", "afc", "cf", "sc", "the", "vs", "v", "versus"]);
+const SPECIAL = { "ø": "o", "ł": "l", "ß": "ss", "æ": "ae", "œ": "oe", "đ": "d", "ð": "d", "þ": "th", "ı": "i", "ħ": "h" };
 function norm(s) {
-  let t = String(s).toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "")
+  let t = String(s).toLowerCase().replace(/[øłßæœđðþıħ]/g, c => SPECIAL[c]).normalize("NFD").replace(/[̀-ͯ]/g, "")
     .replace(/&/g, " and ").replace(/['’`.]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
   const parts = t.split(" ").filter(Boolean);
   const kept = parts.filter(w => !STRIP.has(w));
@@ -501,25 +502,76 @@ function lev(a, b) {
   }
   return prev[n];
 }
-const tolerance = len => len <= 4 ? 0 : len <= 7 ? 1 : 2;
-function buildIndex(prompt) {
-  const names = [];
-  for (const [canon, tier, ...aliases] of prompt.a) for (const nm of [canon, ...aliases]) names.push({ key: norm(nm), canon, tier });
-  return names;
+/* ---------- Answer matching ----------
+   1. The full name or a listed alias, exactly.
+   2. Part of a name, when only one answer has it: "Xavi", "Messi", "van Dijk", "Odegaard".
+      Shared parts ("Silva", "Madrid") ask for more; filler words ("United", "de") never count alone.
+   3. Small typos: none for 1-3 letters, 1 for 4-8 (first letter must match up to 5), 2 for 9+.
+   4. A guess just outside that range gets a "check the spelling" nudge instead of a plain miss. */
+const tolerance = len => len <= 4 ? 0 : len <= 8 ? 1 : 2;   /* 4 letters exact: "Xabi" is not "Xavi" */
+const NICK = { "man utd": "manchester united", "man united": "manchester united", "man u": "manchester united", "man city": "manchester city", "spurs": "tottenham hotspur", "barca": "barcelona", "psg": "paris saint germain", "atleti": "atletico madrid", "wolves": "wolverhampton wanderers", "boro": "middlesbrough", "gladbach": "borussia monchengladbach", "bvb": "borussia dortmund", "inter": "inter milan", "juve": "juventus", "usa": "united states", "usmnt": "united states", "holland": "netherlands" };
+const sortTok = s => s.split(" ").sort().join(" ");
+/* word-by-word distance for multi-word guesses, so "Man United" can't slide into "Ham United" */
+function wordDist(g, key) {
+  const a = g.split(" "), b = key.split(" ");
+  if (a.length < 2 || a.length !== b.length) return lev(g, key);
+  let d = 0;
+  for (let i = 0; i < a.length; i++) { const e = lev(a[i], b[i]); if (e > tolerance(b[i].length)) return 99; d += e; }
+  return d;
 }
-/* Exact match first; otherwise the closest name within tolerance. Ties go to the more common answer. */
-function matchGuess(prompt, guess) {
-  const g = norm(guess); if (!g) return null;
-  const idx = prompt._idx || (prompt._idx = buildIndex(prompt));
-  const exact = idx.find(x => x.key === g);
-  if (exact) return exact;
-  let best = null, bestD = Infinity;
-  for (const x of idx) {
-    if (Math.abs(x.key.length - g.length) > 2) continue;
-    const d = lev(g, x.key);
-    if (d <= tolerance(x.key.length) && (d < bestD || (d === bestD && x.tier < best.tier))) { best = x; bestD = d; }
+const FILLER = new Set(["united", "city", "town", "county", "rovers", "athletic", "athletico", "wanderers", "albion", "club", "real", "sporting", "fc", "de", "la", "le", "el", "los", "las", "van", "von", "der", "den", "da", "do", "dos", "das", "di", "del", "della", "du", "jr", "junior", "sr", "ii", "iii", "saint", "st", "san", "santa", "and", "of", "ben", "bin", "al", "mac", "mc", "ter"]);
+function buildIndex(prompt) {
+  const full = [], parts = new Map();
+  const addPart = (key, x) => { if (!key || FILLER.has(key) || key.length < 3) return; const l = parts.get(key) || []; if (!l.some(y => y.canon === x.canon)) l.push(x); parts.set(key, l); };
+  for (const [canon, tier, ...aliases] of prompt.a) {
+    for (const nm of [canon, ...aliases]) {
+      const key = norm(nm); if (!key) continue;
+      const x = { key, canon, tier };
+      full.push(x);
+      if (key.includes(" ")) full.push({ key: sortTok(key), canon, tier, sorted: true });   /* "Iniesta Andres" */
+      full.push({ key: key.replace(/ /g, ""), canon, tier });                       /* "debruyne", "vandijk" */
+      const w = key.split(" ");
+      if (w.length < 2) continue;
+      for (let i = 0; i < w.length; i++) for (let j = i + 1; j <= w.length; j++) {  /* any run of words: "xavi", "van dijk", "de bruyne" */
+        if (i === 0 && j === w.length) continue;
+        const run = w.slice(i, j);
+        if (run.every(z => FILLER.has(z))) continue;
+        addPart(run.join(" "), { ...x, first: i === 0 && j === 1 });
+        if (run.length > 1) addPart(run.join(""), { ...x, first: false });
+      }
+    }
   }
-  return best;
+  return { full, parts };
+}
+function matchGuess(prompt, guess) {
+  const g0 = norm(guess); if (!g0) return null;
+  const idx = prompt._idx || (prompt._idx = buildIndex(prompt));
+  const r = matchNorm(idx, g0);
+  if (r && r.canon) return r;
+  const nick = NICK[g0];
+  if (nick) { const n = matchNorm(idx, nick); if (n && n.canon) return n; }
+  return r;
+}
+function matchNorm(idx, g) {
+  const exact = idx.full.find(x => x.key === g) || (g.includes(" ") && idx.full.find(x => x.sorted && x.key === sortTok(g)));
+  if (exact) return exact;
+  const part = idx.parts.get(g);
+  if (part) return part.length === 1 ? part[0] : { ambiguous: true };
+  if (FILLER.has(g)) return null;
+  /* typos: whole names and surname-style parts (not lone first names) */
+  let best = [], bestD = Infinity, near = false;
+  const consider = (key, x) => {
+    if (Math.abs(key.length - g.length) > 2) return;
+    const d = wordDist(g, key), tol = tolerance(key.length);
+    if (key.length <= 5 && d > 0 && key[0] !== g[0]) { if (d <= tol + 1) near = true; return; }
+    if (d <= tol) { if (d < bestD) { bestD = d; best = [x]; } else if (d === bestD && !best.some(y => y.canon === x.canon)) best.push(x); }
+    else if (d === tol + 1 && key.length >= 5) near = true;
+  };
+  for (const x of idx.full) if (!x.sorted) consider(x.key, x);
+  for (const [key, list] of idx.parts) for (const x of list) if (!x.first) consider(key, x);
+  if (best.length === 1) return best[0];
+  if (best.length > 1) return { ambiguous: true };
+  return near ? { close: true } : null;
 }
 
 /* ---------- Dates (Eastern) ---------- */
@@ -899,11 +951,14 @@ function tryGuess() {
   const guess = $("guess").value.trim();
   if (!guess) return;
   const p = POOL[S.picks[S.idx]];
-  const m = matchGuess(p, guess);
+  const r = matchGuess(p, guess);
+  const m = r && r.canon ? r : null;
   if (m) return lockIn(m, guess);
   S.attempts.push(guess.slice(0, 40)); save();
   const f = $("form"); f.classList.remove("shake"); void f.offsetWidth; f.classList.add("shake");
-  $("fb").textContent = "Not on the list. Keep going!"; $("fb").className = "fb no";
+  $("fb").textContent = r && r.ambiguous ? `More than one answer matches “${guess.slice(0, 30)}”. Add a first name or more detail.`
+    : r && r.close ? "Close! Check the spelling." : "Not on the list. Keep going!";
+  $("fb").className = "fb no";
   $("guess").value = ""; renderTries();
 }
 
