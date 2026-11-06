@@ -1,0 +1,137 @@
+/* English Wikipedia as a second source.
+   - Category lists ("Arsenal F.C. players", "La Liga players") cross-check Wikidata's answers and add ones it misses.
+   - Squad boxes, season pages and goal lists give answer lists for the newer prompt families.
+   Wikipedia asks bots to go slowly, so every request waits its turn (about 2-3 a second) and backs off when told to. */
+const API = "https://en.wikipedia.org/w/api.php?format=json&formatversion=2&maxlag=5&";
+const UA = "OlimpicoPromptBot/1.0 (https://playolimpico.com; daily soccer trivia prompt builder)";
+const HEADERS = { "User-Agent": UA, "Api-User-Agent": UA };
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+let last = 0, chain = Promise.resolve();
+function turn() { const p = chain.then(async () => { const wait = last + 350 - Date.now(); if (wait > 0) await sleep(wait); last = Date.now(); }); chain = p; return p; }
+export async function wp(params) {
+  for (let attempt = 0; attempt < 6; attempt++) {
+    await turn();
+    try {
+      const r = await fetch(API + params, { headers: HEADERS, signal: AbortSignal.timeout(30000) });
+      if (r.status === 429 || r.status === 503) { await sleep(4000 * (attempt + 1)); continue; }
+      if (!r.ok) throw new Error(`Wikipedia ${r.status}`);
+      const j = await r.json();
+      if (j.error && j.error.code === "maxlag") { await sleep(5000); continue; }
+      return j;
+    } catch (e) { if (attempt === 5) throw e; await sleep(2000); }
+  }
+  throw new Error("Wikipedia kept saying slow down");
+}
+
+/* every article (or subcategory, ns=14) in a category, with its sort key ("Zaha, Wilfried") */
+const catCache = new Map();
+export async function category(name, ns = 0) {
+  const key = ns + ":" + name;
+  if (catCache.has(key)) return catCache.get(key);
+  const out = []; let cont = "";
+  do {
+    const j = await wp(`action=query&list=categorymembers&cmtitle=${encodeURIComponent("Category:" + name)}&cmnamespace=${ns}&cmprop=title|sortkeyprefix&cmlimit=500${cont}`);
+    out.push(...((j.query && j.query.categorymembers) || []).map(x => ({ title: x.title, sk: x.sortkeyprefix || "" })));
+    cont = j.continue ? "&cmcontinue=" + encodeURIComponent(j.continue.cmcontinue) : "";
+  } while (cont);
+  catCache.set(key, out);
+  return out;
+}
+export const categoryTitles = async name => new Set((await category(name)).map(x => x.title).filter(t => !/^List of /.test(t)));
+export async function intersect(names) {
+  let s = null;
+  for (const n of names) { const t = await categoryTitles(n); s = s ? new Set([...s].filter(x => t.has(x))) : t; }
+  return s || new Set();
+}
+
+/* page source */
+export async function wikitext(title) {
+  const j = await wp(`action=query&prop=revisions&rvprop=content&rvslots=main&redirects=1&titles=${encodeURIComponent(title)}`);
+  const p = j.query && j.query.pages && j.query.pages[0];
+  return p && p.revisions ? p.revisions[0].slots.main.content : null;
+}
+/* follow redirects so hand-written names land on the real article title */
+export async function canonicalTitles(titles) {
+  const out = new Map();
+  for (let i = 0; i < titles.length; i += 50) {
+    const chunk = titles.slice(i, i + 50);
+    const j = await wp(`action=query&redirects=1&titles=${encodeURIComponent(chunk.join("|"))}`);
+    const q = j.query || {}, hop = new Map();
+    for (const r of [...(q.normalized || []), ...(q.redirects || [])]) hop.set(r.from, r.to);
+    const missing = new Set((q.pages || []).filter(p => p.missing).map(p => p.title));
+    for (const t of chunk) { let x = t; for (let k = 0; k < 3 && hop.has(x); k++) x = hop.get(x); if (!missing.has(x)) out.set(t, x); }
+  }
+  return out;
+}
+/* the English Wikipedia title for a Wikidata item */
+const titleCache = new Map();
+export async function enwikiTitle(qid) {
+  if (titleCache.has(qid)) return titleCache.get(qid);
+  const r = await fetch(`https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${qid}&props=sitelinks&sitefilter=enwiki&format=json`, { headers: HEADERS, signal: AbortSignal.timeout(20000) }).then(r => r.json());
+  const t = r.entities && r.entities[qid] && r.entities[qid].sitelinks && r.entities[qid].sitelinks.enwiki ? r.entities[qid].sitelinks.enwiki.title : null;
+  titleCache.set(qid, t);
+  return t;
+}
+export const titleOf = article => decodeURIComponent(String(article).split("/wiki/")[1] || "").replace(/_/g, " ");
+
+/* links inside a block of wikitext, as article titles */
+export function links(text) {
+  return [...String(text).matchAll(/\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|[^\]]*)?\]\]/g)].map(m => m[1].trim().replace(/_/g, " ")).map(t => t[0].toUpperCase() + t.slice(1))
+    .filter(t => !/^(File|Image|Category|Template|Wikipedia|Help|Portal|wikt|w):/i.test(t));
+}
+
+/* a national squad box ({{National squad | p1 = [[Manuel Neuer|Neuer]] … | coach = …}}): players only */
+export async function squadBox(template) {
+  const w = await wikitext(template.startsWith("Template:") ? template : "Template:" + template);
+  if (!w) return [];
+  return [...w.matchAll(/^\s*\|\s*p\d+\s*=(.*)$/gm)].flatMap(m => links(m[1]).slice(0, 1));
+}
+/* the squad section of a club season page: every linked name in it (the caller keeps the footballers) */
+export async function seasonSquad(page) {
+  const w = await wikitext(page);
+  if (!w) return [];
+  const heads = [...w.matchAll(/^(={2,4})\s*([^=\n]+?)\s*\1\s*$/gm)];
+  const want = /squad|players|appearances|statistics/i, avoid = /transfer|loan|youth|reserve|academy|women|staff only/i;
+  const titles = new Set();
+  for (let i = 0; i < heads.length; i++) {
+    if (!want.test(heads[i][2]) || avoid.test(heads[i][2])) continue;
+    const level = heads[i][1].length;
+    let end = w.length;
+    for (let k = i + 1; k < heads.length; k++) if (heads[k][1].length <= level) { end = heads[k].index; break; }
+    for (const t of links(w.slice(heads[i].index, end))) titles.add(t);
+    if (titles.size > 25) break;
+  }
+  return [...titles];
+}
+/* countries a player has scored against, from "List of international goals scored by …" ({{fb|CRO}} → Croatia) */
+export async function intlGoalOpponents(player) {
+  const w = await wikitext("List of international goals scored by " + player);
+  if (!w) return [];
+  const codes = [...new Set([...w.matchAll(/\{\{\s*fb\s*\|\s*([A-Z]{3})\s*(?:\|[^}]*)?\}\}/g)].map(m => m[1]))];
+  if (!codes.length) return [];
+  const out = new Set();
+  for (let i = 0; i < codes.length; i += 40) {
+    const j = await wp(`action=expandtemplates&prop=wikitext&text=${encodeURIComponent(codes.slice(i, i + 40).map(c => `{{fb|${c}}}`).join("\n"))}`);
+    for (const t of links(j.expandtemplates ? j.expandtemplates.wikitext : "")) out.add(t);
+  }
+  return [...out];
+}
+/* every "… men's soccer players" college team category in the US */
+export async function collegeTeamCategories() {
+  const states = (await category("College men's soccer players in the United States", 14)).map(x => x.title.replace(/^Category:/, ""));
+  const teams = new Set();
+  for (const s of states) {
+    if (!/players in /.test(s)) continue;
+    for (const t of await category(s, 14)) if (!/junior college|women/i.test(t.title)) teams.add(t.title.replace(/^Category:/, ""));
+  }
+  return [...teams];
+}
+export async function playedCollege() {
+  const all = new Set();
+  for (const c of await collegeTeamCategories()) for (const t of await categoryTitles(c)) all.add(t);
+  return all;
+}
+
+/* answers fetched by Wikipedia title: a SPARQL piece that turns titles into Wikidata items */
+export const titlesCore = titles => `VALUES ?title { ${[...titles].map(t => JSON.stringify(t) + "@en").join(" ")} }\n  ?wpa schema:name ?title ; schema:isPartOf <https://en.wikipedia.org/> ; schema:about ?item .`;
