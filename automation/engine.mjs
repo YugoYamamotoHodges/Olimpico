@@ -2,7 +2,6 @@
    Builds a prompt's full answer list from Wikidata, estimates how well-known each answer is
    from Wikipedia page views, and sets rarity tiers the same way the Studio does. */
 
-import { intersect, titlesCore, titleOf } from "./wiki.mjs";
 const WDQS = "https://query.wikidata.org/sparql";
 const WDAPI = "https://www.wikidata.org/w/api.php";
 const PV = "https://wikimedia.org/api/rest_v1/metrics/pageviews/per-article/en.wikipedia/all-access/user/";
@@ -78,7 +77,7 @@ function query(cond, apps = [], withPos = false) {
   OPTIONAL { ?item skos:altLabel ?alt . FILTER(LANG(?alt) = "en") }
 } GROUP BY ?item ?label ?sl ?article LIMIT 4000`;
 }
-export function cleanLabel(s) { return s.replace(/\s*\(.*?\)\s*$/, "").replace(/\s+(A\.F\.C\.|F\.C\.|AFC|FC)$/, "").replace(/\s+(men's\s+)?national\s+(association\s+)?(football|soccer)\s+team$/i, "").trim(); }
+export function cleanLabel(s) { return s.replace(/\s*\(.*?\)\s*$/, "").replace(/\s+(A\.F\.C\.|F\.C\.|AFC|FC)$/, "").trim(); }
 
 /* yearly English Wikipedia page views for each answer: the measure of how well known it is */
 async function fetchViews(rows) {
@@ -199,17 +198,9 @@ function buildAliases(rows) {
   for (const r of rows) r.al = [...r.cand].filter(a => owners.get(norm(a)).size === 1 && !(owners.get(norm(a)).has(r) && rows.some(o => o !== r && norm(o.name) === norm(a)))).slice(0, 8);
   for (const r of rows) { delete r.cand; delete r.alts; }
 }
-/* rarity: how likely players are to give each answer, then tiers by cumulative share (identical to the Studio).
-   share ∝ views^a × (languages+1)^b. "languages" = how many Wikipedias have a page (long-term, worldwide fame);
-   views = English Wikipedia views over the last year (current buzz).
-   Weights were fitted to players' real answers (Nov 2–6, about 650 answers across 13 prompts):
-   the old rule (views^1) put 40% of real answers in Scorpion/Olímpico; these put 8–12% there, as intended.
-   People and things (clubs, countries, grounds) are guessed differently, so each has its own weights. */
-export const RARITY = { people: { a: 0.35, b: 1.0 }, things: { a: 0.17, b: 1.8 } };
-export function modelOf(m) { return typeof m === "number" ? { a: m, b: 0 } : m && m.a != null ? m : RARITY.people; }
-export function tierRows(rows, model = RARITY.people) {
-  const { a, b } = modelOf(model);
-  const w = rows.map(r => Math.pow(Math.max(1, r.pv), a) * Math.pow((r.sl || 0) + 1, b)), sum = w.reduce((x, y) => x + y, 0) || 1;
+/* rarity: share proportional to views^gamma; tiers by cumulative share (identical to the Studio) */
+export function tierRows(rows, gamma = 1) {
+  const w = rows.map(r => Math.pow(Math.max(1, r.pv), gamma)), sum = w.reduce((a, b) => a + b, 0) || 1;
   rows.forEach((r, i) => { r.share = w[i] / sum; });
   const sorted = rows.slice().sort((a, b) => b.share - a.share);
   let c = 0;
@@ -218,9 +209,7 @@ export function tierRows(rows, model = RARITY.people) {
 }
 /* the Studio's "Suggested Olímpico picks": rare-tier answers that are still the best known of the rare ones */
 export function suggestions(rows) {
-  /* when Wikipedia was checked too, only answers both sources agree on can be the Olímpico */
-  const crossed = rows.some(r => r.c);
-  return rows.filter(r => r.auto === 4 && !r.star && r.v !== false && (!crossed || r.c === "both")).sort((a, b) => b.pv - a.pv).slice(0, 8);
+  return rows.filter(r => r.auto === 4 && !r.star && r.v !== false).sort((a, b) => b.pv - a.pv).slice(0, 8);
 }
 
 /* ---------- difficulty ---------- */
@@ -235,17 +224,16 @@ export function difficulty(rows) {
 }
 
 /* ---------- Studio-compatible database row ---------- */
-export function toDbRow({ id, q, hint, template, params, rows, status = "draft", extraMeta = {}, day = null, slot = null, people = true }) {
-  const model = people ? RARITY.people : RARITY.things;
-  tierRows(rows, model);
+export function toDbRow({ id, q, hint, template, params, rows, status = "draft", extraMeta = {}, day = null, slot = null }) {
+  tierRows(rows, 1);
   const answers = rows.map(r => [r.name, r.star ? 5 : r.tier, ...r.al]);
-  const meta = { model, rows: rows.map(r => ({ n: r.name, q: r.qid, pv: r.pv, sl: r.sl, t: r.manual ? r.tier : null, s: !!r.star, a: r.article, v: r.v !== false, ap: r.apps ?? null, c: r.c || null })), ...extraMeta };
+  const meta = { gamma: 1, rows: rows.map(r => ({ n: r.name, q: r.qid, pv: r.pv, sl: r.sl, t: r.manual ? r.tier : null, s: !!r.star, a: r.article, v: r.v !== false, ap: r.apps ?? null })), ...extraMeta };
   return { id, q, hint, answers, template, params, meta, status, day, slot, updated_at: new Date().toISOString() };
 }
 /* rebuild in-memory rows from a stored database row (for picking a fallback Olímpico) */
 export function rowsFromDb(row) {
   const m = row.meta && row.meta.rows ? Object.fromEntries(row.meta.rows.map(x => [x.n, x])) : {};
-  return (row.answers || []).map(([n, t, ...al]) => { const x = m[n] || {}; return { name: n, qid: x.q || null, pv: x.pv ?? Math.pow(10, 5 - Math.min(4, t)), sl: x.sl ?? (x.pv == null ? 30 - 5 * Math.min(4, t) : 0), article: x.a || "", al, star: t === 5 || !!x.s, manual: x.t != null, tier: x.t != null ? x.t : (t === 5 ? 4 : t), v: x.v !== false, apps: x.ap ?? null, c: x.c || null }; });
+  return (row.answers || []).map(([n, t, ...al]) => { const x = m[n] || {}; return { name: n, qid: x.q || null, pv: x.pv ?? Math.pow(10, 5 - Math.min(4, t)), sl: x.sl || 0, article: x.a || "", al, star: t === 5 || !!x.s, manual: x.t != null, tier: x.t != null ? x.t : (t === 5 ? 4 : t), v: x.v !== false, apps: x.ap ?? null }; });
 }
 
 /* Star one Olímpico on a stored database row (the Studio's top suggestion), unless one is already starred.
@@ -253,34 +241,11 @@ export function rowsFromDb(row) {
 export function pickOlimpico(row) {
   const already = (row.answers || []).find(a => a[1] === 5);
   if (already) return already[0];
-  const rs = rowsFromDb(row); tierRows(rs, (row.meta && (row.meta.model || row.meta.gamma)) || RARITY.people);
+  const rs = rowsFromDb(row); tierRows(rs, (row.meta && row.meta.gamma) || 1);
   const pick = suggestions(rs)[0] || rs.filter(r => r.v !== false).sort((a, b) => a.share - b.share)[0];
   if (!pick) return null;
   const i = row.answers.findIndex(a => a[0] === pick.name);
   row.answers[i] = [row.answers[i][0], 5, ...row.answers[i].slice(2)];
   const m = row.meta && row.meta.rows && row.meta.rows.find(x => x.n === pick.name); if (m) m.s = true;
   return pick.name;
-}
-
-/* ---------- second source: English Wikipedia categories ----------
-   Marks each answer: c = "both" (Wikidata and Wikipedia agree), "wd" (Wikidata only: kept as a correct answer, never the Olímpico),
-   "wp" (Wikipedia only: added, since Wikidata missed it). Returns counts for the build log. */
-export async function crossCheck(rows, cats, { extras = true, post = `${IS_PLAYER}\n  ${NOT_WOMEN}` } = {}) {
-  const set = await intersect(cats);
-  if (!set.size) return { checked: false, why: "no Wikipedia category " + cats.join(" + ") };
-  const have = new Set();
-  for (const r of rows) { const t = titleOf(r.article); have.add(t); r.c = set.has(t) ? "both" : "wd"; }
-  let added = 0;
-  const miss = [...set].filter(t => !have.has(t));
-  if (extras && miss.length && miss.length <= 800) {
-    const extra = await buildRows("__CORE__" + titlesCore(miss) + "__POST__" + post);
-    const qids = new Set(rows.map(r => r.qid));
-    for (const e of extra) if (!qids.has(e.qid)) { e.c = "wp"; rows.push(e); added++; }
-    /* aliases were made per batch: drop any that now clash with another answer */
-    const count = new Map();
-    for (const r of rows) for (const k of new Set([r.name, ...r.al].map(norm))) count.set(k, (count.get(k) || 0) + 1);
-    for (const r of rows) r.al = r.al.filter(a => count.get(norm(a)) === 1);
-  }
-  const both = rows.filter(r => r.c === "both").length, wd = rows.filter(r => r.c === "wd").length;
-  return { checked: true, both, wd, added, missed: miss.length - added };
 }

@@ -11,7 +11,7 @@
    Env: SUPABASE_SECRET_KEY (required unless DRY_RUN), MODE=plan|night, DRY_RUN=1, DAYS_AHEAD=7, AUTO_APPROVE=true */
 import { readFileSync, writeFileSync, appendFileSync, existsSync, mkdirSync } from "node:fs";
 import { createClient } from "@supabase/supabase-js";
-import { buildRows, difficulty, toDbRow, pickOlimpico, BLOCKED, crossCheck } from "./engine.mjs";
+import { buildRows, difficulty, toDbRow, pickOlimpico, BLOCKED } from "./engine.mjs";
 import { allIdeas } from "./catalog.mjs";
 import { describe, fillDay, addDays, etToday, ENT_GAP } from "./plan.mjs";
 
@@ -129,13 +129,7 @@ async function main() {
     try {
       if (s.precheck) { const why = await s.precheck(); if (why) { skip[idea.key] = { until: addDays(today, 90), why }; return { ok: false, reason: why }; } }
       const t0 = Date.now();
-      if (s.prepare) { const why = await s.prepare(s); if (why) { skip[idea.key] = { until: addDays(today, 30), why }; return { ok: false, reason: why }; } }
       const answers = await buildRows(s.cond, s.apps || []);
-      if (s.cross) {
-        try { const cr = await crossCheck(answers, ...(x => [x.cats, { extras: x.extras !== false }])(await s.cross()));
-          console.log(cr.checked ? `  cross-check ${s.id}: ${cr.both} on both · ${cr.wd} Wikidata only · ${cr.added} added from Wikipedia${cr.missed ? ` · ${cr.missed} Wikipedia names not matched` : ""}` : `  cross-check ${s.id} skipped: ${cr.why}`);
-        } catch (e) { console.log(`  cross-check ${s.id} failed: ${e.message}`); }
-      }
       const diff = difficulty(answers);
       const secs = ((Date.now() - t0) / 1000).toFixed(0);
       const at = n => answers.filter(r => r.pv >= n).length;
@@ -167,7 +161,7 @@ async function main() {
         await write(row); lines.push(`↺ ${row.q}${star ? ` · Olímpico: ${star}` : ""}`);
       } else {
         const s = g.spec;
-        const row = toDbRow({ id: s.id, q: s.q, hint: s.hint, template: s.tpl, params: s.params, rows: g.answers, people: s.people !== false,
+        const row = toDbRow({ id: s.id, q: s.q, hint: s.hint, template: s.tpl, params: s.params, rows: g.answers,
           extraMeta: { plan: { day, slot }, auto: { family: g.idea.family, kind: g.idea.kind || null, ents: s.ents, known: g.diff.known, total: g.diff.total, built: new Date().toISOString(), reviewed: false } } });
         let star = "";
         if (AUTO_APPROVE) { star = pickOlimpico(row); row.status = "approved"; row.day = day; row.slot = slot; row.meta.auto.scheduled = new Date().toISOString(); }
