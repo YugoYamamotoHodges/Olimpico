@@ -1,0 +1,35 @@
+# Research runs: executes a script from a branch with full internet access and
+# saves its output as a downloadable artifact. Touches nothing on the site or database.
+name: Probe
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Branch to run from"
+        default: dev
+      script:
+        description: "Script under automation/probes/ to run"
+        default: probe.mjs
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Run probe
+        working-directory: automation
+        run: |
+          mkdir -p probes/out
+          node "probes/${{ inputs.script }}" 2>&1 | tee probes/out/log.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: probe-out
+          path: automation/probes/out
