@@ -70,7 +70,7 @@ for t in teams:
             note("Wikipedia name with no Wikidata item (dropped: no id)", ex=title)
     for p in ppl:
         mem(p["qid"], t["key"]).add("wp")
-    say(f"wp {t['name']}: {len(titles)} in category, {len(ppl)} matched")
+    say(f"wp {t['name']}: {len(titles)} in category, {len({p['qid'] for p in ppl})} matched")
 
 # ---------- 3. transfermarkt-datasets ----------
 if not args.no_tm:
@@ -175,7 +175,7 @@ CREATE TABLE clean_log(rule TEXT, n INT, examples TEXT);
 CREATE VIEW answers AS SELECT m.team, p.name, p.qid, p.enwiki, p.sitelinks, m.sources, m.n_sources, m.apps_wd, m.apps_tm
   FROM memberships m JOIN people p ON p.key = m.person WHERE m.answer_ready = 1;
 """)
-c.executemany("INSERT INTO teams VALUES (?,?,?,?,?,?,?)", [(t["key"], t["kind"], t["name"], ",".join(t["items"]), t["enwiki"], t["category"], ",".join(t["tm"])) for t in teams])
+c.executemany("INSERT INTO teams VALUES (?,?,?,?,?,?,?)", [(t["key"], t["kind"], t["name"], ",".join(t["items"]), t.get("enwiki"), t.get("category"), ",".join(t["tm"])) for t in teams])
 used = {pk for (pk, _) in members}
 c.executemany("INSERT INTO people VALUES (?,?,?,?,?,?,?)", [(k, p.get("qid"), p["name"], p.get("enwiki"), p.get("sitelinks"), p.get("tm"), p.get("dob")) for k, p in people.items() if k in used])
 c.executemany("INSERT INTO memberships VALUES (?,?,?,?,?,?,?,?,?,?)", [(m.person, m.team, ",".join(sorted(m.src)), m.confidence, m.apps.get("wd"), m.apps.get("tm"), m.start, m.end, ",".join(sorted(m.flags)), int(m.answer_ready)) for m in members.values()])
