@@ -62,6 +62,13 @@ for t in teams:
     if not t["category"]:
         note("team without a Wikipedia category", ex=t["name"]); continue
     titles = S.wikipedia_category(t["category"])
+    if not titles and t["category"].endswith(" players"):      # some clubs use "… footballers" (FC Bayern Munich footballers)
+        alt = t["category"][:-len(" players")] + " footballers"
+        titles = S.wikipedia_category(alt)
+        if titles:
+            t["category"] = alt
+    if not titles:
+        note("Wikipedia category empty or missing", ex=t["category"])
     ppl = S.titles_to_people(titles)
     people_raw += ppl
     found = {p["enwiki"] for p in ppl}
