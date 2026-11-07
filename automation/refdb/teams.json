@@ -1,0 +1,281 @@
+{
+ "clubs": [
+  {
+   "name": "Manchester United",
+   "qid": "Q18656",
+   "managers": true
+  },
+  {
+   "name": "Liverpool",
+   "qid": "Q1130849",
+   "managers": true
+  },
+  {
+   "name": "Arsenal",
+   "qid": "Q9617",
+   "managers": true
+  },
+  {
+   "name": "Chelsea",
+   "qid": "Q9616",
+   "managers": true
+  },
+  {
+   "name": "Tottenham Hotspur",
+   "qid": "Q18741",
+   "managers": true
+  },
+  {
+   "name": "Manchester City",
+   "qid": "Q50602",
+   "managers": true
+  },
+  {
+   "name": "Newcastle United",
+   "qid": "Q18716",
+   "managers": true
+  },
+  {
+   "name": "Aston Villa",
+   "qid": "Q18711",
+   "managers": true
+  },
+  {
+   "name": "Everton",
+   "qid": "Q5794",
+   "managers": true
+  },
+  {
+   "name": "West Ham United",
+   "qid": "Q18747",
+   "managers": true
+  },
+  {
+   "name": "Leeds United",
+   "qid": "Q1128631",
+   "managers": true
+  },
+  {
+   "name": "Leicester City",
+   "qid": "Q19481",
+   "managers": true
+  },
+  {
+   "name": "Real Madrid",
+   "qid": "Q8682",
+   "managers": true
+  },
+  {
+   "name": "Barcelona",
+   "qid": "Q7156",
+   "managers": true
+  },
+  {
+   "name": "Atlético Madrid",
+   "qid": "Q8701",
+   "managers": true
+  },
+  {
+   "name": "Sevilla",
+   "qid": "Q10329",
+   "managers": true
+  },
+  {
+   "name": "Valencia",
+   "qid": "Q10333",
+   "managers": true
+  },
+  {
+   "name": "Bayern Munich",
+   "qid": "Q15789",
+   "managers": true
+  },
+  {
+   "name": "Borussia Dortmund",
+   "qid": "Q41420",
+   "managers": true
+  },
+  {
+   "name": "Bayer Leverkusen",
+   "qid": "Q104761",
+   "managers": true
+  },
+  {
+   "name": "Juventus",
+   "qid": "Q1422",
+   "managers": true
+  },
+  {
+   "name": "AC Milan",
+   "qid": "Q1543",
+   "managers": true
+  },
+  {
+   "name": "Inter Milan",
+   "qid": "Q631",
+   "managers": true
+  },
+  {
+   "name": "Napoli",
+   "qid": "Q2641",
+   "managers": true
+  },
+  {
+   "name": "Roma",
+   "qid": "Q2739",
+   "managers": true
+  },
+  {
+   "name": "Lazio",
+   "qid": "Q2609",
+   "managers": false
+  },
+  {
+   "name": "Paris Saint-Germain",
+   "qid": "Q483020",
+   "managers": true
+  },
+  {
+   "name": "Marseille",
+   "qid": "Q132885",
+   "managers": true
+  },
+  {
+   "name": "Lyon",
+   "qid": "Q704",
+   "managers": true
+  },
+  {
+   "name": "Ajax",
+   "qid": "Q81888",
+   "managers": true
+  },
+  {
+   "name": "Benfica",
+   "qid": "Q131499",
+   "managers": true
+  },
+  {
+   "name": "Porto",
+   "qid": "Q128446",
+   "managers": true
+  },
+  {
+   "name": "Sporting CP",
+   "qid": "Q75729",
+   "managers": false
+  },
+  {
+   "name": "Celtic",
+   "qid": "Q19593",
+   "managers": true
+  },
+  {
+   "name": "Rangers",
+   "qid": "Q19597",
+   "managers": true
+  },
+  {
+   "name": "LA Galaxy",
+   "qid": "Q204357",
+   "managers": false
+  },
+  {
+   "name": "Inter Miami",
+   "qid": "Q16844931",
+   "managers": false
+  },
+  {
+   "name": "New York Red Bulls",
+   "qid": "Q204220",
+   "managers": false
+  },
+  {
+   "name": "Seattle Sounders",
+   "qid": "Q632511",
+   "managers": false
+  }
+ ],
+ "countries": [
+  {
+   "qid": "Q155",
+   "name": "Brazil",
+   "category": "Brazil men's international footballers"
+  },
+  {
+   "qid": "Q414",
+   "name": "Argentina",
+   "category": "Argentina men's international footballers"
+  },
+  {
+   "qid": "Q21",
+   "name": "England",
+   "category": "England men's international footballers"
+  },
+  {
+   "qid": "Q142",
+   "name": "France",
+   "category": "France men's international footballers"
+  },
+  {
+   "qid": "Q183",
+   "name": "Germany",
+   "category": "Germany men's international footballers"
+  },
+  {
+   "qid": "Q29",
+   "name": "Spain",
+   "category": "Spain men's international footballers"
+  },
+  {
+   "qid": "Q38",
+   "name": "Italy",
+   "category": "Italy men's international footballers"
+  },
+  {
+   "qid": "Q55",
+   "name": "Netherlands",
+   "category": "Netherlands men's international footballers"
+  },
+  {
+   "qid": "Q45",
+   "name": "Portugal",
+   "category": "Portugal men's international footballers"
+  },
+  {
+   "qid": "Q30",
+   "name": "United States",
+   "category": "United States men's international soccer players"
+  },
+  {
+   "qid": "Q96",
+   "name": "Mexico",
+   "category": "Mexico men's international footballers"
+  },
+  {
+   "qid": "Q31",
+   "name": "Belgium",
+   "category": "Belgium men's international footballers"
+  },
+  {
+   "qid": "Q224",
+   "name": "Croatia",
+   "category": "Croatia men's international footballers"
+  },
+  {
+   "qid": "Q77",
+   "name": "Uruguay",
+   "category": "Uruguay men's international footballers"
+  },
+  {
+   "qid": "Q739",
+   "name": "Colombia",
+   "category": "Colombia men's international footballers"
+  },
+  {
+   "qid": "Q22",
+   "name": "Scotland",
+   "category": "Scotland men's international footballers"
+  }
+ ]
+}
