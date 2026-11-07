@@ -4,3 +4,4 @@ Thumbs.db
 node_modules
 automation/node_modules
 automation/state
+__pycache__/
