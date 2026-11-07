@@ -21,11 +21,12 @@ def norm(s):
 def clean_name(label, enwiki=None, fallback=None):
     """Display name: Wikidata label, else the Wikipedia title without '(footballer, born 1990)', else the other source's name.
     Returns None when nothing usable exists (the record is then dropped as a null)."""
-    for cand in (label, (enwiki or "").replace("_", " "), fallback):
+    # Wikipedia's title first: it's reviewed more closely than Wikidata's label ("Andrcu Onana", "João Moutinh0")
+    for cand in ((enwiki or "").replace("_", " "), label, fallback):
         if not cand:
             continue
         c = re.sub(r"\s*\(.*?\)\s*$", "", str(cand)).strip()
-        if not c or re.fullmatch(r"Q\d+", c):
+        if not c or re.fullmatch(r"Q\d+", c) or re.search(r"\d", c):
             continue
         return c
     return None
@@ -52,12 +53,13 @@ def year(x):
 
 class Membership:
     """One person at one team, merged across sources."""
-    __slots__ = ("person", "team", "src", "apps", "start", "end", "flags")
+    __slots__ = ("person", "team", "src", "apps", "start", "end", "flags", "youth")
 
     def __init__(self, person, team):
         self.person, self.team = person, team
         self.src, self.apps, self.flags = set(), {}, set()
         self.start = self.end = None
+        self.youth = False
 
     def add(self, source, apps=None, start=None, end=None):
         self.src.add(source)
@@ -81,6 +83,8 @@ class Membership:
             self.flags.add("dates_reversed")
         if self.src == {"wd"} and self.apps.get("wd") == 0:
             self.flags.add("zero_apps_one_source")      # listed by Wikidata with 0 appearances and nobody else agrees: usually academy-only
+        if self.youth:
+            self.flags.add("no_first_team_games_since_2012")   # see build.py: academy-only players
         if self.src == {"tm"} and not self.apps.get("tm"):
             self.flags.add("tm_transfer_only")          # Transfermarkt shows a transfer in but no game for the club
         return self.flags

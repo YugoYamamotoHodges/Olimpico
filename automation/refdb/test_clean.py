@@ -7,6 +7,8 @@ assert norm("Martin Ødegaard") == "martin odegaard"
 assert norm("Arsenal F.C.") == "arsenal"
 assert clean_name("Q12345", "Thomas Müller (footballer)") == "Thomas Müller"
 assert clean_name(None, None, "Xavi") == "Xavi"
+assert clean_name("Andrcu Onana", "André Onana") == "André Onana"     # Wikipedia title beats a mistyped label
+assert clean_name("João Moutinh0", None) is None                       # digits in a name = error
 assert clean_name("", "") is None                                # null name -> dropped
 assert clean_team_label("Croatia national football team") == "Croatia"
 assert to_int("12") == 12 and to_int(None) is None and to_int("-3") is None and to_int("abc") is None

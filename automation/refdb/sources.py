@@ -43,13 +43,13 @@ PERSON_FIELDS = """?p wikibase:sitelinks ?sl .
       OPTIONAL { ?p rdfs:label ?label FILTER(LANG(?label) = "en") }
       OPTIONAL { ?a schema:about ?p ; schema:isPartOf <https://en.wikipedia.org/> ; schema:name ?title }
       OPTIONAL { ?p wdt:P2446 ?tm }  OPTIONAL { ?p wdt:P21 ?g }  OPTIONAL { ?p wdt:P569 ?dob }
-      BIND(EXISTS { ?p wdt:P106 wd:Q937857 } AS ?fb)"""
+      BIND(EXISTS { ?p wdt:P106 wd:Q937857 } AS ?fb)  BIND(EXISTS { ?p wdt:P31 wd:Q5 } AS ?human)"""
 
 
 def person_from(b):
     return {"qid": qid(val(b, "p")), "label": val(b, "label"), "enwiki": val(b, "title"), "sitelinks": int(val(b, "sl") or 0),
             "tm": val(b, "tm"), "female": qid(val(b, "g")) == FEMALE, "footballer": val(b, "fb") == "true",
-            "dob": (val(b, "dob") or "")[:10] or None}
+            "dob": (val(b, "dob") or "")[:10] or None, "human": val(b, "human") == "true"}
 
 
 def people_by_qid(qids):
@@ -64,7 +64,7 @@ def people_by_qid(qids):
 # ---------- wd: Wikidata memberships ----------
 def wikidata_members(team):
     ids = " ".join("wd:" + i for i in team["items"])
-    rows = sparql(f"""SELECT ?p ?st ?apps ?start ?end ?sl ?label ?title ?tm ?g ?dob ?fb WHERE {{
+    rows = sparql(f"""SELECT ?p ?st ?apps ?start ?end ?sl ?label ?title ?tm ?g ?dob ?fb ?human WHERE {{
       VALUES ?team {{ {ids} }}
       ?p p:P54 ?st . ?st ps:P54 ?team . FILTER NOT EXISTS {{ ?st wikibase:rank wikibase:DeprecatedRank }}
       OPTIONAL {{ ?st pq:P1350 ?apps }} OPTIONAL {{ ?st pq:P580 ?start }} OPTIONAL {{ ?st pq:P582 ?end }}

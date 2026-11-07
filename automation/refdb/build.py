@@ -146,8 +146,18 @@ for key, p in people.items():
     p["name"] = clean_name(p.get("label"), p.get("enwiki"), p.get("tm_name"))
     if not p["name"]:
         drop.add(key); note("no usable name (null, dropped)", ex=key)
+    elif p.get("qid") and p.get("human") is False and not p.get("tm"):
+        drop.add(key); note("not a person (list or group article, dropped)", ex=p["name"])
     elif p.get("female"):
         drop.add(key); note("women's player on a men's team list (dropped)", ex=p["name"])
+# Transfermarkt covers official first-team games since about 2012. For clubs it covers well, a player born 1993 or later
+# whom it knows but never saw play for the club was almost certainly academy-only (Wikipedia's club categories include them).
+tm_cover = collections.Counter(tk for (pk, tk), m in members.items() if m.apps.get("tm"))
+teamkind = {t["key"]: t["kind"] for t in teams}
+for (pk, tk), m in list(members.items()):
+    p = people.get(pk)
+    if p and teamkind.get(tk) == "club" and tm_cover[tk] >= 100 and p.get("tm") and (p.get("dob") or "0")[:4] >= "1993" and not m.apps.get("tm"):
+        m.youth = True
 for (pk, tk), m in list(members.items()):
     p = people.get(pk)
     if not p or pk in drop:
