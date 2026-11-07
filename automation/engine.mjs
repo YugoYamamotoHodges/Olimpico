@@ -332,3 +332,47 @@ export function mergeSameName(rows) {
   }
   return [...keep.values()];
 }
+
+/* ---------- the reference database (automation/refdb, rebuilt weekly) ----------
+   For club, two-club and national-team prompts: drop answers it flags (academy-only, errors), add answer-ready
+   ones the Wikidata query missed, and mark how many sources agree (c = "both" when 2+). */
+import { readFileSync as _read, existsSync as _exists } from "node:fs";
+let REFDB;
+export function refdb() {
+  if (REFDB !== undefined) return REFDB;
+  const f = process.env.REFDB_FILE || new URL("./state/refdb.json", import.meta.url).pathname;
+  REFDB = _exists(f) ? JSON.parse(_read(f, "utf8")) : null;
+  return REFDB;
+}
+/* team key -> { ready: Map(qid -> row), flagged: Set(qid) } */
+export function refdbTeam(key) {
+  const db = refdb(); const list = db && db.teams[key];
+  if (!list) return null;
+  const ready = new Map(), flagged = new Set();
+  for (const r of list) (r[8] ? ready.set(r[0], r) : flagged.add(r[0]));
+  for (const q of ready.keys()) flagged.delete(q);
+  return { ready, flagged };
+}
+export async function reconcile(rows, teamKeys, { add = true, post = `${IS_PLAYER}\n  ${NOT_WOMEN}` } = {}) {
+  const ts = teamKeys.map(refdbTeam);
+  if (ts.some(t => !t)) return { used: false };
+  const ready = new Map([...ts[0].ready].filter(([q]) => ts.every(t => t.ready.has(q))));
+  const flagged = new Set(ts.flatMap(t => [...t.flagged]));
+  const before = rows.length;
+  const kept = rows.filter(r => !(flagged.has(r.qid) && !ready.has(r.qid) && !r.star));
+  const dropped = before - kept.length;
+  rows.length = 0; rows.push(...kept);
+  let added = 0;
+  const have = new Set(rows.map(r => r.qid));
+  const miss = [...ready.keys()].filter(q => !have.has(q));
+  if (add && miss.length) {
+    const extra = await buildRows("__CORE__VALUES ?item { " + miss.map(q => "wd:" + q).join(" ") + " }__POST__" + post);
+    const names = new Set(rows.map(r => norm(r.name)));
+    for (const e of extra) if (!names.has(norm(e.name))) { rows.push(e); names.add(norm(e.name)); added++; }
+  }
+  const count = new Map();
+  for (const r of rows) for (const k of new Set([r.name, ...r.al].map(norm))) count.set(k, (count.get(k) || 0) + 1);
+  for (const r of rows) r.al = r.al.filter(a => count.get(norm(a)) === 1);
+  for (const r of rows) { const srcs = ts.map(t => t.ready.get(r.qid)).filter(Boolean).map(x => x[2].split(",").length); r.c = srcs.length === ts.length && Math.min(...srcs) >= 2 ? "both" : "wd"; }
+  return { used: true, dropped, added, both: rows.filter(r => r.c === "both").length };
+}

@@ -53,16 +53,19 @@ def year(x):
 
 class Membership:
     """One person at one team, merged across sources."""
-    __slots__ = ("person", "team", "src", "apps", "start", "end", "flags", "youth")
+    __slots__ = ("person", "team", "src", "apps", "goals", "start", "end", "flags", "youth")
 
     def __init__(self, person, team):
         self.person, self.team = person, team
-        self.src, self.apps, self.flags = set(), {}, set()
+        self.src, self.apps, self.flags, self.goals = set(), {}, set(), {}
         self.start = self.end = None
         self.youth = False
 
-    def add(self, source, apps=None, start=None, end=None):
+    def add(self, source, apps=None, start=None, end=None, goals=None):
         self.src.add(source)
+        g = to_int(goals)
+        if g is not None:
+            self.goals[source] = self.goals.get(source, 0) + g if source == "wd" else max(g, self.goals.get(source, 0))
         a = to_int(apps)
         if a is not None:
             self.apps[source] = max(a, self.apps.get(source, 0)) if source != "wd" else self.apps.get(source, 0) + a

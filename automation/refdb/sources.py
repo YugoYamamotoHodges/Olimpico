@@ -64,15 +64,15 @@ def people_by_qid(qids):
 # ---------- wd: Wikidata memberships ----------
 def wikidata_members(team):
     ids = " ".join("wd:" + i for i in team["items"])
-    rows = sparql(f"""SELECT ?p ?st ?apps ?start ?end ?sl ?label ?title ?tm ?g ?dob ?fb ?human WHERE {{
+    rows = sparql(f"""SELECT ?p ?st ?apps ?goals ?start ?end ?sl ?label ?title ?tm ?g ?dob ?fb ?human WHERE {{
       VALUES ?team {{ {ids} }}
       ?p p:P54 ?st . ?st ps:P54 ?team . FILTER NOT EXISTS {{ ?st wikibase:rank wikibase:DeprecatedRank }}
-      OPTIONAL {{ ?st pq:P1350 ?apps }} OPTIONAL {{ ?st pq:P580 ?start }} OPTIONAL {{ ?st pq:P582 ?end }}
+      OPTIONAL {{ ?st pq:P1350 ?apps }} OPTIONAL {{ ?st pq:P1351 ?goals }} OPTIONAL {{ ?st pq:P580 ?start }} OPTIONAL {{ ?st pq:P582 ?end }}
       {PERSON_FIELDS} }}""")
     people, stmts = [], {}
     for b in rows:
         people.append(person_from(b))
-        stmts[val(b, "st")] = {"person": qid(val(b, "p")), "apps": val(b, "apps"), "start": val(b, "start"), "end": val(b, "end")}
+        stmts[val(b, "st")] = {"person": qid(val(b, "p")), "apps": val(b, "apps"), "goals": val(b, "goals"), "start": val(b, "start"), "end": val(b, "end")}
     return people, list(stmts.values())
 
 

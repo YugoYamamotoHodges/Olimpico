@@ -48,6 +48,9 @@ jobs:
           path: automation/state
           key: autopilot-state-${{ github.run_id }}
           restore-keys: autopilot-state-
+      # the weekly reference database (automation/refdb): cleaned, multi-source club and national-team lists
+      - name: Fetch the reference database
+        run: mkdir -p state && (git fetch -q --depth 1 origin refdb-data && git show FETCH_HEAD:answers.json > state/refdb.json || echo "no reference database yet")
       - name: Fill the schedule
         run: node fill.mjs
         env:

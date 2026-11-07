@@ -1,0 +1,40 @@
+# Rebuilds the reference database (who played for which club / national team, from several sources, cleaned)
+# every Monday and publishes it to the refdb-data branch, where the autopilot reads it. See automation/refdb/README.md.
+name: Reference database
+
+on:
+  schedule:
+    - cron: "17 5 * * 1"     # Mondays ~00:17 Eastern
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: refdb
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --quiet duckdb
+      - run: python automation/refdb/test_clean.py
+      - name: Build
+        run: python automation/refdb/build.py --out /tmp/refdb/out
+        env:
+          FOOTBALL_DATA_KEY: ${{ secrets.FOOTBALL_DATA_KEY }}
+      - name: Publish to the refdb-data branch (replaces the previous build; touches nothing the site serves)
+        run: |
+          cd /tmp/refdb/out
+          git init -q -b refdb-data && git config user.name "refdb-bot" && git config user.email "refdb-bot@users.noreply.github.com"
+          cp report.md README.md
+          git add answers.json refdb.sqlite README.md && git commit -qm "Reference database $(date -u +%F)"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" refdb-data
+      - if: always()
+        run: cat /tmp/refdb/out/report.md >> "$GITHUB_STEP_SUMMARY" || true

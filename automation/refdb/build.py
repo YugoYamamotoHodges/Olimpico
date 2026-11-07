@@ -50,11 +50,11 @@ for t in teams:
     people_raw += ppl
     seen = set()
     for s in stmts:
-        k = (s["person"], s.get("apps"), s.get("start"), s.get("end"))
+        k = (s["person"], s.get("apps"), s.get("goals"), s.get("start"), s.get("end"))
         if k in seen:
             note("duplicate Wikidata statements merged", ex=s["person"]); continue
         seen.add(k)
-        mem(s["person"], t["key"]).add("wd", s["apps"], s["start"], s["end"])
+        mem(s["person"], t["key"]).add("wd", s["apps"], s["start"], s["end"], s.get("goals"))
     say(f"wd {t['name']}: {len({s['person'] for s in stmts})} people")
 
 # ---------- 2. Wikipedia categories ----------
@@ -185,7 +185,7 @@ c = sqlite3.connect(db)
 c.executescript("""
 CREATE TABLE teams(key TEXT PRIMARY KEY, kind TEXT, name TEXT, items TEXT, enwiki TEXT, category TEXT, tm TEXT);
 CREATE TABLE people(key TEXT PRIMARY KEY, qid TEXT, name TEXT, enwiki TEXT, sitelinks INT, tm TEXT, dob TEXT);
-CREATE TABLE memberships(person TEXT, team TEXT, sources TEXT, n_sources INT, apps_wd INT, apps_tm INT, start INT, end INT,
+CREATE TABLE memberships(person TEXT, team TEXT, sources TEXT, n_sources INT, apps_wd INT, apps_tm INT, goals_wd INT, start INT, end INT,
   flags TEXT, answer_ready INT, PRIMARY KEY(person, team));
 CREATE TABLE league_seasons(league TEXT, season TEXT, club TEXT);
 CREATE TABLE clean_log(rule TEXT, n INT, examples TEXT);
@@ -195,12 +195,21 @@ CREATE VIEW answers AS SELECT m.team, p.name, p.qid, p.enwiki, p.sitelinks, m.so
 c.executemany("INSERT INTO teams VALUES (?,?,?,?,?,?,?)", [(t["key"], t["kind"], t["name"], ",".join(t["items"]), t.get("enwiki"), t.get("category"), ",".join(t["tm"])) for t in teams])
 used = {pk for (pk, _) in members}
 c.executemany("INSERT INTO people VALUES (?,?,?,?,?,?,?)", [(k, p.get("qid"), p["name"], p.get("enwiki"), p.get("sitelinks"), p.get("tm"), p.get("dob")) for k, p in people.items() if k in used])
-c.executemany("INSERT INTO memberships VALUES (?,?,?,?,?,?,?,?,?,?)", [(m.person, m.team, ",".join(sorted(m.src)), m.confidence, m.apps.get("wd"), m.apps.get("tm"), m.start, m.end, ",".join(sorted(m.flags)), int(m.answer_ready)) for m in members.values()])
+c.executemany("INSERT INTO memberships VALUES (?,?,?,?,?,?,?,?,?,?,?)", [(m.person, m.team, ",".join(sorted(m.src)), m.confidence, m.apps.get("wd"), m.apps.get("tm"), m.goals.get("wd"), m.start, m.end, ",".join(sorted(m.flags)), int(m.answer_ready)) for m in members.values()])
 c.executemany("INSERT INTO league_seasons VALUES (?,?,?)", [(r["league"], r["season"], r["club"]) for r in ls_rows])
 c.executemany("INSERT INTO clean_log VALUES (?,?,?)", [(k, v, json.dumps(examples[k], ensure_ascii=False)) for k, v in log.most_common()])
 c.commit()
 
-# ---------- 8. report ----------
+# ---------- 8. export for the autopilot (people with a Wikidata id only) ----------
+# answers.json: { team: [[qid, name, sources, apps_wd, goals_wd, apps_tm, start, end, answer_ready], ...] }
+export = collections.defaultdict(list)
+for m in members.values():
+    p = people[m.person]
+    if p.get("qid"):
+        export[m.team].append([p["qid"], p["name"], ",".join(sorted(m.src)), m.apps.get("wd"), m.goals.get("wd"), m.apps.get("tm"), m.start, m.end, int(m.answer_ready)])
+json.dump({"built": time.strftime("%Y-%m-%d"), "teams": export}, open(os.path.join(args.out, "answers.json"), "w"), ensure_ascii=False, separators=(",", ":"))
+
+# ---------- 9. report ----------
 L = ["# Olímpico reference database", "", f"Built in {time.time() - t0:.0f}s. {len(teams)} teams, {len(used)} people, {len(members)} memberships.", "",
      "## Per team", "", "| team | answer-ready | 2+ sources | Wikidata only | Wikipedia only | Transfermarkt only | flagged |", "|---|---|---|---|---|---|---|"]
 for t in teams:

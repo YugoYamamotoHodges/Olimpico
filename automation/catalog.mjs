@@ -168,18 +168,19 @@ export function allIdeas() {
   const ideas = [];
   for (const [label, id] of CLUBS) { const a = { id, label }; ideas.push({ family: "club", key: "club:" + id, make: async () => ({
     id: "club-" + id.toLowerCase(), ents: [id], q: `Name a player who has played for ${label}`, hint: "Men's first team, any era. Loans count.", tpl: "club_players", params: { tpl: "club_players", a },
-    cond: `${has("P54", "wd:" + id, 1)}\n  ${IS_PLAYER}\n  ${NOT_WOMEN}`, apps: ["1"], min: 30, minKnown: 15, cross: clubCats([id]) }) }); }
+    cond: `${has("P54", "wd:" + id, 1)}\n  ${IS_PLAYER}\n  ${NOT_WOMEN}`, apps: ["1"], min: 30, minKnown: 15, cross: clubCats([id]), refdbTeams: [id] }) }); }
   for (const [label, id, m] of CLUBS) { if (!m) continue; const a = { id, label }; ideas.push({ family: "manager", key: "mgr:" + id, make: async () => ({
     id: "mgr-" + id.toLowerCase(), ents: [id], q: `Name someone who has managed ${label}`, hint: "Head coaches only, permanent or caretaker. Any era.", tpl: "managers", params: { tpl: "managers", a },
     cond: `__MANAGERS_${id}__`, min: 10, minKnown: 6 }) }); }
   for (const [n1, n2] of PAIRS) { const a = C[n1], b = C[n2]; if (!a || !b) throw new Error("unknown club in PAIRS: " + (a ? n2 : n1)); ideas.push({ family: "pair", key: `pair:${a.id}|${b.id}`, make: async () => {
     const [x, y] = [a, b].sort((m, n) => m.id.localeCompare(n.id));
     return { id: `both-${x.id}-${y.id}`.toLowerCase(), ents: [a.id, b.id], q: `Name a player who has played for both ${a.label} and ${b.label}`, hint: "Men's first teams, any era. Loans count.", tpl: "two_clubs", params: { tpl: "two_clubs", a, b },
-      cond: `${has("P54", "wd:" + a.id, 1)}\n  ${has("P54", "wd:" + b.id, 2)}\n  ${IS_PLAYER}\n  ${NOT_WOMEN}`, apps: ["1", "2"], min: 8, minKnown: 6, cross: clubCats([a.id, b.id]) };
+      cond: `${has("P54", "wd:" + a.id, 1)}\n  ${has("P54", "wd:" + b.id, 2)}\n  ${IS_PLAYER}\n  ${NOT_WOMEN}`, apps: ["1", "2"], min: 8, minKnown: 6, cross: clubCats([a.id, b.id]), refdbTeams: [a.id, b.id] };
   } }); }
   for (const [cid, label] of COUNTRIES) for (const pos of Object.keys(POSITIONS)) ideas.push({ family: "nation", key: `nat:${cid}:${pos}`, make: async () => ({
     id: `natpos-${cid}-${pos}`.toLowerCase(), ents: [cid], q: `Name a ${POSITIONS[pos]} who has played for ${label}`, hint: "Men's senior national team. Youth caps don't count.", tpl: "nation_position", params: { tpl: "nation_position", a: { id: cid, label }, pos },
     cond: `__SENIOR_NT_${cid}_1__\n  ${IS_PLAYER}\n  ${NOT_WOMEN}\n  __POS_${pos}__`, apps: ["1"], min: 20, minKnown: 8,
+    refdbTeams: [cid], refdbAdd: false,   /* positions come from Wikidata, so only drop flagged answers */
     cross: async () => ({ cats: [cid === "Q30" ? "United States men's international soccer players" : `${label.replace(/^the /, "")} men's international footballers`], extras: false }) }) });
   for (const [id, phrase] of AWARDS) ideas.push({ family: "award", key: "award:" + id, make: async () => ({
     id: "award-" + id.toLowerCase(), ents: [id], q: `Name a winner of ${phrase}`, hint: "Any year.", tpl: "award", params: { tpl: "award", a: { id, label: phrase } },

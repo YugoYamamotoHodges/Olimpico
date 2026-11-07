@@ -3,7 +3,7 @@
       come off the schedule; the next autopilot run fills the gaps with new prompts.
    2. every other scheduled prompt with answer data gets its tiers redone with the fitted rarity model.
       Stars (Olímpico picks) and tiers you set by hand are kept. */
-import { rowsFromDb, tierRows, modelFor, pickOlimpico, norm } from "./engine.mjs";
+import { rowsFromDb, tierRows, modelFor, pickOlimpico, norm, reconcile, refdbTeam, toDbRow } from "./engine.mjs";
 import { etToday } from "./plan.mjs";
 export const RETIRED = /^fun-(politician|actor|cricketer|knight|bday-|born-)/;
 export async function maint(sb, { DRY, say }) {
@@ -37,6 +37,19 @@ export async function maint(sb, { DRY, say }) {
           row.meta.rows = row.meta.rows.filter(x => { const k = norm(x.n); if (s.has(k)) return false; s.add(k); return true; }).map(x => ({ ...best.get(norm(x.n)), n: x.n })); }
       }
     }
+    /* reference database: drop flagged answers (academy-only, errors), add confirmed ones Wikidata missed */
+    let rec = "";
+    const teamKeys = { club_players: [row.params?.a?.id], two_clubs: [row.params?.a?.id, row.params?.b?.id], nation_position: [row.params?.a?.id] }[row.template];
+    if (teamKeys && teamKeys.every(k => k && refdbTeam(k)) && row.meta && row.meta.rows) {
+      const rs = rowsFromDb(row);
+      const r = await reconcile(rs, teamKeys, { add: row.template !== "nation_position" });
+      if (r.used && (r.dropped || r.added)) {
+        const fresh = toDbRow({ id: row.id, q: row.q, hint: row.hint, template: row.template, params: row.params, rows: rs, people: true });
+        row.answers = fresh.answers; row.meta.rows = fresh.meta.rows; row.meta.model = fresh.meta.model;
+        rec = ` · reference database: −${r.dropped} flagged, +${r.added} added`;
+        if (!DRY) { const { error: e } = await sb.from("prompts").update({ answers: row.answers, meta: row.meta, updated_at: new Date().toISOString() }).eq("id", row.id); if (e) throw new Error(e.message); }
+      }
+    }
     if (!(row.meta && row.meta.rows && row.meta.rows.length)) { if (dups && !DRY) { const { error: e } = await sb.from("prompts").update({ answers: row.answers, updated_at: new Date().toISOString() }).eq("id", row.id); if (e) throw new Error(e.message); } if (dups) say(`- ${row.day} ${row.q}: merged ${dups} same-name duplicates`); continue; }
     const model = row.meta.model || modelFor(row.template, row.params, row.q);
     const rs = rowsFromDb(row);
@@ -60,6 +73,6 @@ export async function maint(sb, { DRY, say }) {
     const after = [1, 2, 3, 4, 5].map(t => row.answers.filter(a => a[1] === t).length);
     row.updated_at = new Date().toISOString();
     if (!DRY) { const { error: e } = await sb.from("prompts").update({ answers: row.answers, meta: row.meta, updated_at: row.updated_at }).eq("id", row.id); if (e) throw new Error(e.message); }
-    say(`- ${row.day} ${row.q}: tiers ${before.join("/")} → ${after.join("/")}${repick}${dups ? ` · merged ${dups} same-name duplicates` : ""}`);
+    say(`- ${row.day} ${row.q}: tiers ${before.join("/")} → ${after.join("/")}${repick}${dups ? ` · merged ${dups} same-name duplicates` : ""}${rec}`);
   }
 }
