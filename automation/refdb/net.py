@@ -45,9 +45,14 @@ def get_json(url, **kw):
 
 def sparql(query):
     """Wikidata Query Service (POST, so long VALUES lists are fine)."""
-    raw = fetch("https://query.wikidata.org/sparql", data={"query": query, "format": "json"},
-                headers={"Accept": "application/sparql-results+json"})
-    return json.loads(raw)["results"]["bindings"]
+    for attempt in range(4):   # the query service sometimes cuts a long answer off mid-way: ask again
+        raw = fetch("https://query.wikidata.org/sparql", data={"query": query, "format": "json"},
+                    headers={"Accept": "application/sparql-results+json"})
+        try:
+            return json.loads(raw)["results"]["bindings"]
+        except (ValueError, TypeError, KeyError):
+            time.sleep(10 * (attempt + 1))
+    raise RuntimeError("Wikidata query kept returning broken results")
 
 
 def val(b, k):

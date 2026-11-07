@@ -146,7 +146,7 @@ for key, p in people.items():
     p["name"] = clean_name(p.get("label"), p.get("enwiki"), p.get("tm_name"))
     if not p["name"]:
         drop.add(key); note("no usable name (null, dropped)", ex=key)
-    elif p.get("qid") and p.get("human") is False and not p.get("tm"):
+    elif p.get("qid") and p.get("human") is False and not p.get("footballer") and not p.get("tm"):
         drop.add(key); note("not a person (list or group article, dropped)", ex=p["name"])
     elif p.get("female"):
         drop.add(key); note("women's player on a men's team list (dropped)", ex=p["name"])
