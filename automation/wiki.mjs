@@ -145,3 +145,44 @@ export async function playedCollege() {
 
 /* answers fetched by Wikipedia title: a SPARQL piece that turns titles into Wikidata items */
 export const titlesCore = titles => `VALUES ?title { ${[...titles].map(t => JSON.stringify(t) + "@en").join(" ")} }\n  ?wpa schema:name ?title ; schema:isPartOf <https://en.wikipedia.org/> ; schema:about ?item .`;
+
+/* links in a player's "Honours" section (trophies and individual awards; the caller keeps only those) */
+export async function honours(player) {
+  const w = await wikitext(player);
+  if (!w) return [];
+  const m = w.match(/^(={2,3})\s*Honou?rs(?: and achievements)?\s*\1\s*$/m);
+  if (!m) return [];
+  const rest = w.slice(m.index + m[0].length);
+  const end = m[1].length === 2 ? rest.search(/^==[^=]/m) : rest.search(/^={2,3}[^=]/m);
+  /* the trophy or award is the first link on each bullet line ("* [[La Liga]]: 2004–05, 2005–06"), or its plain text
+     ("* Premier League: 1995–96"). Runner-up lines are skipped: those weren't won. */
+  const names = [];
+  for (const l of (end >= 0 ? rest.slice(0, end) : rest).split("\n")) {
+    if (!/^\*/.test(l) || /runners?[- ]up|finalist|third place|fourth place|bronze|silver medal/i.test(l)) continue;
+    const plain = l.replace(/^\*+\s*/, "").replace(/\{\{[^}]*\}\}/g, "").replace(/<ref[\s\S]*$/, "").replace(/'{2,3}/g, "").split(/[:(–]/)[0].trim();
+    const t = links(l)[0] || plain;
+    if (t && t.length > 3) names.push(t);
+  }
+  const canon = await canonicalTitles([...new Set(names)]);
+  return [...new Set(canon.values())];
+}
+/* debugging aid: the start of a player's Honours section */
+export async function honoursPeek(player) {
+  const w = await wikitext(player) || "";
+  const i = w.search(/Honou?rs/);
+  return { len: w.length, at: i, heads: [...w.matchAll(/^=+[^=\n]+=+\s*$/gm)].map(m => m[0]).join(" | ").slice(0, 600), text: i >= 0 ? w.slice(i - 50, i + 700) : "" };
+}
+/* every article within a category tree, a few levels down */
+export async function categoryTree(root, depth = 2, skip = /women|female|ladies|girls|youth|under-\d|u-?\d\d|lists? of/i) {
+  const seen = new Set([root]), pages = new Set();
+  let level = [root];
+  for (let d = 0; d <= depth && level.length; d++) {
+    const next = [];
+    for (const c of level) {
+      for (const m of await category(c)) pages.add(m.title);
+      if (d < depth) for (const s of await category(c, 14)) { const n = s.title.replace(/^Category:/, ""); if (!seen.has(n) && !skip.test(n)) { seen.add(n); next.push(n); } }
+    }
+    level = next;
+  }
+  return [...pages].filter(t => !skip.test(t));
+}

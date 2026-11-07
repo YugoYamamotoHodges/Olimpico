@@ -11,7 +11,7 @@
    Env: SUPABASE_SECRET_KEY (required unless DRY_RUN), MODE=plan|night, DRY_RUN=1, DAYS_AHEAD=7, AUTO_APPROVE=true */
 import { readFileSync, writeFileSync, appendFileSync, existsSync, mkdirSync } from "node:fs";
 import { createClient } from "@supabase/supabase-js";
-import { buildRows, difficulty, toDbRow, pickOlimpico, BLOCKED, crossCheck, titleNames, reconcile, refdbTeam } from "./engine.mjs";
+import { buildRows, difficulty, toDbRow, pickOlimpico, BLOCKED, crossCheck, titleNames, reconcile, refdbTeam, llmRecall, clubNames } from "./engine.mjs";
 import { allIdeas } from "./catalog.mjs";
 import { maint } from "./maint.mjs";
 import { describe, fillDay, addDays, etToday, ENT_GAP } from "./plan.mjs";
@@ -90,6 +90,7 @@ async function approvePlanned(from, to, title) {
 
 async function main() {
   say(`Olímpico autopilot · ${MODE}${AUTO_APPROVE ? " · schedules directly" : " · drafts for review"}${DRY ? " · DRY RUN (nothing saved)" : ""} · today ${today} (Eastern)`);
+  if (MODE === "calibrate") { await import("./calibrate.mjs"); return; }
   if (MODE === "maint") { await maint(sb, { DRY, say }); if (SUMMARY) appendFileSync(SUMMARY, out.join("\n") + "\n"); return; }
   const last0 = addDays(today, DAYS_AHEAD);
   /* 1. planned drafts → schedule (all of them when auto-approving; at night, tomorrow's leftovers otherwise) */
@@ -134,6 +135,9 @@ async function main() {
       if (s.prepare) { const why = await s.prepare(s); if (why) { skip[idea.key] = { until: addDays(today, 30), why }; return { ok: false, reason: why }; } }
       const answers = await buildRows(s.cond, s.apps || []);
       if (s.nameFromTitle) titleNames(answers);
+      if (s.clubNames) clubNames(answers);
+      if (s.keep) { const n = answers.length; answers.splice(0, n, ...answers.filter(s.keep)); }
+      if (answers.length >= s.min) { const ai = await llmRecall(s.q, answers); if (ai.used) console.log(`  AI rarity ${s.id}: rated ${ai.rated} answers (${ai.model})`); else if (ai.error) console.log(`  AI rarity ${s.id} skipped: ${ai.error}`); }
       const rk = s.refdbTeams && refdbTeam(s.refdbTeams[0]) ? await reconcile(answers, s.refdbTeams, { add: s.refdbAdd !== false }) : { used: false };
       if (rk.used) console.log(`  reference database ${s.id}: dropped ${rk.dropped} flagged · added ${rk.added} · ${rk.both} confirmed by 2+ sources`);
       else if (s.cross) {

@@ -1,8 +1,8 @@
 /* Every prompt idea the automation can build. Each idea belongs to a family (used to mix each day)
    and, for fun ones, a "kind" (so two birthday prompts or two birthplace prompts never land close together).
    Ideas are only ever used once: a prompt's id is fixed, and ids already in the database are skipped. */
-import { has, IS_PLAYER, NOT_WOMEN, POSITIONS, sparql } from "./engine.mjs";
-import { enwikiTitle, category, intersect, titlesCore, canonicalTitles, squadBox, seasonSquad, intlGoalOpponents, playedCollege, categoryTitles } from "./wiki.mjs";
+import { has, IS_PLAYER, NOT_WOMEN, POSITIONS, sparql, refdb, norm } from "./engine.mjs";
+import { honours, categoryTree, enwikiTitle, category, intersect, titlesCore, canonicalTitles, squadBox, seasonSquad, intlGoalOpponents, playedCollege, categoryTitles } from "./wiki.mjs";
 
 /* Well-known clubs, pinned to their Wikidata ids (checked by hand; name search picked women's, futsal and U-23 teams).
    "Name a player who has played for …" uses all of them; "… has managed …" uses those marked m. */
@@ -163,6 +163,69 @@ WIKI_FUN["college-pl"] = { kind: "college", q: "Name a Premier League player who
 /* Wikipedia's player categories for clubs ("Arsenal F.C. players"); two clubs = players in both */
 const clubCats = ids => async () => ({ cats: await Promise.all(ids.map(async id => { const t = await enwikiTitle(id); if (!t) throw new Error("no English Wikipedia page for " + id); return t + " players"; })) });
 
+/* ---------- ideas built from the reference database (automation/refdb): cleaned, multi-source club and national-team lists ----------
+   Each uses only answer-ready players, and only runs when the data it needs is complete enough (checked at build time). */
+const NATIONS = COUNTRIES.map(([id, label]) => ({ id, label }));
+const teamRows = key => { const db = refdb(); return (db && db.teams[key]) || []; };   /* [qid, name, sources, apps_wd, goals_wd, apps_tm, start, end, ready] */
+const ready = key => teamRows(key).filter(r => r[8]);
+/* share of well-confirmed players (2+ sources) that have a value for column i: the data's completeness for this team */
+const coverage = (key, i) => { const rs = ready(key).filter(r => r[2].includes(",")); return rs.length ? rs.filter(r => r[i] != null).length / rs.length : 0; };
+const qidSet = rows => new Set(rows.map(r => r[0]));
+const an = L => ("AEFHILMNORSX".includes(L) ? "an " : "a ") + L;
+const aClub = n => (/^[AEIOU]/.test(n) ? "an " : "a ") + n;
+const DECADES = [1970, 1980, 1990, 2000, 2010, 2020];
+const REF_FUN = {};
+for (const [name, id] of CLUBS) for (const L of ["Z", "Q", "X", "J", "K", "V", "W", "Y"]) REF_FUN[`letter-${id.toLowerCase()}-${L.toLowerCase()}`] = { kind: "letter",
+  q: `Name ${aClub(name)} player with ${an(L)} in their name`, hint: "Anywhere in the name as it's usually written. Men's first team, any era.",
+  qids: async () => qidSet(ready(id).filter(r => norm(r[1]).includes(L.toLowerCase()))), keep: r => norm(r.name).includes(L.toLowerCase()), post: FOOTBALLER_POST, min: 15, minKnown: 8 };
+for (const n of NATIONS) for (const d of DECADES) REF_FUN[`debut-${n.id.toLowerCase()}-${d}`] = { kind: "decade",
+  q: `Name a player who made his ${n.label.replace(/^the /, "")} debut in the ${d}s`, hint: `First cap for the men's senior team between ${d} and ${d + 9}.`,
+  qids: async () => coverage(n.id, 6) < 0.85 ? new Set() : qidSet(ready(n.id).filter(r => r[6] >= d && r[6] < d + 10)), post: FOOTBALLER_POST, min: 15, minKnown: 8 };
+for (const [name, id] of CLUBS) for (const d of DECADES) REF_FUN[`joined-${id.toLowerCase()}-${d}`] = { kind: "decade",
+  q: `Name a player who first played for ${name} in the ${d}s`, hint: `Their first spell at the club started between ${d} and ${d + 9}.`,
+  qids: async () => coverage(id, 6) < 0.85 ? new Set() : qidSet(ready(id).filter(r => r[6] >= d && r[6] < d + 10)), post: FOOTBALLER_POST, min: 20, minKnown: 10 };
+const apps = r => Math.max(r[3] || 0, r[5] || 0);
+for (const [name, id] of CLUBS) {
+  REF_FUN[`apps100-${id.toLowerCase()}`] = { kind: "stats", q: `Name a player with 100 or more appearances for ${name}`, hint: "League appearances as recorded on Wikipedia/Wikidata (Transfermarkt counts from 2012 when higher).",
+    qids: async () => coverage(id, 3) < 0.85 ? new Set() : qidSet(ready(id).filter(r => apps(r) >= 100)), post: FOOTBALLER_POST, min: 30, minKnown: 15 };
+  REF_FUN[`goals50-${id.toLowerCase()}`] = { kind: "stats", q: `Name a player who scored 50 or more league goals for ${name}`, hint: "League goals as recorded on Wikipedia/Wikidata.",
+    qids: async () => coverage(id, 4) < 0.85 ? new Set() : qidSet(ready(id).filter(r => (r[4] || 0) >= 50)), post: FOOTBALLER_POST, min: 12, minKnown: 8 };
+}
+for (const n of NATIONS) {
+  const c = n.label.replace(/^the /, "");
+  REF_FUN[`caps50-${n.id.toLowerCase()}`] = { kind: "stats", q: `Name a player with 50 or more caps for ${c}`, hint: "Men's senior internationals.",
+    qids: async () => coverage(n.id, 3) < 0.85 ? new Set() : qidSet(ready(n.id).filter(r => (r[3] || 0) >= 50)), post: FOOTBALLER_POST, min: 15, minKnown: 8 };
+  REF_FUN[`intlgoals20-${n.id.toLowerCase()}`] = { kind: "stats", q: `Name a player who scored 20 or more goals for ${c}`, hint: "Men's senior internationals.",
+    qids: async () => coverage(n.id, 4) < 0.85 ? new Set() : qidSet(ready(n.id).filter(r => (r[4] || 0) >= 20)), post: FOOTBALLER_POST, min: 10, minKnown: 6 };
+}
+const STARS = ["Lionel Messi", "Cristiano Ronaldo", "Harry Kane", "Erling Haaland", "Kylian Mbappé", "Mohamed Salah", "Robert Lewandowski", "Karim Benzema",
+  "Neymar", "Son Heung-min", "Antoine Griezmann", "Luis Suárez", "Sergio Agüero", "Zlatan Ibrahimović", "Romelu Lukaku", "Kevin De Bruyne", "Vinícius Júnior",
+  "Bukayo Saka", "Jamie Vardy", "Olivier Giroud"];
+const slug = s => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z]+/g, "-").replace(/^-|-$/g, "");
+for (const p of STARS) REF_FUN[`scoredclub-${slug(p)}`] = { kind: "scored-club", things: true, q: `Name a club ${p} has scored against`, clubNames: true,
+  hint: "His club goals from the 2012–13 season on, in league, cup and European games.",
+  qids: async () => { const db = refdb(); return new Set(((db && db.scored && db.scored[p]) || []).map(r => r[0]).filter(Boolean)); },
+  post: "?item wdt:P31/wdt:P279* wd:Q476028 . FILTER NOT EXISTS { ?item wdt:P31/wdt:P279* wd:Q6979593 }", min: 15, minKnown: 8 };   /* clubs only (no national teams) */
+/* honours: the trophies and individual awards in a player's Wikipedia "Honours" section (season pages count as their competition) */
+/* season pages count as their competition; clubs, people, national teams and generic list pages ("FIFA World Cup awards") are left out */
+const NOT_TROPHY = / Final$|awards$|honours|records|statistics|hall of fame|^List of|federation|association$|committee|magazine|\(website\)|season$|^(FIFA|UEFA|CONMEBOL|CONCACAF|CAF|AFC|OFC|FIFPRO|FIFPro|IFFHS|ESPN|Reuters|Forbes|France Football|World Soccer|The Football Association|Professional Footballers' Association|European Sports Media)$/i;
+const HONOURS_CORE = titles => `${titlesCore(titles.filter(t => !NOT_TROPHY.test(t))).replace("schema:about ?item .", "schema:about ?x .")}
+  OPTIONAL { ?x wdt:P3450 ?comp } BIND(COALESCE(?comp, ?x) AS ?item)`;
+/* checked on each item afterwards (inside the first query the optimiser can run these before ?item is bound) */
+const HONOURS_POST = `FILTER NOT EXISTS { VALUES ?no { wd:Q476028 wd:Q5 wd:Q6979593 } ?item wdt:P31/wdt:P279* ?no }
+  FILTER EXISTS { ?item wdt:P641 wd:Q2736 }   # football only: no honorary degrees or Time 100
+  FILTER EXISTS { VALUES ?k { wd:Q13406554 wd:Q618779 wd:Q623109 } ?item wdt:P31/wdt:P279* ?k }`;   /* a competition, league or award ("assist" isn't) */
+const HONOUREES = ["Lionel Messi", "Cristiano Ronaldo", "Neymar", "Luka Modrić", "Toni Kroos", "Karim Benzema", "Robert Lewandowski", "Mohamed Salah",
+  "Kevin De Bruyne", "Zlatan Ibrahimović", "Andrés Iniesta", "Xavi", "Sergio Ramos", "Thomas Müller", "Manuel Neuer", "Kylian Mbappé", "Gianluigi Buffon",
+  "Thierry Henry", "David Beckham", "Wayne Rooney", "Ronaldinho", "Zinedine Zidane", "Paolo Maldini", "Andrea Pirlo", "Philipp Lahm", "Iker Casillas",
+  "Ryan Giggs", "Didier Drogba", "Frank Lampard", "Steven Gerrard", "Sergio Busquets", "Dani Alves", "Marcelo (footballer, born 1988)", "Pelé", "Diego Maradona"];
+for (const p of HONOUREES) REF_FUN[`honours-${slug(p.replace(/\s*\(.*\)$/, ""))}`] = { kind: "honours", things: true, q: `Name a trophy or individual award ${p.replace(/\s*\(.*\)$/, "")} has won`,
+  hint: "Club and international trophies, plus individual awards, as listed in the Honours section of his Wikipedia page.",
+  core: async () => { const t = await honours(p); return t.length ? HONOURS_CORE(t) : null; }, post: HONOURS_POST, min: 6, minKnown: 4 };
+REF_FUN["awards"] = { kind: "awards", things: true, q: "Name an individual award in men's professional football", hint: "Player, coach and goal awards, worldwide. Team trophies don't count.",
+  core: async () => titlesCore((await categoryTree("Association football trophies and awards", 2)).filter(x => !/World Cup Trophy|Conference|College|NCAA|High School|Under-?\d|U-?\d\d|Youth|Women|Ladies|Girls|Hall of Fame|\bAwards$|Féminin|Feminine/i.test(x))),
+  post: "?item wdt:P31/wdt:P279* wd:Q618779 . FILTER NOT EXISTS { ?item wdt:P31/wdt:P279* wd:Q13406554 }", min: 30, minKnown: 15 };
+
 /* ---------- the catalog ---------- */
 export function allIdeas() {
   const ideas = [];
@@ -209,6 +272,16 @@ export function allIdeas() {
       spec.source = titles.size;
       return null;
     } }) });
+  for (const [k, f] of Object.entries(REF_FUN)) ideas.push({ family: "fun", kind: f.kind, key: "fun:" + k, make: async () => ({
+    id: "fun-" + k, ents: [], q: f.q, hint: f.hint, tpl: "fun", params: { tpl: "custom", fun: k }, people: !f.things,
+    min: f.min || 12, minKnown: f.minKnown || 8, keep: f.keep, clubNames: !!f.clubNames,
+    prepare: async spec => {
+      let core;
+      if (f.qids) { const q = await f.qids(); if (q.size < (f.min || 12)) return `reference database has only ${q.size} (or its data for this team is too patchy)`; core = "VALUES ?item { " + [...q].map(x => "wd:" + x).join(" ") + " }"; spec.source = q.size; }
+      else { core = await f.core(); if (!core) return "no source list"; }
+      spec.cond = spec.params.cond = "__CORE__" + core + "__POST__" + (f.post || "");
+      return null;
+    } }) });
   return ideas;
 }
-export const FUN_KINDS = Object.fromEntries([...Object.entries(FUN), ...Object.entries(WIKI_FUN)].map(([k, f]) => ["fun-" + k, f.kind]));
+export const FUN_KINDS = Object.fromEntries([...Object.entries(FUN), ...Object.entries(WIKI_FUN), ...Object.entries(REF_FUN)].map(([k, f]) => ["fun-" + k, f.kind]));

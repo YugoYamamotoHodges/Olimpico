@@ -123,9 +123,9 @@ def transfermarkt_members(con, team_tm_ids):
     out = {}
     app_cols = cols("appearances")
     club_col = "player_club_id" if "player_club_id" in app_cols else "club_id"
-    for pid, name, n in con.execute(f"""SELECT a.player_id, max(a.player_name), count(*) FROM appearances a
+    for pid, name, n, first in con.execute(f"""SELECT a.player_id, max(a.player_name), count(*), min(a.date) FROM appearances a
                                         WHERE a.{club_col} IN ({marks}) GROUP BY a.player_id""", ids).fetchall():
-        out[str(pid)] = {"tm": str(pid), "tm_name": name, "apps": int(n)}
+        out[str(pid)] = {"tm": str(pid), "tm_name": name, "apps": int(n), "first": str(first)[:10] if first else None}
     tcols = cols("transfers")
     if "to_club_id" in tcols:
         for pid, name in con.execute(f"""SELECT t.player_id, max(t.player_name) FROM transfers t
@@ -174,4 +174,31 @@ def footballdata_squads(key):
         for t in (j or {}).get("teams", []):
             for p in t.get("squad", []):
                 out.append({"team": t.get("name"), "team_short": t.get("shortName"), "name": p.get("name"), "dob": (p.get("dateOfBirth") or "")[:10]})
+    return out
+
+
+# ---------- tm: clubs a star has scored against (club games since about 2012) ----------
+def transfermarkt_scored(con, star_tm_id):
+    tables = {r[0] for r in con.execute("SHOW TABLES").fetchall()}
+    nat = set()
+    if "national_teams" in tables:
+        ncols = {r[0] for r in con.execute("DESCRIBE national_teams").fetchall()}
+        idc = "national_team_id" if "national_team_id" in ncols else next(iter(ncols))
+        nat = {r[0] for r in con.execute(f"SELECT {idc} FROM national_teams").fetchall()}
+    rows = con.execute("""SELECT CASE WHEN a.player_club_id = g.home_club_id THEN g.away_club_id ELSE g.home_club_id END AS opp,
+                                 CASE WHEN a.player_club_id = g.home_club_id THEN g.away_club_name ELSE g.home_club_name END AS opp_name,
+                                 sum(a.goals) FROM appearances a JOIN games g ON g.game_id = a.game_id
+                          WHERE a.player_id = ? AND a.goals > 0 GROUP BY 1, 2""", [int(star_tm_id)]).fetchall()
+    return [{"tm": str(o), "name": n, "goals": int(gl)} for o, n, gl in rows if o is not None and o not in nat]
+
+
+def tm_clubs_to_items(tm_ids):
+    out = {}
+    tm_ids = sorted(set(tm_ids))
+    for i in range(0, len(tm_ids), 300):
+        vals = " ".join(json.dumps(t) for t in tm_ids[i:i + 300])
+        for b in sparql(f"""SELECT ?t ?tmv ?label ?title WHERE {{ VALUES ?tmv {{ {vals} }} ?t wdt:P7223 ?tmv .
+              OPTIONAL {{ ?t rdfs:label ?label FILTER(LANG(?label) = "en") }}
+              OPTIONAL {{ ?a schema:about ?t ; schema:isPartOf <https://en.wikipedia.org/> ; schema:name ?title }} }}"""):
+            out.setdefault(val(b, "tmv"), (qid(val(b, "t")), val(b, "title") or val(b, "label")))
     return out

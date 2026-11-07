@@ -62,7 +62,13 @@ export async function fillDay(day, open, placed, pool, build, { rand = Math.rand
     let picked = null;
     for (const fam of familyOrder(day, placed, rand)) {
       const options = (pool[fam] || []).filter(i => !i.dead && allowed(i, day, placed));
-      if (options.length) { picked = options[Math.floor(rand() * options.length)]; break; }
+      if (options.length) {
+        /* fun: pick a kind first, then an idea, so big kinds (hundreds of letter or decade ideas) don't crowd out the rest */
+        const kinds = [...new Set(options.map(i => i.kind || ""))];
+        const kind = kinds[Math.floor(rand() * kinds.length)];
+        const pool2 = options.filter(i => (i.kind || "") === kind);
+        picked = pool2[Math.floor(rand() * pool2.length)]; break;
+      }
     }
     if (!picked) break; /* nothing left that fits this day */
     const res = await build(picked);

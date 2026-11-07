@@ -206,12 +206,15 @@ function buildAliases(rows) {
    Weights were fitted to players' real answers (Nov 2–6, about 650 answers across 13 prompts):
    the old rule (views^1) put 40% of real answers in Scorpion/Olímpico; these put 8–12% there, as intended.
    People and things (clubs, countries, grounds) are guessed differently, so each has its own weights. */
-export const RARITY = { people: { a: 0.35, b: 1.0 }, things: { a: 0.17, b: 1.8 } };
+export const RARITY = { people: { a: 0.35, b: 1.0, w: 0 }, things: { a: 0.17, b: 1.8, w: 0 } };
+/* calibrate.mjs writes fitted weights (including w, the AI estimate's weight) to rarity.json */
+try { const f = new URL("./rarity.json", import.meta.url); const j = JSON.parse((await import("node:fs")).readFileSync(f, "utf8")); for (const k of ["people", "things"]) if (j[k]) RARITY[k] = { ...RARITY[k], ...j[k] }; } catch { /* defaults */ }
 export function modelOf(m) { return typeof m === "number" ? { a: m, b: 0 } : m && m.a != null ? m : RARITY.people; }
 const TOP_SHARE = 0.12;
 export function tierRows(rows, model = RARITY.people) {
-  const { a: A, b: B } = modelOf(model);
-  const z = rows.map(r => A * Math.log(Math.max(1, r.pv)) + B * Math.log((r.sl || 0) + 1)), top = Math.max(...z, 0);
+  const { a: A, b: B, w: W = 0 } = modelOf(model);
+  const useL = W && rows.some(r => r.l != null);
+  const z = rows.map(r => A * Math.log(Math.max(1, r.pv)) + B * Math.log((r.sl || 0) + 1) + (useL ? W * Math.log(Math.max(LLM_FLOOR, r.l ?? LLM_FLOOR)) : 0)), top = Math.max(...z);
   const shares = s => { const w = z.map(v => Math.exp(s * (v - top))), sum = w.reduce((x, y) => x + y, 0) || 1; return w.map(v => v / sum); };
   const cumTiers = sh => { const t = new Array(sh.length); let c = 0; for (const i of sh.map((_, i) => i).sort((i, j) => sh[j] - sh[i])) { t[i] = c < .5 ? 1 : c < .75 ? 2 : c < .9 ? 3 : 4; c += sh[i]; } return t; };
   const flat = shares(1);
@@ -249,13 +252,13 @@ export function toDbRow({ id, q, hint, template, params, rows, status = "draft",
   const model = people ? RARITY.people : RARITY.things;
   tierRows(rows, model);
   const answers = rows.map(r => [r.name, r.star ? 5 : r.tier, ...r.al]);
-  const meta = { model, rows: rows.map(r => ({ n: r.name, q: r.qid, pv: r.pv, sl: r.sl, t: r.manual ? r.tier : null, s: !!r.star, a: r.article, v: r.v !== false, ap: r.apps ?? null, c: r.c || null })), ...extraMeta };
+  const meta = { model, rows: rows.map(r => ({ n: r.name, q: r.qid, pv: r.pv, sl: r.sl, t: r.manual ? r.tier : null, s: !!r.star, a: r.article, v: r.v !== false, ap: r.apps ?? null, c: r.c || null, l: r.l ?? null })), ...extraMeta };
   return { id, q, hint, answers, template, params, meta, status, day, slot, updated_at: new Date().toISOString() };
 }
 /* rebuild in-memory rows from a stored database row (for picking a fallback Olímpico) */
 export function rowsFromDb(row) {
   const m = row.meta && row.meta.rows ? Object.fromEntries(row.meta.rows.map(x => [x.n, x])) : {};
-  return (row.answers || []).map(([n, t, ...al]) => { const x = m[n] || {}; return { name: n, qid: x.q || null, pv: x.pv ?? Math.pow(10, 5 - Math.min(4, t)), sl: x.sl ?? (x.pv == null ? 30 - 5 * Math.min(4, t) : 0), article: x.a || "", al, star: t === 5 || !!x.s, manual: x.t != null, tier: x.t != null ? x.t : (t === 5 ? 4 : t), v: x.v !== false, apps: x.ap ?? null, c: x.c || null }; });
+  return (row.answers || []).map(([n, t, ...al]) => { const x = m[n] || {}; return { name: n, qid: x.q || null, pv: x.pv ?? Math.pow(10, 5 - Math.min(4, t)), sl: x.sl ?? (x.pv == null ? 30 - 5 * Math.min(4, t) : 0), article: x.a || "", al, star: t === 5 || !!x.s, manual: x.t != null, tier: x.t != null ? x.t : (t === 5 ? 4 : t), v: x.v !== false, apps: x.ap ?? null, c: x.c || null, l: x.l ?? null }; });
 }
 
 /* Star one Olímpico on a stored database row (the Studio's top suggestion), unless one is already starred.
@@ -375,4 +378,57 @@ export async function reconcile(rows, teamKeys, { add = true, post = `${IS_PLAYE
   for (const r of rows) r.al = r.al.filter(a => count.get(norm(a)) === 1);
   for (const r of rows) { const srcs = ts.map(t => t.ready.get(r.qid)).filter(Boolean).map(x => x[2].split(",").length); r.c = srcs.length === ts.length && Math.min(...srcs) >= 2 ? "both" : "wd"; }
   return { used: true, dropped, added, both: rows.filter(r => r.c === "both").length };
+}
+
+/* ---------- AI check on rarity ----------
+   Page views and language counts can't tell that Lauren was an Invincible regular or that Tim Howard is the answer every
+   American gives for Everton. So Claude also estimates, for the best-known answers, what share of players would give each one;
+   the estimate (r.l, in %) is blended into the rarity score with a weight fitted to real answers (calibrate.mjs).
+   Needs the ANTHROPIC_API_KEY secret; without it everything works as before. */
+const LLM_MODEL = process.env.OLIMPICO_LLM_MODEL || "claude-sonnet-5-5";
+export const LLM_FLOOR = 0.05;   /* % given to answers Claude wasn't asked about (outside the top candidates) or scored as ~0 */
+export async function llmRecall(question, rows, { top = 150 } = {}) {
+  const key = process.env.ANTHROPIC_API_KEY;
+  if (!key || !rows.length) return { used: false };
+  const ranked = rows.slice().sort((a, b) => (b.sl || 0) - (a.sl || 0) || (b.pv || 0) - (a.pv || 0)).slice(0, top);
+  const list = ranked.map((r, i) => `${i + 1}. ${r.name}`).join("\n");
+  const prompt = `Olímpico is a daily soccer trivia game. Players see a prompt and type ONE answer; rare correct answers score more.
+Players are mostly casual-to-keen fans aged 16-35, many in the US, plenty following the Premier League, La Liga and the USMNT.
+
+Prompt: "${question}"
+
+Below are correct answers (not in any meaningful order). For each, estimate the percentage of players who would give it as their answer.
+Think about how people actually answer: the first famous name that comes to mind, current stars, club legends fans of that club know,
+and how strongly the person is tied to this specific prompt (a famous player who barely played for the club is a less likely answer than a club legend).
+Also count the share for answers not on this list as part of the 100%.
+
+${list}
+
+Reply with only a JSON object mapping each number to a percentage, e.g. {"1": 22.5, "2": 0.4, ...}. Use decimals for rare answers; the values plus the unlisted share should total about 100.`;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const res = await fetch("https://api.anthropic.com/v1/messages", { method: "POST", signal: AbortSignal.timeout(180000),
+        headers: { "x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json" },
+        body: JSON.stringify({ model: LLM_MODEL, max_tokens: 6000, messages: [{ role: "user", content: prompt }] }) });
+      if (res.status === 429 || res.status >= 500) { await sleep(10000 * (attempt + 1)); continue; }
+      const j = await res.json();
+      if (!res.ok) throw new Error(j.error ? j.error.message : "HTTP " + res.status);
+      const text = (j.content || []).map(c => c.text || "").join("");
+      const obj = JSON.parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1));
+      let got = 0;
+      ranked.forEach((r, i) => { const v = +obj[String(i + 1)]; if (Number.isFinite(v) && v >= 0) { r.l = Math.max(LLM_FLOOR, Math.min(100, v)); got++; } });
+      for (const r of rows) if (r.l == null) r.l = LLM_FLOOR;
+      return { used: true, rated: got, model: LLM_MODEL };
+    } catch (e) { if (attempt === 2) return { used: false, error: e.message }; await sleep(5000); }
+  }
+  return { used: false, error: "busy" };
+}
+
+/* clubs as people say them: Wikipedia's title without "FC"/"CF"/"A.F.C." ("Real Madrid Club de Fútbol" -> "Real Madrid") */
+export function clubNames(rows) {
+  const tidy = s => s.replace(/\s*\(.*?\)\s*$/, "").replace(/\s+(F\.C\.|A\.F\.C\.|FC|CF|AFC|SFC|K\.?V\.?|C\.F\.|S\.C\.)$/, "").replace(/^(FC|AFC|SK|SC|AC|AS|OGC|RC|R\.S\.C\.|ŠK|SS|SSC|US)\s+(?=\S{4,})/, "").trim();
+  for (const r of rows) {
+    const t = tidy(titleOf(r.article) || r.name);
+    if (t && t !== r.name) { r.al = [...new Set([r.name, ...r.al].filter(a => norm(a) !== norm(t)))].slice(0, 8); r.name = t; }
+  }
 }

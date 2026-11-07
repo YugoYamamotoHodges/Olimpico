@@ -34,7 +34,7 @@ def say(*a):
 teams_cfg = json.load(open(os.path.join(os.path.dirname(__file__), "teams.json")))
 if args.only:
     keep = set(args.only.split(","))
-    teams_cfg = {k: [t for t in v if t["qid"] in keep] for k, v in teams_cfg.items()}
+    teams_cfg = {k: ([t for t in v if t["qid"] in keep] if k != "stars" else v) for k, v in teams_cfg.items()}
 teams = S.resolve_teams(teams_cfg)
 say(f"{len(teams)} teams resolved")
 
@@ -80,6 +80,7 @@ for t in teams:
     say(f"wp {t['name']}: {len(titles)} in category, {len({p['qid'] for p in ppl})} matched")
 
 # ---------- 3. transfermarkt-datasets ----------
+scored = {}
 if not args.no_tm:
     try:
         con = S.transfermarkt_open(os.path.join(args.out, "..", "tm.duckdb"))
@@ -109,8 +110,19 @@ if not args.no_tm:
                     else:
                         key = "tm:" + tmid; note("Transfermarkt player with no Wikidata match (kept, one source)", ex=r["tm_name"])
                         people_raw.append({"tm": tmid, "label": r["tm_name"], "footballer": True})
-                mem(key, t["key"]).add("tm", r["apps"])
+                mem(key, t["key"]).add("tm", r["apps"], start=r.get("first"))
             say(f"tm {t['name']}: {len(tm_by_team[t['key']])} players")
+        # clubs each star has scored against (Transfermarkt's club games, about 2012 onward)
+        stars = S.titles_to_people(teams_cfg.get("stars", []))
+        scored = {}
+        for p in {p["qid"]: p for p in stars if p.get("tm")}.values():
+            rows = S.transfermarkt_scored(con, p["tm"])
+            items = S.tm_clubs_to_items([r["tm"] for r in rows])
+            scored[p["enwiki"]] = [[items.get(r["tm"], (None, None))[0], items.get(r["tm"], (None, r["name"]))[1] or r["name"], r["goals"]] for r in rows]
+            unmatched = [r["name"] for r in rows if r["tm"] not in items]
+            if unmatched:
+                note("opponent club with no Wikidata match (dropped from scored-against)", len(unmatched), ex=f"{p['enwiki']}: {unmatched[0]}")
+            say(f"tm scored: {p['enwiki']} vs {len(rows)} clubs")
     except Exception as e:
         note("Transfermarkt source failed", ex=str(e)[:200]); say("tm failed:", e)
 
@@ -207,7 +219,7 @@ for m in members.values():
     p = people[m.person]
     if p.get("qid"):
         export[m.team].append([p["qid"], p["name"], ",".join(sorted(m.src)), m.apps.get("wd"), m.goals.get("wd"), m.apps.get("tm"), m.start, m.end, int(m.answer_ready)])
-json.dump({"built": time.strftime("%Y-%m-%d"), "teams": export}, open(os.path.join(args.out, "answers.json"), "w"), ensure_ascii=False, separators=(",", ":"))
+json.dump({"built": time.strftime("%Y-%m-%d"), "teams": export, "scored": scored}, open(os.path.join(args.out, "answers.json"), "w"), ensure_ascii=False, separators=(",", ":"))
 
 # ---------- 9. report ----------
 L = ["# Olímpico reference database", "", f"Built in {time.time() - t0:.0f}s. {len(teams)} teams, {len(used)} people, {len(members)} memberships.", "",
