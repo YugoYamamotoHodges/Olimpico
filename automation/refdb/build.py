@@ -156,7 +156,7 @@ tm_cover = collections.Counter(tk for (pk, tk), m in members.items() if m.apps.g
 teamkind = {t["key"]: t["kind"] for t in teams}
 for (pk, tk), m in list(members.items()):
     p = people.get(pk)
-    if p and teamkind.get(tk) == "club" and tm_cover[tk] >= 100 and p.get("tm") and (p.get("dob") or "0")[:4] >= "1993" and not m.apps.get("tm"):
+    if p and teamkind.get(tk) == "club" and tm_cover[tk] >= 100 and p.get("tm") and (p.get("dob") or "0")[:4] >= "1993" and not m.apps.get("tm") and not m.apps.get("wd"):   # Wikidata counting games overrides (cup-only players)
         m.youth = True
 for (pk, tk), m in list(members.items()):
     p = people.get(pk)
