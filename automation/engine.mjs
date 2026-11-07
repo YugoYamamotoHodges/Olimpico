@@ -183,8 +183,9 @@ export async function buildRows(cond, apps = []) {
   }
   if (rows.length) await fetchViews(rows);
   for (const r of rows) if (r.pv == null) r.pv = 30 * r.sl * r.sl;
-  buildAliases(rows);
-  return rows;
+  const merged = mergeSameName(rows);
+  buildAliases(merged);
+  return merged;
 }
 function buildAliases(rows) {
   const owners = new Map();
@@ -284,7 +285,8 @@ export async function crossCheck(rows, cats, { extras = true, post = `${IS_PLAYE
   if (extras && miss.length && miss.length <= 800) {
     const extra = await buildRows("__CORE__" + titlesCore(miss) + "__POST__" + post);
     const qids = new Set(rows.map(r => r.qid));
-    for (const e of extra) if (!qids.has(e.qid)) { e.c = "wp"; rows.push(e); added++; }
+    const names = new Set(rows.map(r => norm(r.name)));
+    for (const e of extra) if (!qids.has(e.qid) && !names.has(norm(e.name))) { e.c = "wp"; rows.push(e); names.add(norm(e.name)); added++; }
     /* aliases were made per batch: drop any that now clash with another answer */
     const count = new Map();
     for (const r of rows) for (const k of new Set([r.name, ...r.al].map(norm))) count.set(k, (count.get(k) || 0) + 1);
@@ -312,4 +314,21 @@ export function titleNames(rows) {
     if (t && t !== r.name) { r.al = [...new Set([r.name, ...r.al].filter(a => norm(a) !== norm(t)))]; r.name = t; }
     r.al = r.al.map(a => a.replace(/\.$/, "")).filter(a => !/national (football|soccer) team/i.test(a)).slice(0, 8);
   }
+}
+
+/* Two different people (or grounds) with the same name ("John Hughes", Frank Lampard Sr. and Jr., four "Victoria Park"s)
+   would show up as the same answer twice. Keep one answer per name: the better-known one, carrying the others' spellings. */
+export function mergeSameName(rows) {
+  const keep = new Map();
+  for (const r of rows) {
+    const k = norm(r.name), o = keep.get(k);
+    if (!o) { keep.set(k, r); continue; }
+    const [a, b] = (r.pv || 0) > (o.pv || 0) ? [r, o] : [o, r];
+    a.alts = [...new Set([...(a.alts || []), ...(b.alts || [])])];
+    a.al = [...new Set([...(a.al || []), ...(b.al || [])])];
+    if (b.c === "both" || a.c === "both") a.c = "both";
+    a.star = a.star || b.star;
+    keep.set(k, a);
+  }
+  return [...keep.values()];
 }

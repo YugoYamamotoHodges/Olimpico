@@ -3,7 +3,7 @@
       come off the schedule; the next autopilot run fills the gaps with new prompts.
    2. every other scheduled prompt with answer data gets its tiers redone with the fitted rarity model.
       Stars (Olímpico picks) and tiers you set by hand are kept. */
-import { rowsFromDb, tierRows, modelFor, pickOlimpico } from "./engine.mjs";
+import { rowsFromDb, tierRows, modelFor, pickOlimpico, norm } from "./engine.mjs";
 import { etToday } from "./plan.mjs";
 export const RETIRED = /^fun-(politician|actor|cricketer|knight|bday-|born-)/;
 export async function maint(sb, { DRY, say }) {
@@ -20,7 +20,24 @@ export async function maint(sb, { DRY, say }) {
       say(`- removed (retired type): ${row.q}`);
       continue;
     }
-    if (!(row.meta && row.meta.rows && row.meta.rows.length)) continue;
+    /* one answer per name (see mergeSameName): keep the most common tier, every spelling, any star */
+    let dups = 0;
+    { const seen = new Map(), out = [];
+      for (const a of row.answers) {
+        const k = norm(a[0]), i = seen.get(k);
+        if (i == null) { seen.set(k, out.length); out.push(a); continue; }
+        dups++;
+        const o = out[i], tier = o[1] === 5 || a[1] === 5 ? 5 : Math.min(o[1], a[1]);
+        out[i] = [o[0], tier, ...new Set([...o.slice(2), ...a.slice(2)])];
+      }
+      if (dups) {
+        row.answers = out;
+        if (row.meta && row.meta.rows) { const s = new Set(), best = new Map();
+          for (const x of row.meta.rows) { const k = norm(x.n); const b = best.get(k); if (!b || (x.pv || 0) > (b.pv || 0)) best.set(k, { ...x, s: !!(x.s || (b && b.s)) }); else if (x.s) b.s = true; }
+          row.meta.rows = row.meta.rows.filter(x => { const k = norm(x.n); if (s.has(k)) return false; s.add(k); return true; }).map(x => ({ ...best.get(norm(x.n)), n: x.n })); }
+      }
+    }
+    if (!(row.meta && row.meta.rows && row.meta.rows.length)) { if (dups && !DRY) { const { error: e } = await sb.from("prompts").update({ answers: row.answers, updated_at: new Date().toISOString() }).eq("id", row.id); if (e) throw new Error(e.message); } if (dups) say(`- ${row.day} ${row.q}: merged ${dups} same-name duplicates`); continue; }
     const model = row.meta.model || modelFor(row.template, row.params, row.q);
     const rs = rowsFromDb(row);
     const before = [1, 2, 3, 4, 5].map(t => row.answers.filter(a => a[1] === t).length);
@@ -43,6 +60,6 @@ export async function maint(sb, { DRY, say }) {
     const after = [1, 2, 3, 4, 5].map(t => row.answers.filter(a => a[1] === t).length);
     row.updated_at = new Date().toISOString();
     if (!DRY) { const { error: e } = await sb.from("prompts").update({ answers: row.answers, meta: row.meta, updated_at: row.updated_at }).eq("id", row.id); if (e) throw new Error(e.message); }
-    say(`- ${row.day} ${row.q}: tiers ${before.join("/")} → ${after.join("/")}${repick}`);
+    say(`- ${row.day} ${row.q}: tiers ${before.join("/")} → ${after.join("/")}${repick}${dups ? ` · merged ${dups} same-name duplicates` : ""}`);
   }
 }
