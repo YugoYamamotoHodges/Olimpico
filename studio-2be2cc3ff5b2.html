@@ -418,18 +418,26 @@ function defaultModel(template, params, q = "") {
   if (template === "custom" && /Q476028|Q6979593|P115|P1083/.test(p.cond || "")) return RARITY.things;
   return RARITY.people;
 }
+const TOP_SHARE = 0.12;
 function tierRows(rows, model, spread = 1) {
-  const { a, b } = model || RARITY.people;
-  const w = rows.map(r => Math.pow(Math.max(1, r.pv), a * spread) * Math.pow((r.sl || 0) + 1, b * spread)), sum = w.reduce((x, y) => x + y, 0) || 1;
-  rows.forEach((r, i) => { r.share = w[i] / sum; });
-  const sorted = rows.slice().sort((a, b) => b.share - a.share);
-  let c = 0;
-  for (const r of sorted) { r.auto = c < .5 ? 1 : c < .75 ? 2 : c < .9 ? 3 : 4; c += r.share; }
+  const { a, b } = model || RARITY.people, A = a * spread, B = b * spread;
+  const z = rows.map(r => A * Math.log(Math.max(1, r.pv)) + B * Math.log((r.sl || 0) + 1)), top = Math.max(...z, 0);
+  const shares = s => { const w = z.map(v => Math.exp(s * (v - top))), sum = w.reduce((x, y) => x + y, 0) || 1; return w.map(v => v / sum); };
+  const cumTiers = sh => { const t = new Array(sh.length); let c = 0; for (const i of sh.map((_, i) => i).sort((i, j) => sh[j] - sh[i])) { t[i] = c < .5 ? 1 : c < .75 ? 2 : c < .9 ? 3 : 4; c += sh[i]; } return t; };
+  const flat = shares(1);
+  rows.forEach((r, i) => { r.share = flat[i]; });
+  /* Tap-In must be genuinely common: re-rank with a sharper curve where the favourite gets 12% of answers
+     (real top answers get 12-37%), and anything that misses Tap-In there drops to Through Ball.
+     Rabona and Scorpion still come from the fitted shares, so rare answers stay honestly rare. */
+  let s = 1;
+  if (Math.max(...flat) < TOP_SHARE) { let lo = 1, hi = 40; for (let k = 0; k < 40; k++) { const m = (lo + hi) / 2; if (Math.max(...shares(m)) < TOP_SHARE) lo = m; else hi = m; } s = (lo + hi) / 2; }
+  const tf = cumTiers(flat), ts = s === 1 ? tf : cumTiers(shares(s));
+  rows.forEach((r, i) => { r.auto = Math.max(tf[i], Math.min(ts[i], 2)); });
   for (const r of rows) if (!r.manual) r.tier = r.auto;
 }
 function suggestions(rows) {
   const crossed = rows.some(r => r.c); /* Wikipedia checked too: only answers both sources agree on */
-  const four = rows.filter(r => r.auto === 4 && !r.star && r.v !== false && (!crossed || r.c === "both")).sort((a, b) => b.share - a.share);
+  const four = rows.filter(r => r.auto === 4 && !r.star && r.v !== false && (!crossed || r.c === "both")).sort((a, b) => b.pv - a.pv);
   return four.slice(0, 8);
 }
 

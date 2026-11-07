@@ -24,7 +24,7 @@ The newer fun prompts come from Wikipedia lists (league categories, World Cup an
 
 ### Rarity
 
-Tiers come from how likely a player is to think of each answer. That's estimated from two things: how many language Wikipedias cover the answer (long-term worldwide fame) and its English Wikipedia views over the past year (current buzz). The weights were fitted to what players actually answered from Nov 2 to 6. The old views-only rule put 40% of real answers in Scorpion or Olímpico; the fitted one puts about 10% there, as intended. People and things (clubs, countries, grounds) get their own weights. The Studio's "Rarity spread" slider still stretches or flattens them per prompt.
+Tiers come from how likely a player is to think of each answer. That's estimated from two things: how many language Wikipedias cover the answer (long-term worldwide fame) and its English Wikipedia views over the past year (current buzz). The weights were fitted to what players actually answered from Nov 2 to 6. The old views-only rule put 40% of real answers in Scorpion or Olímpico; the fitted one puts about 10% there, as intended. People and things (clubs, countries, grounds) get their own weights. Tap-In is kept strict on top of that: an answer is a Tap-In only if it would still be in the top half when the favourite is assumed to get 12% of answers (real favourites get 12–37%). Anything else that would have been a Tap-In becomes a Through Ball. Rabona and Scorpion come straight from the fitted shares. The Studio's "Rarity spread" slider still stretches or flattens them per prompt.
 
 To redo the tiers on prompts already scheduled (and take retired prompt types off the schedule), run **Prompt autopilot** with mode **maint**. Prompts already played never change.
 

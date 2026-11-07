@@ -207,13 +207,21 @@ function buildAliases(rows) {
    People and things (clubs, countries, grounds) are guessed differently, so each has its own weights. */
 export const RARITY = { people: { a: 0.35, b: 1.0 }, things: { a: 0.17, b: 1.8 } };
 export function modelOf(m) { return typeof m === "number" ? { a: m, b: 0 } : m && m.a != null ? m : RARITY.people; }
+const TOP_SHARE = 0.12;
 export function tierRows(rows, model = RARITY.people) {
-  const { a, b } = modelOf(model);
-  const w = rows.map(r => Math.pow(Math.max(1, r.pv), a) * Math.pow((r.sl || 0) + 1, b)), sum = w.reduce((x, y) => x + y, 0) || 1;
-  rows.forEach((r, i) => { r.share = w[i] / sum; });
-  const sorted = rows.slice().sort((a, b) => b.share - a.share);
-  let c = 0;
-  for (const r of sorted) { r.auto = c < .5 ? 1 : c < .75 ? 2 : c < .9 ? 3 : 4; c += r.share; }
+  const { a: A, b: B } = modelOf(model);
+  const z = rows.map(r => A * Math.log(Math.max(1, r.pv)) + B * Math.log((r.sl || 0) + 1)), top = Math.max(...z, 0);
+  const shares = s => { const w = z.map(v => Math.exp(s * (v - top))), sum = w.reduce((x, y) => x + y, 0) || 1; return w.map(v => v / sum); };
+  const cumTiers = sh => { const t = new Array(sh.length); let c = 0; for (const i of sh.map((_, i) => i).sort((i, j) => sh[j] - sh[i])) { t[i] = c < .5 ? 1 : c < .75 ? 2 : c < .9 ? 3 : 4; c += sh[i]; } return t; };
+  const flat = shares(1);
+  rows.forEach((r, i) => { r.share = flat[i]; });
+  /* Tap-In must be genuinely common: re-rank with a sharper curve where the favourite gets 12% of answers
+     (real top answers get 12-37%), and anything that misses Tap-In there drops to Through Ball.
+     Rabona and Scorpion still come from the fitted shares, so rare answers stay honestly rare. */
+  let s = 1;
+  if (Math.max(...flat) < TOP_SHARE) { let lo = 1, hi = 40; for (let k = 0; k < 40; k++) { const m = (lo + hi) / 2; if (Math.max(...shares(m)) < TOP_SHARE) lo = m; else hi = m; } s = (lo + hi) / 2; }
+  const tf = cumTiers(flat), ts = s === 1 ? tf : cumTiers(shares(s));
+  rows.forEach((r, i) => { r.auto = Math.max(tf[i], Math.min(ts[i], 2)); });
   for (const r of rows) if (!r.manual) r.tier = r.auto;
 }
 /* the Studio's "Suggested Olímpico picks": rare-tier answers that are still the best known of the rare ones */
