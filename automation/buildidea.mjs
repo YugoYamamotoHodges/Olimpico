@@ -38,7 +38,9 @@ export async function buildIdea(s, log = console.log) {
     const pick = chooseEra(answers, s);
     if (!pick) return { ok: false, reason: `over ${CAP} answers even in the latest era (${answers.length} in all)`, skipDays: 120 };
     if (pick.short != null) return { ok: false, reason: `only ${pick.short} answers from ${pick.Y} on`, skipDays: 60 };
-    answers = pick.rows; s.q = s.era.q(pick.Y); s.hint = s.era.hint(pick.Y); s.params = { ...s.params, era: pick.Y };
+    /* the year only goes in the question when it actually cuts someone (Inter Miami since 1990 = all of Inter Miami) */
+    if (pick.rows.length < answers.length) { s.q = s.era.q(pick.Y); s.hint = s.era.hint(pick.Y); s.params = { ...s.params, era: pick.Y }; }
+    answers = pick.rows;
   } else if (answers.length > CAP) return { ok: false, reason: `${answers.length} answers, over the ${CAP} cap`, skipDays: 120 };
   if (answers.length < s.min) return { ok: false, reason: `only ${answers.length} answers`, skipDays: 60 };
   await fetchViews(answers.filter(r => r.pv == null));
