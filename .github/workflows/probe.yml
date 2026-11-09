@@ -34,6 +34,7 @@ jobs:
           node "probes/${{ inputs.script }}" 2>&1 | tee probes/out/log.txt
         env:
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
       # results go to the probe-out branch (only files under automation/, so no site deploy)
       - name: Save output
         if: always()
