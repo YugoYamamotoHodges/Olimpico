@@ -82,7 +82,7 @@ function query(cond, apps = [], withPos = false) {
 export function cleanLabel(s) { return s.replace(/\s*\(.*?\)\s*$/, "").replace(/\s+(A\.F\.C\.|F\.C\.|AFC|FC)$/, "").replace(/\s+(men's\s+)?national\s+(association\s+)?(football|soccer)\s+team$/i, "").trim(); }
 
 /* yearly English Wikipedia page views for each answer: the measure of how well known it is */
-async function fetchViews(rows) {
+export async function fetchViews(rows) {
   const now = new Date(), end = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 0)), start = new Date(Date.UTC(end.getUTCFullYear() - 1, end.getUTCMonth() + 1, 1));
   const f = d => d.toISOString().slice(0, 10).replace(/-/g, "") + "00";
   let i = 0;
@@ -155,7 +155,7 @@ async function resolveManagers(cond) {
 /* ---------- building an answer list ---------- */
 /* people who should never show up as a fun answer, whatever Wikidata lists them as */
 export const BLOCKED = /^(Jimmy Savile)$/i;
-export async function buildRows(cond, apps = []) {
+export async function buildRows(cond, apps = [], { views = true } = {}) {
   const posTok = cond.match(/__POS_(Q\d+)__/), posSet = posTok ? await positionSet(posTok[1]) : null;
   if (posTok) cond = cond.replace(posTok[0], POS_TRIPLE);
   let b;
@@ -182,8 +182,8 @@ export async function buildRows(cond, apps = []) {
     if (verified === null) continue;
     rows.push({ name, qid, sl: +x.sl.value, article: x.article.value, alts: (x.alts ? x.alts.value.split("|") : []).map(cleanLabel), pv: null, v: apps.length ? verified : true, apps: appsShown, born: x.born ? +x.born.value : null });
   }
-  if (rows.length) await fetchViews(rows);
-  for (const r of rows) if (r.pv == null) r.pv = 30 * r.sl * r.sl;
+  if (rows.length && views) await fetchViews(rows);   /* views: false = caller fetches later, after trimming the list */
+  for (const r of rows) if (r.pv == null && views) r.pv = 30 * r.sl * r.sl;
   const merged = mergeSameName(rows);
   buildAliases(merged);
   return merged;
@@ -357,7 +357,7 @@ export function refdbTeam(key) {
   for (const q of ready.keys()) flagged.delete(q);
   return { ready, flagged };
 }
-export async function reconcile(rows, teamKeys, { add = true, post = `${IS_PLAYER}\n  ${NOT_WOMEN}` } = {}) {
+export async function reconcile(rows, teamKeys, { add = true, post = `${IS_PLAYER}\n  ${NOT_WOMEN}`, views = true } = {}) {
   const ts = teamKeys.map(refdbTeam);
   if (ts.some(t => !t)) return { used: false };
   const ready = new Map([...ts[0].ready].filter(([q]) => ts.every(t => t.ready.has(q))));
@@ -370,7 +370,7 @@ export async function reconcile(rows, teamKeys, { add = true, post = `${IS_PLAYE
   const have = new Set(rows.map(r => r.qid));
   const miss = [...ready.keys()].filter(q => !have.has(q));
   if (add && miss.length) {
-    const extra = await buildRows("__CORE__VALUES ?item { " + miss.map(q => "wd:" + q).join(" ") + " }__POST__" + post);
+    const extra = await buildRows("__CORE__VALUES ?item { " + miss.map(q => "wd:" + q).join(" ") + " }__POST__" + post, [], { views });
     const names = new Set(rows.map(r => norm(r.name)));
     for (const e of extra) if (!names.has(norm(e.name))) { rows.push(e); names.add(norm(e.name)); added++; }
   }

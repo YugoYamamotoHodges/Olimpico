@@ -3,7 +3,7 @@
    data (Wikidata / Wikipedia / reference database) → names tidied → reference-database check → era (1990 at the earliest)
    chosen so the list has at most CAP answers → Claude's review (wrong / missing answers) → Claude's share estimates → difficulty check.
    Returns { ok, answers, diff } or { ok: false, reason, skipDays }. */
-import { buildRows, difficulty, crossCheck, titleNames, clubNames, reconcile, refdbTeam, eraFilter, CAP, ERAS, refdb, activeSince } from "./engine.mjs";
+import { buildRows, fetchViews, difficulty, crossCheck, titleNames, clubNames, reconcile, refdbTeam, eraFilter, CAP, ERAS, refdb, activeSince } from "./engine.mjs";
 import { review, recall, findItems } from "./ai.mjs";
 
 function chooseEra(rows, s) {
@@ -20,12 +20,13 @@ export async function buildIdea(s, log = console.log) {
   const t0 = Date.now();
   if (s.precheck) { const why = await s.precheck(); if (why) return { ok: false, reason: why, skipDays: 90 }; }
   if (s.prepare) { const why = await s.prepare(s); if (why) return { ok: false, reason: why, skipDays: 30 }; }
-  let answers = await buildRows(s.cond, s.apps || []);
+  /* page views are fetched once, for the final list only (a club can have 1,500 players before the era cut) */
+  let answers = await buildRows(s.cond, s.apps || [], { views: false });
   if (s.nameFromTitle) titleNames(answers);
   if (s.clubNames) clubNames(answers);
   if (s.keep) answers = answers.filter(s.keep);
 
-  const rk = s.refdbTeams && refdbTeam(s.refdbTeams[0]) ? await reconcile(answers, s.refdbTeams, { add: s.refdbAdd !== false }) : { used: false };
+  const rk = s.refdbTeams && refdbTeam(s.refdbTeams[0]) ? await reconcile(answers, s.refdbTeams, { add: s.refdbAdd !== false, views: false }) : { used: false };
   if (rk.used) log(`  reference database ${s.id}: dropped ${rk.dropped} flagged · added ${rk.added} · ${rk.both} confirmed by 2+ sources`);
   else if (s.cross) {
     try { const x = await s.cross(); const cr = await crossCheck(answers, x.cats, { extras: x.extras !== false }); if (cr.checked) log(`  cross-check ${s.id}: ${cr.both} on both · ${cr.wd} Wikidata only · ${cr.added} added`); }
@@ -40,6 +41,8 @@ export async function buildIdea(s, log = console.log) {
     answers = pick.rows; s.q = s.era.q(pick.Y); s.hint = s.era.hint(pick.Y); s.params = { ...s.params, era: pick.Y };
   } else if (answers.length > CAP) return { ok: false, reason: `${answers.length} answers, over the ${CAP} cap`, skipDays: 120 };
   if (answers.length < s.min) return { ok: false, reason: `only ${answers.length} answers`, skipDays: 60 };
+  await fetchViews(answers.filter(r => r.pv == null));
+  for (const r of answers) if (r.pv == null) r.pv = 30 * r.sl * r.sl;
 
   /* Claude's review: drop answers it's sure are wrong (unless two sources back them), add well-known missing ones that check out */
   const rv = await review(s.q, s.hint, answers);
