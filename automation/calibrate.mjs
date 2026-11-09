@@ -7,7 +7,8 @@
    Env: ANTHROPIC_API_KEY (for prompts not yet rated; results cached in state/llm-cache.json), DRY_RUN=1 to only report. */
 import fs from "node:fs";
 import { createClient } from "@supabase/supabase-js";
-import { rowsFromDb, modelFor, llmRecall, LLM_FLOOR } from "./engine.mjs";
+import { rowsFromDb, modelFor, LLM_FLOOR } from "./engine.mjs";
+import { recall as llmRecall } from "./ai.mjs";
 
 const sb = createClient("https://qoizyuoqcjldpcxpkzdg.supabase.co", process.env.SUPABASE_SECRET_KEY || "sb_publishable__Yh21HJ3CDo9IZVygg0kaw_QS4UplPH", { auth: { persistSession: false } });
 const CACHE = new URL("./state/llm-cache.json", import.meta.url).pathname;

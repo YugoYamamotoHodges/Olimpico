@@ -80,7 +80,7 @@ for t in teams:
     say(f"wp {t['name']}: {len(titles)} in category, {len({p['qid'] for p in ppl})} matched")
 
 # ---------- 3. transfermarkt-datasets ----------
-scored = {}
+scored, leagues = {}, {}
 if not args.no_tm:
     try:
         con = S.transfermarkt_open(os.path.join(args.out, "..", "tm.duckdb"))
@@ -123,6 +123,14 @@ if not args.no_tm:
             if unmatched:
                 note("opponent club with no Wikidata match (dropped from scored-against)", len(unmatched), ex=f"{p['enwiki']}: {unmatched[0]}")
             say(f"tm scored: {p['enwiki']} vs {len(rows)} clubs")
+        # top-league participation since about 2012 (for "played in both X and Y" prompts), keyed by Wikidata id
+        raw = S.transfermarkt_leagues(con)
+        ids = sorted({t for v in raw.values() for t in v["players"]})
+        tm2q = {p["tm"]: p["qid"] for p in S.tm_ids_to_people(ids)}
+        for code, v in raw.items():
+            leagues[code] = {"name": v["name"], "players": {tm2q[t]: x for t, x in v["players"].items() if t in tm2q}}
+            note(f"league players without a Wikidata id ({v['name']}, dropped)", len(v["players"]) - len(leagues[code]["players"]))
+        say("tm leagues: " + ", ".join(f"{v['name']} {len(v['players'])}" for v in leagues.values()))
     except Exception as e:
         note("Transfermarkt source failed", ex=str(e)[:200]); say("tm failed:", e)
 
@@ -219,7 +227,8 @@ for m in members.values():
     p = people[m.person]
     if p.get("qid"):
         export[m.team].append([p["qid"], p["name"], ",".join(sorted(m.src)), m.apps.get("wd"), m.goals.get("wd"), m.apps.get("tm"), m.start, m.end, int(m.answer_ready)])
-json.dump({"built": time.strftime("%Y-%m-%d"), "teams": export, "scored": scored}, open(os.path.join(args.out, "answers.json"), "w"), ensure_ascii=False, separators=(",", ":"))
+dob = {p["qid"]: (p.get("dob") or "")[:4] for p in people.values() if p.get("qid") and p.get("dob")}
+json.dump({"built": time.strftime("%Y-%m-%d"), "teams": export, "scored": scored, "leagues": leagues, "born": dob}, open(os.path.join(args.out, "answers.json"), "w"), ensure_ascii=False, separators=(",", ":"))
 
 # ---------- 9. report ----------
 L = ["# Olímpico reference database", "", f"Built in {time.time() - t0:.0f}s. {len(teams)} teams, {len(used)} people, {len(members)} memberships.", "",

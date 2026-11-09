@@ -1,0 +1,124 @@
+/* Claude in the autopilot, on a budget (default $4.50 a month, set LLM_BUDGET to change; the Anthropic console limit is the backstop).
+
+   1. review()  Sonnet reads a prompt's answer list: flags answers that look wrong and names well-known correct answers that
+                are missing (Haaland for "father was a pro"). Missing names are only added after they're found on Wikidata and
+                pass the prompt's own checks; flagged ones are only removed when no two sources back them.
+   2. recall()  Haiku estimates what share of players would give each answer; calibrate.mjs decides how much that counts.
+   3. ideas()   Sonnet picks the most varied, fun prompt ideas for the coming days from the catalog, and may suggest new
+                club pairs or star players, which still have to pass the normal data checks.
+   Spend is tracked per calendar month in state/llm-spend.json (from the token counts the API returns).
+   Nothing here runs without ANTHROPIC_API_KEY. */
+import fs from "node:fs";
+import { sleep, norm, LLM_FLOOR } from "./engine.mjs";
+
+const KEY = () => process.env.ANTHROPIC_API_KEY;
+export const MODELS = { review: process.env.OLIMPICO_REVIEW_MODEL || "claude-sonnet-5-5", recall: process.env.OLIMPICO_RECALL_MODEL || "claude-haiku-5-5", ideas: process.env.OLIMPICO_IDEAS_MODEL || "claude-sonnet-5-5" };
+/* USD per million tokens [input, output] (Anthropic's list prices, prompts under 100k tokens) */
+const PRICE = { "claude-haiku-5-5": [0.10, 0.50], "claude-sonnet-5-5": [2, 10], "claude-opus-5-5": [4, 20] };
+const BUDGET = +(process.env.LLM_BUDGET || 4.5);
+const SPEND = process.env.LLM_SPEND_FILE || new URL("./state/llm-spend.json", import.meta.url).pathname;
+const month = () => new Date().toISOString().slice(0, 7);
+function spend() { try { const s = JSON.parse(fs.readFileSync(SPEND, "utf8")); return s.month === month() ? s : { month: month(), usd: 0, calls: 0 }; } catch { return { month: month(), usd: 0, calls: 0 }; } }
+function record(model, usage) {
+  const [pi, po] = PRICE[model] || PRICE["claude-sonnet-5-5"];
+  const s = spend(); s.usd += ((usage.input_tokens || 0) * pi + (usage.output_tokens || 0) * po) / 1e6; s.calls++;
+  fs.mkdirSync(new URL("./state/", import.meta.url).pathname, { recursive: true }); fs.writeFileSync(SPEND, JSON.stringify(s));
+}
+export function spent() { return spend(); }
+export const available = () => !!KEY();
+
+/* one call; returns the parsed JSON object, or null (no key, over budget, or error) */
+async function ask(model, prompt, maxOut, why) {
+  if (!KEY()) return null;
+  const [pi, po] = PRICE[model] || PRICE["claude-sonnet-5-5"];
+  const worst = (prompt.length / 3.5 * pi + maxOut * po) / 1e6;
+  if (spend().usd + worst > BUDGET) { console.log(`  AI ${why} skipped: monthly budget ($${BUDGET}) reached`); return null; }
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const res = await fetch("https://api.anthropic.com/v1/messages", { method: "POST", signal: AbortSignal.timeout(180000),
+        headers: { "x-api-key": KEY(), "anthropic-version": "2023-06-01", "content-type": "application/json" },
+        body: JSON.stringify({ model, max_tokens: maxOut, messages: [{ role: "user", content: prompt }] }) });
+      if (res.status === 429 || res.status >= 500) { await sleep(10000 * (attempt + 1)); continue; }
+      const j = await res.json();
+      if (!res.ok) throw new Error(j.error ? j.error.message : "HTTP " + res.status);
+      if (j.usage) record(model, j.usage);
+      const text = (j.content || []).map(c => c.text || "").join("");
+      const a = text.indexOf("{"), b = text.lastIndexOf("}");
+      return JSON.parse(text.slice(a, b + 1));
+    } catch (e) { if (attempt === 2) { console.log(`  AI ${why} failed: ${e.message}`); return null; } await sleep(4000); }
+  }
+  return null;
+}
+
+const AUDIENCE = "Olímpico is a daily soccer trivia game: players see a prompt and type ONE answer; rare correct answers score more. Players are mostly 16-40, many in the US, mostly following the Premier League, La Liga, Serie A, the Bundesliga, MLS and the USMNT.";
+const listOf = rows => rows.map((r, i) => `${i + 1}. ${r.name}`).join("\n");
+
+/* 1. wrong / missing answers. Returns { wrong: [row], missing: [name] } or null */
+export async function review(question, hint, rows) {
+  const j = await ask(MODELS.review, `${AUDIENCE}
+
+Prompt: "${question}"${hint ? `\nHint shown to players: "${hint}"` : ""}
+
+These are the accepted answers, built from Wikidata, Wikipedia and Transfermarkt:
+${listOf(rows)}
+
+Check the list for this exact prompt (including any year limit in it):
+- "wrong": numbers of answers you are confident do NOT fit the prompt (wrong person, wrong club, outside the years). Leave out anything you're unsure of.
+- "missing": up to 20 well-known correct answers that are NOT on the list, written as their usual English Wikipedia title. Only ones you're sure of.
+
+Reply with only JSON: {"wrong": [3, 17], "missing": ["Erling Haaland", "Timothy Weah"]}`, 900, "review");
+  if (!j) return null;
+  return { wrong: (j.wrong || []).map(n => rows[+n - 1]).filter(Boolean), missing: (j.missing || []).filter(x => typeof x === "string" && x.length > 2).slice(0, 20) };
+}
+
+/* 2. share estimates (r.l, %) for every answer */
+export async function recall(question, rows) {
+  if (!rows.length) return { used: false };
+  const j = await ask(MODELS.recall, `${AUDIENCE}
+
+Prompt: "${question}"
+
+Below are the correct answers (in no particular order). For each, estimate the percentage of players who would give it as their answer:
+the first famous name that comes to mind, current stars, legends, and how strongly the person or thing is tied to this prompt.
+Very obscure answers get small decimals (0.05). Values should add up to about 100.
+
+${listOf(rows)}
+
+Reply with only a JSON object mapping each number to a percentage: {"1": 22.5, "2": 0.4, ...}`, Math.min(8000, 40 + rows.length * 9), "rarity");
+  if (!j) return { used: false };
+  let got = 0;
+  rows.forEach((r, i) => { const v = +j[String(i + 1)]; if (Number.isFinite(v) && v >= 0) { r.l = Math.max(LLM_FLOOR, Math.min(100, v)); got++; } else r.l = LLM_FLOOR; });
+  return { used: true, rated: got, model: MODELS.recall };
+}
+
+/* 3. pick ideas for the coming days. options: [{ key, q }], recent: [question]. Returns { pick: [key], pairs: [[clubA, clubB]], stars: [name] } */
+export async function ideas(options, recent, clubs) {
+  const j = await ask(MODELS.ideas, `${AUDIENCE}
+
+You're the editor. These prompts ran recently:
+${recent.map(q => "- " + q).join("\n")}
+
+Candidate prompts (key: question), already checked to have good answer data:
+${options.map(o => `${o.key}: ${o.q}`).join("\n")}
+
+1. "pick": the 14 keys you'd most like to run over the next two weeks: varied, fun, answerable by fans, not repetitive with the recent ones or each other.
+2. "pairs": up to 4 pairs of clubs (from this list only: ${clubs.join(", ")}) with a famous link between them that would make a good "played for both" prompt.
+3. "stars": up to 4 famous players (English Wikipedia title) with a long, well-known list of trophies, for "name a trophy X has won".
+
+Reply with only JSON: {"pick": ["fun:...", "club:..."], "pairs": [["Arsenal", "Barcelona"]], "stars": ["Gareth Bale"]}`, 700, "ideas");
+  return j ? { pick: (j.pick || []).filter(k => typeof k === "string"), pairs: (j.pairs || []).filter(p => Array.isArray(p) && p.length === 2), stars: (j.stars || []).filter(s => typeof s === "string").slice(0, 4) } : null;
+}
+
+/* find Wikidata items for names Claude suggested (the prompt's own query then decides whether they count) */
+export async function findItems(names) {
+  const out = [];
+  for (const n of names) {
+    try {
+      const r = await fetch(`https://www.wikidata.org/w/api.php?action=wbsearchentities&search=${encodeURIComponent(n)}&language=en&limit=3&format=json`, { headers: { "User-Agent": "OlimpicoPromptBot/1.0 (https://playolimpico.com)" }, signal: AbortSignal.timeout(20000) }).then(r => r.json());
+      const hit = (r.search || []).find(h => norm(h.label) === norm(n)) || (r.search || [])[0];
+      if (hit) out.push(hit.id);
+      await sleep(300);
+    } catch { /* skip */ }
+  }
+  return out;
+}

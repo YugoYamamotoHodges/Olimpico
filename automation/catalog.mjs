@@ -1,7 +1,7 @@
 /* Every prompt idea the automation can build. Each idea belongs to a family (used to mix each day)
    and, for fun ones, a "kind" (so two birthday prompts or two birthplace prompts never land close together).
    Ideas are only ever used once: a prompt's id is fixed, and ids already in the database are skipped. */
-import { has, IS_PLAYER, NOT_WOMEN, POSITIONS, sparql, refdb, norm } from "./engine.mjs";
+import { has, IS_PLAYER, NOT_WOMEN, POSITIONS, sparql, refdb, norm, CAP, ERAS, activeSince, startedSince } from "./engine.mjs";
 import { honours, categoryTree, enwikiTitle, category, intersect, titlesCore, canonicalTitles, squadBox, seasonSquad, intlGoalOpponents, playedCollege, categoryTitles } from "./wiki.mjs";
 
 /* Well-known clubs, pinned to their Wikidata ids (checked by hand; name search picked women's, futsal and U-23 teams).
@@ -63,11 +63,11 @@ const job = q => `${FOOTBALLER}\n  ?item wdt:P106 wd:${q} .`;
 const tall = (op, m) => `${FOOTBALLER}\n  ?item p:P2048/psn:P2048/wikibase:quantityAmount ?ht . FILTER(?ht ${op} ${m})`;
 
 const FUN = {
-  singer: { kind: "job", q: "Name a footballer who has also released music", hint: "Players Wikidata also lists as singers or musicians.", core: `${FOOTBALLER}\n  VALUES ?mus { wd:Q177220 wd:Q639669 wd:Q2252262 } ?item wdt:P106 ?mus .`, post: MEN },
-  father: { kind: "family", q: "Name an international footballer whose father also played professionally", hint: "Men's senior internationals whose dad was a pro too.", core: `${FOOTBALLER}\n  ?item wdt:P22 ?fa . ?fa wdt:P106 wd:Q937857 .`, post: INTL },
-  brother: { kind: "family", q: "Name an international footballer whose brother also played professionally", hint: "Men's senior internationals with a brother who was a pro too.", core: `${FOOTBALLER}\n  ?item wdt:P3373 ?sib . ?sib wdt:P106 wd:Q937857 ; wdt:P21 wd:Q6581097 .`, post: INTL },
-  tall: { kind: "height", q: "Name an international footballer who is 1.96 m (6 ft 5 in) or taller", hint: "Men's senior internationals. Height as listed on Wikidata.", core: tall(">=", 1.96), post: INTL },
-  short: { kind: "height", q: "Name an international footballer who is 1.65 m (5 ft 5 in) or shorter", hint: "Men's senior internationals. Height as listed on Wikidata.", core: tall("<=", 1.65), post: INTL },
+  singer: { bornQ: B => `Name a footballer born in ${B} or later who has also released music`, kind: "job", q: "Name a footballer who has also released music", hint: "Players Wikidata also lists as singers or musicians.", core: `${FOOTBALLER}\n  VALUES ?mus { wd:Q177220 wd:Q639669 wd:Q2252262 } ?item wdt:P106 ?mus .`, post: MEN },
+  father: { aiBase: FOOTBALLER, bornQ: B => `Name an international footballer born in ${B} or later whose father also played professionally`, kind: "family", q: "Name an international footballer whose father also played professionally", hint: "Men's senior internationals whose dad was a pro too.", core: `${FOOTBALLER}\n  { ?item wdt:P22 ?fa } UNION { ?fa wdt:P40 ?item } ?fa wdt:P106 wd:Q937857 ; wdt:P21 wd:Q6581097 .`, post: INTL },
+  brother: { aiBase: FOOTBALLER, bornQ: B => `Name an international footballer born in ${B} or later whose brother also played professionally`, kind: "family", q: "Name an international footballer whose brother also played professionally", hint: "Men's senior internationals with a brother who was a pro too.", core: `${FOOTBALLER}\n  ?item wdt:P3373 ?sib . ?sib wdt:P106 wd:Q937857 ; wdt:P21 wd:Q6581097 .`, post: INTL },
+  tall: { bornQ: B => `Name an international footballer born in ${B} or later who is 1.96 m (6 ft 5 in) or taller`, kind: "height", q: "Name an international footballer who is 1.96 m (6 ft 5 in) or taller", hint: "Men's senior internationals. Height as listed on Wikidata.", core: tall(">=", 1.96), post: INTL },
+  short: { bornQ: B => `Name an international footballer born in ${B} or later who is 1.65 m (5 ft 5 in) or shorter`, kind: "height", q: "Name an international footballer who is 1.65 m (5 ft 5 in) or shorter", hint: "Men's senior internationals. Height as listed on Wikidata.", core: tall("<=", 1.65), post: INTL },
   "club-rovers": { kind: "clubword", things: true, q: "Name a British club with “Rovers” in its name", hint: "Men's clubs in the UK, any level, past or present.", core: ukClubWord("Rovers"), post: "" },
   "club-wanderers": { kind: "clubword", things: true, q: "Name a British club with “Wanderers” in its name", hint: "Men's clubs in the UK, any level, past or present.", core: ukClubWord("Wanderers"), post: "" },
   "club-athletic": { kind: "clubword", things: true, q: "Name a British club with “Athletic” in its name", hint: "Men's clubs in the UK, any level, past or present.", core: ukClubWord("Athletic"), post: "" },
@@ -114,9 +114,9 @@ const ICONS = ["Pelé", "Diego Maradona", "Zinedine Zidane", "Johan Cruyff", "Fr
   "Mia Hamm", "Nadine Angerer", "Birgit Prinz", "Alex Morgan", "Homare Sawa", "Camille Abily", "Julie Foudy", "Aya Miyama", "Lotta Schelin", "Caroline Seger",
   "Kelly Smith", "Steffi Jones", "Marinette Pichon", "Sissi (footballer)"];
 async function iconTitles() { const m = await canonicalTitles(ICONS); return new Set(m.values()); }
-const WC = [["Argentina", 1986], ["West Germany", 1990], ["Brazil", 1994], ["France", 1998], ["Brazil", 2002], ["Italy", 2006], ["Spain", 2010], ["Germany", 2014],
+const WC = [["West Germany", 1990], ["Brazil", 1994], ["France", 1998], ["Brazil", 2002], ["Italy", 2006], ["Spain", 2010], ["Germany", 2014],
   ["France", 2018], ["Argentina", 2022], ["Spain", 2026]];
-const EURO = [["Netherlands", 1988], ["Denmark", 1992], ["Germany", 1996], ["France", 2000], ["Greece", 2004], ["Spain", 2008], ["Spain", 2012], ["Portugal", 2016],
+const EURO = [["Denmark", 1992], ["Germany", 1996], ["France", 2000], ["Greece", 2004], ["Spain", 2008], ["Spain", 2012], ["Portugal", 2016],
   ["Italy", 2020], ["Spain", 2024]];
 const COPA = [["Brazil", 2019], ["Argentina", 2021], ["Argentina", 2024]];
 const nice = c => (c === "Netherlands" ? "the Netherlands" : c);
@@ -136,8 +136,6 @@ const SCORERS = ["Lionel Messi", "Cristiano Ronaldo", "Harry Kane", "Neymar", "K
 const NATION_TEAM = "?item wdt:P31/wdt:P279* wd:Q6979593 .";   /* a national association football team */
 
 const WIKI_FUN = {};
-for (const [a, b] of LEAGUE_PAIRS) WIKI_FUN[`league-${a}-${b}`] = { kind: "league", q: `Name a player who has played in both ${LEAGUES[a][0]} and ${LEAGUES[b][0]}`,
-  hint: "Men's top flights. Any era (the Premier League means 1992 onwards).", titles: () => intersect([LEAGUES[a][1], LEAGUES[b][1]]), post: FOOTBALLER_POST, min: 40, minKnown: 15 };
 for (const L of LETTERS) WIKI_FUN[`letter-pl-${L.toLowerCase()}`] = { kind: "letter", q: `Name a Premier League player whose surname starts with ${L}`,
   hint: `Anyone who has played in the Premier League (1992 onwards). Surname as it's usually written: “El Zhar” counts as Z.`,
   titles: async () => new Set((await category("Premier League players")).filter(m => !/^List of /.test(m.title) && initial(m) === L).map(m => m.title)), post: FOOTBALLER_POST, min: 20, minKnown: 10 };
@@ -155,8 +153,6 @@ for (const [page, club, label] of SEASONS) WIKI_FUN["season-" + page.split(" ")[
 for (const p of SCORERS) WIKI_FUN["scored-" + p.split(" ").pop().toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "")] = { kind: "scored", things: true,
   q: `Name a country ${p} has scored against`, hint: "His goals for his national team. Former countries count under their old name (West Germany, Serbia and Montenegro).",
   titles: async () => new Set(await intlGoalOpponents(p)), post: NATION_TEAM, min: 15, minKnown: 8, nameFromTitle: true };
-WIKI_FUN["college-usmnt"] = { kind: "college", q: "Name a USMNT player who played college soccer in the US", hint: "Men's senior national team players who played for a US college team first.",
-  titles: async () => { const c = await playedCollege(), u = await categoryTitles("United States men's international soccer players"); return new Set([...u].filter(t => c.has(t))); }, post: FOOTBALLER, min: 30, minKnown: 10 };
 WIKI_FUN["college-pl"] = { kind: "college", q: "Name a Premier League player who played US college soccer", hint: "Anyone who played for a US college team and later in the Premier League.",
   titles: async () => { const c = await playedCollege(), u = await categoryTitles("Premier League players"); return new Set([...u].filter(t => c.has(t))); }, post: FOOTBALLER, min: 12, minKnown: 6 };
 
@@ -173,11 +169,17 @@ const coverage = (key, i) => { const rs = ready(key).filter(r => r[2].includes("
 const qidSet = rows => new Set(rows.map(r => r[0]));
 const an = L => ("AEFHILMNORSX".includes(L) ? "an " : "a ") + L;
 const aClub = n => (/^[AEIOU]/.test(n) ? "an " : "a ") + n;
-const DECADES = [1970, 1980, 1990, 2000, 2010, 2020];
+const DECADES = [1990, 2000, 2010, 2020];
 const REF_FUN = {};
+/* earliest era (1990 at the earliest) that keeps the list within the cap: returns { qids, Y } or null */
+const born = () => (refdb() && refdb().born) || {};
+function pickEra(key, test, min, filter = () => true) {
+  for (const Y of ERAS) { const rs = ready(key).filter(r => filter(r) && test(r, Y, +born()[r[0]] || null)); if (rs.length <= CAP) return rs.length >= min ? { qids: qidSet(rs), Y } : null; }
+  return null;
+}
 for (const [name, id] of CLUBS) for (const L of ["Z", "Q", "X", "J", "K", "V", "W", "Y"]) REF_FUN[`letter-${id.toLowerCase()}-${L.toLowerCase()}`] = { kind: "letter",
-  q: `Name ${aClub(name)} player with ${an(L)} in their name`, hint: "Anywhere in the name as it's usually written. Men's first team, any era.",
-  qids: async () => qidSet(ready(id).filter(r => norm(r[1]).includes(L.toLowerCase()))), keep: r => norm(r.name).includes(L.toLowerCase()), post: FOOTBALLER_POST, min: 15, minKnown: 8 };
+  pick: async () => { const p = pickEra(id, activeSince, 15, r => norm(r[1]).includes(L.toLowerCase())); return p && { ...p, q: `Name ${aClub(name)} player with ${an(L)} in their name, since ${p.Y}`, hint: `Anywhere in the name as it's usually written. Played for the first team in ${p.Y} or later.` }; },
+  keep: r => norm(r.name).includes(L.toLowerCase()), post: FOOTBALLER_POST, min: 15, minKnown: 8 };
 for (const n of NATIONS) for (const d of DECADES) REF_FUN[`debut-${n.id.toLowerCase()}-${d}`] = { kind: "decade",
   q: `Name a player who made his ${n.label.replace(/^the /, "")} debut in the ${d}s`, hint: `First cap for the men's senior team between ${d} and ${d + 9}.`,
   qids: async () => coverage(n.id, 6) < 0.85 ? new Set() : qidSet(ready(n.id).filter(r => r[6] >= d && r[6] < d + 10)), post: FOOTBALLER_POST, min: 15, minKnown: 8 };
@@ -185,19 +187,35 @@ for (const [name, id] of CLUBS) for (const d of DECADES) REF_FUN[`joined-${id.to
   q: `Name a player who first played for ${name} in the ${d}s`, hint: `Their first spell at the club started between ${d} and ${d + 9}.`,
   qids: async () => coverage(id, 6) < 0.85 ? new Set() : qidSet(ready(id).filter(r => r[6] >= d && r[6] < d + 10)), post: FOOTBALLER_POST, min: 20, minKnown: 10 };
 const apps = r => Math.max(r[3] || 0, r[5] || 0);
+/* stat prompts count players whose first spell / debut was in 1990 or later */
+const statIdea = (key, label, col, n, min, minKnown, q, hint) => ({ kind: "stats",
+  pick: async () => { if (coverage(key, col) < 0.85) return null; const p = pickEra(key, startedSince, min, r => (col === 3 ? apps(r) : r[col] || 0) >= n); return p && { ...p, q: q(p.Y), hint: hint(p.Y) }; },
+  post: FOOTBALLER_POST, min, minKnown });
 for (const [name, id] of CLUBS) {
-  REF_FUN[`apps100-${id.toLowerCase()}`] = { kind: "stats", q: `Name a player with 100 or more appearances for ${name}`, hint: "League appearances as recorded on Wikipedia/Wikidata (Transfermarkt counts from 2012 when higher).",
-    qids: async () => coverage(id, 3) < 0.85 ? new Set() : qidSet(ready(id).filter(r => apps(r) >= 100)), post: FOOTBALLER_POST, min: 30, minKnown: 15 };
-  REF_FUN[`goals50-${id.toLowerCase()}`] = { kind: "stats", q: `Name a player who scored 50 or more league goals for ${name}`, hint: "League goals as recorded on Wikipedia/Wikidata.",
-    qids: async () => coverage(id, 4) < 0.85 ? new Set() : qidSet(ready(id).filter(r => (r[4] || 0) >= 50)), post: FOOTBALLER_POST, min: 12, minKnown: 8 };
+  REF_FUN[`apps100-${id.toLowerCase()}`] = statIdea(id, name, 3, 100, 20, 10, Y => `Name a player with 100 or more appearances for ${name} (joined ${Y} or later)`, () => "League appearances as recorded on Wikipedia/Wikidata (Transfermarkt counts from 2012 when higher).");
+  REF_FUN[`goals50-${id.toLowerCase()}`] = statIdea(id, name, 4, 50, 10, 6, Y => `Name a player who scored 50 or more league goals for ${name} (joined ${Y} or later)`, () => "League goals as recorded on Wikipedia/Wikidata.");
 }
 for (const n of NATIONS) {
   const c = n.label.replace(/^the /, "");
-  REF_FUN[`caps50-${n.id.toLowerCase()}`] = { kind: "stats", q: `Name a player with 50 or more caps for ${c}`, hint: "Men's senior internationals.",
-    qids: async () => coverage(n.id, 3) < 0.85 ? new Set() : qidSet(ready(n.id).filter(r => (r[3] || 0) >= 50)), post: FOOTBALLER_POST, min: 15, minKnown: 8 };
-  REF_FUN[`intlgoals20-${n.id.toLowerCase()}`] = { kind: "stats", q: `Name a player who scored 20 or more goals for ${c}`, hint: "Men's senior internationals.",
-    qids: async () => coverage(n.id, 4) < 0.85 ? new Set() : qidSet(ready(n.id).filter(r => (r[4] || 0) >= 20)), post: FOOTBALLER_POST, min: 10, minKnown: 6 };
+  REF_FUN[`caps50-${n.id.toLowerCase()}`] = statIdea(n.id, c, 3, 50, 12, 8, Y => `Name a player with 50 or more caps for ${c} (debut ${Y} or later)`, () => "Men's senior internationals.");
+  REF_FUN[`intlgoals20-${n.id.toLowerCase()}`] = statIdea(n.id, c, 4, 20, 8, 6, Y => `Name a player who scored 20 or more goals for ${c} (debut ${Y} or later)`, () => "Men's senior internationals.");
 }
+/* two leagues: Transfermarkt's league games, complete from about 2012 */
+const TM_LEAGUE = { pl: ["GB1", "the Premier League"], laliga: ["ES1", "La Liga"], seriea: ["IT1", "Serie A"], bundesliga: ["L1", "the Bundesliga"], ligue1: ["FR1", "Ligue 1"],
+  mls: ["MLS1", "MLS"], eredivisie: ["NL1", "the Eredivisie"], primeira: ["PO1", "Portugal's Primeira Liga"] };
+for (const [a, b] of LEAGUE_PAIRS) REF_FUN[`league-${a}-${b}`] = { kind: "league",
+  pick: async () => {
+    const L = (refdb() && refdb().leagues) || {}, A = L[TM_LEAGUE[a][0]], B = L[TM_LEAGUE[b][0]];
+    if (!A || !B) return null;
+    for (const Y of [2012, 2016, 2020]) {
+      const q = Object.keys(A.players).filter(x => B.players[x] && +A.players[x][2] >= Y && +B.players[x][2] >= Y);
+      if (q.length <= CAP) return q.length >= 25 ? { qids: new Set(q), Y, q: `Name a player who has played in both ${TM_LEAGUE[a][1]} and ${TM_LEAGUE[b][1]} since ${Y}`, hint: `League games in both, ${Y} or later (not necessarily in the same season).` } : null;
+    }
+    return null;
+  }, post: FOOTBALLER_POST, min: 25, minKnown: 12 };
+REF_FUN["college-usmnt"] = { kind: "college",
+  pick: async () => { const col = new Set([...(await playedCollege())].map(t => t.replace(/\s*\(.*\)$/, ""))); const p = pickEra("Q30", startedSince, 25, r => col.has(r[1])); return p && { ...p, q: `Name a USMNT player (debut ${p.Y} or later) who played college soccer in the US`, hint: "Men's senior national team players who played for a US college team first." }; },
+  post: FOOTBALLER_POST, min: 25, minKnown: 10 };
 const STARS = ["Lionel Messi", "Cristiano Ronaldo", "Harry Kane", "Erling Haaland", "Kylian Mbappé", "Mohamed Salah", "Robert Lewandowski", "Karim Benzema",
   "Neymar", "Son Heung-min", "Antoine Griezmann", "Luis Suárez", "Sergio Agüero", "Zlatan Ibrahimović", "Romelu Lukaku", "Kevin De Bruyne", "Vinícius Júnior",
   "Bukayo Saka", "Jamie Vardy", "Olivier Giroud"];
@@ -219,37 +237,58 @@ const HONOUREES = ["Lionel Messi", "Cristiano Ronaldo", "Neymar", "Luka Modrić"
   "Kevin De Bruyne", "Zlatan Ibrahimović", "Andrés Iniesta", "Xavi", "Sergio Ramos", "Thomas Müller", "Manuel Neuer", "Kylian Mbappé", "Gianluigi Buffon",
   "Thierry Henry", "David Beckham", "Wayne Rooney", "Ronaldinho", "Zinedine Zidane", "Paolo Maldini", "Andrea Pirlo", "Philipp Lahm", "Iker Casillas",
   "Ryan Giggs", "Didier Drogba", "Frank Lampard", "Steven Gerrard", "Sergio Busquets", "Dani Alves", "Marcelo (footballer, born 1988)", "Pelé", "Diego Maradona"];
-for (const p of HONOUREES) REF_FUN[`honours-${slug(p.replace(/\s*\(.*\)$/, ""))}`] = { kind: "honours", things: true, q: `Name a trophy or individual award ${p.replace(/\s*\(.*\)$/, "")} has won`,
+const honoursFun = p => ({ kind: "honours", things: true, q: `Name a trophy or individual award ${p.replace(/\s*\(.*\)$/, "")} has won`,
   hint: "Club and international trophies, plus individual awards, as listed in the Honours section of his Wikipedia page.",
-  core: async () => { const t = await honours(p); return t.length ? HONOURS_CORE(t) : null; }, post: HONOURS_POST, min: 6, minKnown: 4 };
+  core: async () => { const t = await honours(p); return t.length ? HONOURS_CORE(t) : null; }, post: HONOURS_POST, min: 6, minKnown: 4 });
+for (const p of HONOUREES) REF_FUN[`honours-${slug(p.replace(/\s*\(.*\)$/, ""))}`] = honoursFun(p);
 REF_FUN["awards"] = { kind: "awards", things: true, q: "Name an individual award in men's professional football", hint: "Player, coach and goal awards, worldwide. Team trophies don't count.",
-  core: async () => titlesCore((await categoryTree("Association football trophies and awards", 2)).filter(x => !/World Cup Trophy|Conference|College|NCAA|High School|Under-?\d|U-?\d\d|Youth|Women|Ladies|Girls|Hall of Fame|\bAwards$|Féminin|Feminine/i.test(x))),
+  core: async () => titlesCore((await categoryTree("Association football trophies and awards", 1)).filter(x => !/World Cup Trophy|Conference|College|NCAA|High School|Under-?\d|U-?\d\d|Youth|Women|Ladies|Girls|Hall of Fame|\bAwards$|Féminin|Feminine/i.test(x))),
   post: "?item wdt:P31/wdt:P279* wd:Q618779 . FILTER NOT EXISTS { ?item wdt:P31/wdt:P279* wd:Q13406554 }", min: 30, minKnown: 15 };
+
+export function pairIdea(n1, n2) { const a = C[n1], b = C[n2]; if (!a || !b) throw new Error("unknown club: " + (a ? n2 : n1)); return { family: "pair", key: `pair:${a.id}|${b.id}`, make: async () => {
+    const [x, y] = [a, b].sort((m, n) => m.id.localeCompare(n.id));
+    return { id: `both-${x.id}-${y.id}`.toLowerCase(), ents: [a.id, b.id], q: `Name a player who has played for both ${a.label} and ${b.label}`, hint: "Men's first teams, any era. Loans count.", tpl: "two_clubs", params: { tpl: "two_clubs", a, b },
+      cond: `${has("P54", "wd:" + a.id, 1)}\n  ${has("P54", "wd:" + b.id, 2)}\n  ${IS_PLAYER}\n  ${NOT_WOMEN}`, apps: ["1", "2"], min: 8, minKnown: 6, cross: clubCats([a.id, b.id]), refdbTeams: [a.id, b.id],
+      era: { teams: [a.id, b.id], q: Y => `Name a player who has played for both ${a.label} and ${b.label} since ${Y}`, hint: Y => `Men's first teams, both spells in ${Y} or later. Loans count.` } };
+  } }; }
+export const CLUB_NAMES = CLUBS.map(c => c[0]);
+function refIdea(k, f) { return { family: "fun", kind: f.kind, key: "fun:" + k, make: async () => ({
+    id: "fun-" + k, ents: [], q: f.q, hint: f.hint, tpl: "fun", params: { tpl: "custom", fun: k }, people: !f.things,
+    min: f.min || 12, minKnown: f.minKnown || 8, keep: f.keep, clubNames: !!f.clubNames,
+    prepare: async spec => {
+      let core;
+      if (f.pick) { const p = await f.pick(); if (!p) return "no era from 1990 on gives between the minimum and " + CAP + " answers (or the data is too patchy)"; spec.q = p.q; spec.hint = p.hint; spec.params.era = p.Y; core = "VALUES ?item { " + [...p.qids].map(x => "wd:" + x).join(" ") + " }"; spec.source = p.qids.size; }
+      else if (f.qids) { const q = await f.qids(); if (q.size < (f.min || 12)) return `reference database has only ${q.size} (or its data for this team is too patchy)`; if (q.size > CAP) return `${q.size} answers, over the ${CAP} cap`; core = "VALUES ?item { " + [...q].map(x => "wd:" + x).join(" ") + " }"; spec.source = q.size; }
+      else { core = await f.core(); if (!core) return "no source list"; }
+      spec.cond = spec.params.cond = "__CORE__" + core + "__POST__" + (f.post || "");
+      return null;
+    } }) }; }
+export const honoursIdea = name => refIdea(`honours-${slug(name.replace(/\s*\(.*\)$/, ""))}`, honoursFun(name));
 
 /* ---------- the catalog ---------- */
 export function allIdeas() {
   const ideas = [];
   for (const [label, id] of CLUBS) { const a = { id, label }; ideas.push({ family: "club", key: "club:" + id, make: async () => ({
     id: "club-" + id.toLowerCase(), ents: [id], q: `Name a player who has played for ${label}`, hint: "Men's first team, any era. Loans count.", tpl: "club_players", params: { tpl: "club_players", a },
-    cond: `${has("P54", "wd:" + id, 1)}\n  ${IS_PLAYER}\n  ${NOT_WOMEN}`, apps: ["1"], min: 30, minKnown: 15, cross: clubCats([id]), refdbTeams: [id] }) }); }
+    cond: `${has("P54", "wd:" + id, 1)}\n  ${IS_PLAYER}\n  ${NOT_WOMEN}`, apps: ["1"], min: 30, minKnown: 15, cross: clubCats([id]), refdbTeams: [id],
+    era: { teams: [id], q: Y => `Name a player who has played for ${label} since ${Y}`, hint: Y => `Men's first team, ${Y} or later. Loans count.` } }) }); }
   for (const [label, id, m] of CLUBS) { if (!m) continue; const a = { id, label }; ideas.push({ family: "manager", key: "mgr:" + id, make: async () => ({
     id: "mgr-" + id.toLowerCase(), ents: [id], q: `Name someone who has managed ${label}`, hint: "Head coaches only, permanent or caretaker. Any era.", tpl: "managers", params: { tpl: "managers", a },
     cond: `__MANAGERS_${id}__`, min: 10, minKnown: 6 }) }); }
-  for (const [n1, n2] of PAIRS) { const a = C[n1], b = C[n2]; if (!a || !b) throw new Error("unknown club in PAIRS: " + (a ? n2 : n1)); ideas.push({ family: "pair", key: `pair:${a.id}|${b.id}`, make: async () => {
-    const [x, y] = [a, b].sort((m, n) => m.id.localeCompare(n.id));
-    return { id: `both-${x.id}-${y.id}`.toLowerCase(), ents: [a.id, b.id], q: `Name a player who has played for both ${a.label} and ${b.label}`, hint: "Men's first teams, any era. Loans count.", tpl: "two_clubs", params: { tpl: "two_clubs", a, b },
-      cond: `${has("P54", "wd:" + a.id, 1)}\n  ${has("P54", "wd:" + b.id, 2)}\n  ${IS_PLAYER}\n  ${NOT_WOMEN}`, apps: ["1", "2"], min: 8, minKnown: 6, cross: clubCats([a.id, b.id]), refdbTeams: [a.id, b.id] };
-  } }); }
+  for (const [n1, n2] of PAIRS) ideas.push(pairIdea(n1, n2));
   for (const [cid, label] of COUNTRIES) for (const pos of Object.keys(POSITIONS)) ideas.push({ family: "nation", key: `nat:${cid}:${pos}`, make: async () => ({
     id: `natpos-${cid}-${pos}`.toLowerCase(), ents: [cid], q: `Name a ${POSITIONS[pos]} who has played for ${label}`, hint: "Men's senior national team. Youth caps don't count.", tpl: "nation_position", params: { tpl: "nation_position", a: { id: cid, label }, pos },
     cond: `__SENIOR_NT_${cid}_1__\n  ${IS_PLAYER}\n  ${NOT_WOMEN}\n  __POS_${pos}__`, apps: ["1"], min: 20, minKnown: 8,
     refdbTeams: [cid], refdbAdd: false,   /* positions come from Wikidata, so only drop flagged answers */
+    era: { teams: [cid], q: Y => `Name a ${POSITIONS[pos]} who has played for ${label} since ${Y}`, hint: Y => `Men's senior national team, ${Y} or later. Youth caps don't count.` },
     cross: async () => ({ cats: [cid === "Q30" ? "United States men's international soccer players" : `${label.replace(/^the /, "")} men's international footballers`], extras: false }) }) });
-  for (const [id, phrase] of AWARDS) ideas.push({ family: "award", key: "award:" + id, make: async () => ({
-    id: "award-" + id.toLowerCase(), ents: [id], q: `Name a winner of ${phrase}`, hint: "Any year.", tpl: "award", params: { tpl: "award", a: { id, label: phrase } },
-    cond: has("P166", "wd:" + id, 1), min: 15, minKnown: 6 }) }); /* Wikidata misses winners on small award lists, so need 15+ */
-  for (const [id, phrase] of TROPHIES) { const cond = `?ed wdt:P3450 wd:${id} ; wdt:P1346 ?item . ?item wdt:P31/wdt:P279* wd:Q476028 .`; ideas.push({ family: "trophy", key: "trophy:" + id, make: async () => ({
-    id: "won-" + id.toLowerCase(), ents: [id], q: `Name a club that has won ${phrase}`, hint: "Every edition. Clubs, past or present.", tpl: "custom", params: { tpl: "custom", cond },
+  /* award winners since 1990 (the year on the award statement; undated ones count if born 1960 or later) */
+  for (const [id, phrase] of AWARDS) { const cond = `?item p:P166 ?aw . ?aw ps:P166 wd:${id} . OPTIONAL { ?aw pq:P585 ?when } FILTER(!BOUND(?when) || YEAR(?when) >= 1990)`; ideas.push({ family: "award", key: "award:" + id, make: async () => ({
+    id: "award-" + id.toLowerCase(), ents: [id], q: `Name a winner of ${phrase} since 1990`, hint: "1990 or later.", tpl: "award", params: { tpl: "award", a: { id, label: phrase }, cond, era: 1990 },
+    cond, min: 10, minKnown: 6, keep: r => r.born == null || r.born >= 1960 }) }); }
+  for (const [id, phrase] of TROPHIES) { const cond = `?ed wdt:P3450 wd:${id} ; wdt:P1346 ?item . ?item wdt:P31/wdt:P279* wd:Q476028 .
+  OPTIONAL { ?ed wdt:P585 ?d1 } OPTIONAL { ?ed wdt:P580 ?d2 } FILTER(YEAR(COALESCE(?d1, ?d2)) >= 1990)`; ideas.push({ family: "trophy", key: "trophy:" + id, make: async () => ({
+    id: "won-" + id.toLowerCase(), ents: [id], q: `Name a club that has won ${phrase} since 1990`, hint: "Every edition from 1990 on.", tpl: "custom", params: { tpl: "custom", cond }, clubNames: true,
     cond, min: 8, minKnown: 5, people: false,
     /* only use a trophy if Wikidata knows the winner of nearly every edition, so no real winner is missing */
     precheck: async () => {
@@ -260,7 +299,8 @@ export function allIdeas() {
   /* fun prompts are saved with their full query, so the Studio's "Rebuild answers" works even for ideas it doesn't list */
   for (const [k, f] of Object.entries(FUN)) { const cond = "__CORE__" + f.core + "__POST__" + (f.post || ""); ideas.push({ family: "fun", kind: f.kind, key: "fun:" + k, make: async () => ({
     id: "fun-" + k, ents: [], q: f.q, hint: f.hint, tpl: "fun", params: { tpl: "custom", cond, fun: k },
-    cond, min: f.min || 12, minKnown: f.minKnown || 8, people: !f.things }) }); }
+    cond, min: f.min || 12, minKnown: f.minKnown || 8, people: !f.things,
+    era: f.bornQ ? { born: [1970, 1980, 1990], q: f.bornQ, hint: () => f.hint } : null, aiBase: f.aiBase, aiBasePost: f.post }) }); }
   /* Wikipedia-list ideas: the list is fetched at build time, then stored as a normal query */
   for (const [k, f] of Object.entries(WIKI_FUN)) ideas.push({ family: "fun", kind: f.kind, key: "fun:" + k, make: async () => ({
     id: "fun-" + k, ents: [], q: f.q, hint: f.hint, tpl: "fun", params: { tpl: "custom", fun: k }, people: !f.things,
@@ -272,16 +312,7 @@ export function allIdeas() {
       spec.source = titles.size;
       return null;
     } }) });
-  for (const [k, f] of Object.entries(REF_FUN)) ideas.push({ family: "fun", kind: f.kind, key: "fun:" + k, make: async () => ({
-    id: "fun-" + k, ents: [], q: f.q, hint: f.hint, tpl: "fun", params: { tpl: "custom", fun: k }, people: !f.things,
-    min: f.min || 12, minKnown: f.minKnown || 8, keep: f.keep, clubNames: !!f.clubNames,
-    prepare: async spec => {
-      let core;
-      if (f.qids) { const q = await f.qids(); if (q.size < (f.min || 12)) return `reference database has only ${q.size} (or its data for this team is too patchy)`; core = "VALUES ?item { " + [...q].map(x => "wd:" + x).join(" ") + " }"; spec.source = q.size; }
-      else { core = await f.core(); if (!core) return "no source list"; }
-      spec.cond = spec.params.cond = "__CORE__" + core + "__POST__" + (f.post || "");
-      return null;
-    } }) });
+  for (const [k, f] of Object.entries(REF_FUN)) ideas.push(refIdea(k, f));
   return ideas;
 }
 export const FUN_KINDS = Object.fromEntries([...Object.entries(FUN), ...Object.entries(WIKI_FUN), ...Object.entries(REF_FUN)].map(([k, f]) => ["fun-" + k, f.kind]));

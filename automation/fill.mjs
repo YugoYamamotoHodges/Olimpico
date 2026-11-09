@@ -11,9 +11,11 @@
    Env: SUPABASE_SECRET_KEY (required unless DRY_RUN), MODE=plan|night, DRY_RUN=1, DAYS_AHEAD=7, AUTO_APPROVE=true */
 import { readFileSync, writeFileSync, appendFileSync, existsSync, mkdirSync } from "node:fs";
 import { createClient } from "@supabase/supabase-js";
-import { buildRows, difficulty, toDbRow, pickOlimpico, BLOCKED, crossCheck, titleNames, reconcile, refdbTeam, llmRecall, clubNames } from "./engine.mjs";
-import { allIdeas } from "./catalog.mjs";
-import { maint } from "./maint.mjs";
+import { toDbRow, pickOlimpico, BLOCKED } from "./engine.mjs";
+import { buildIdea } from "./buildidea.mjs";
+import { allIdeas, pairIdea, honoursIdea, CLUB_NAMES } from "./catalog.mjs";
+import { ideas as aiIdeas, available as aiAvailable, spent as aiSpent } from "./ai.mjs";
+import { maint, rework } from "./maint.mjs";
 import { describe, fillDay, addDays, etToday, ENT_GAP } from "./plan.mjs";
 
 const SB_URL = process.env.SUPABASE_URL || "https://qoizyuoqcjldpcxpkzdg.supabase.co";
@@ -39,7 +41,7 @@ const say = s => { console.log(s); out.push(s); };
 async function loadAll() {
   const all = [];
   for (let from = 0; ; from += 1000) {
-    const { data, error } = await sb.from("prompts").select("id,status,template,params,day,slot,plan:meta->plan,auto:meta->auto").range(from, from + 999);
+    const { data, error } = await sb.from("prompts").select("id,q,status,template,params,day,slot,plan:meta->plan,auto:meta->auto").range(from, from + 999);
     if (error) throw new Error("Supabase: " + error.message);
     all.push(...data); if (data.length < 1000) break;
   }
@@ -91,6 +93,7 @@ async function approvePlanned(from, to, title) {
 async function main() {
   say(`Olímpico autopilot · ${MODE}${AUTO_APPROVE ? " · schedules directly" : " · drafts for review"}${DRY ? " · DRY RUN (nothing saved)" : ""} · today ${today} (Eastern)`);
   if (MODE === "calibrate") { await import("./calibrate.mjs"); return; }
+  if (MODE === "rework") { await rework(sb, { DRY, say }); if (SUMMARY) appendFileSync(SUMMARY, out.join("\n") + "\n"); return; }
   if (MODE === "maint") { await maint(sb, { DRY, say }); if (SUMMARY) appendFileSync(SUMMARY, out.join("\n") + "\n"); return; }
   const last0 = addDays(today, DAYS_AHEAD);
   /* 1. planned drafts → schedule (all of them when auto-approving; at night, tomorrow's leftovers otherwise) */
@@ -125,33 +128,31 @@ async function main() {
   for (const idea of ideas) if (!idea.dead && !existing.has(idea.spec.id)) (pool[idea.family] ||= []).push(idea);
   say(`Ideas available: ${Object.entries(pool).map(([f, l]) => `${f} ${l.length}`).join(", ")}${resolveFails ? ` (${resolveFails} couldn't be looked up)` : ""}`);
 
+  /* Claude as editor (morning run): picks favourites from a sample of the pool; they go first. New pairs / stars join the pool. */
+  if (aiAvailable() && MODE === "plan") {
+    const all = Object.values(pool).flat().filter(i => !i.dead && !i.reuse && i.spec);
+    const sample = all.sort(() => Math.random() - 0.5).slice(0, 160).map(i => ({ key: i.key, q: i.spec.q }));
+    const recent = rows.filter(r => r.status === "approved" && r.day && r.day >= addDays(today, -14) && r.q).map(r => r.q).slice(-30);
+    const pick = await aiIdeas(sample, recent, CLUB_NAMES);
+    if (pick) {
+      const byKey = new Map(all.map(i => [i.key, i]));
+      let n = 0; for (const k of pick.pick) { const i = byKey.get(k); if (i) { i.ai = true; n++; } }
+      const extra = [];
+      for (const [x, y] of pick.pairs) { try { extra.push(pairIdea(x, y)); } catch { /* not one of our clubs */ } }
+      for (const s of pick.stars) extra.push(honoursIdea(s));
+      for (const i of extra) { if (skip[i.key] || byKey.has(i.key)) continue; try { i.spec = await i.make(); i.ents = i.spec.ents; i.ai = true; if (!existing.has(i.spec.id)) (pool[i.family] ||= []).push(i); } catch { /* skip */ } }
+      say(`Claude picked ${n} ideas and suggested ${extra.length} new ones · AI spend this month $${aiSpent().usd.toFixed(2)}`);
+    }
+  }
+
   /* build = fetch the answers from Wikidata and check the prompt is fair */
   async function build(idea) {
     if (idea.reuse) return { ok: true, reuse: idea.reuse, spec: { ents: idea.ents }, diff: { known: 99 } };
     const s = idea.spec;
     try {
-      if (s.precheck) { const why = await s.precheck(); if (why) { skip[idea.key] = { until: addDays(today, 90), why }; return { ok: false, reason: why }; } }
-      const t0 = Date.now();
-      if (s.prepare) { const why = await s.prepare(s); if (why) { skip[idea.key] = { until: addDays(today, 30), why }; return { ok: false, reason: why }; } }
-      const answers = await buildRows(s.cond, s.apps || []);
-      if (s.nameFromTitle) titleNames(answers);
-      if (s.clubNames) clubNames(answers);
-      if (s.keep) { const n = answers.length; answers.splice(0, n, ...answers.filter(s.keep)); }
-      if (answers.length >= s.min) { const ai = await llmRecall(s.q, answers); if (ai.used) console.log(`  AI rarity ${s.id}: rated ${ai.rated} answers (${ai.model})`); else if (ai.error) console.log(`  AI rarity ${s.id} skipped: ${ai.error}`); }
-      const rk = s.refdbTeams && refdbTeam(s.refdbTeams[0]) ? await reconcile(answers, s.refdbTeams, { add: s.refdbAdd !== false }) : { used: false };
-      if (rk.used) console.log(`  reference database ${s.id}: dropped ${rk.dropped} flagged · added ${rk.added} · ${rk.both} confirmed by 2+ sources`);
-      else if (s.cross) {
-        try { const cr = await crossCheck(answers, ...(x => [x.cats, { extras: x.extras !== false }])(await s.cross()));
-          console.log(cr.checked ? `  cross-check ${s.id}: ${cr.both} on both · ${cr.wd} Wikidata only · ${cr.added} added from Wikipedia${cr.missed ? ` · ${cr.missed} Wikipedia names not matched` : ""}` : `  cross-check ${s.id} skipped: ${cr.why}`);
-        } catch (e) { console.log(`  cross-check ${s.id} failed: ${e.message}`); }
-      }
-      const diff = difficulty(answers);
-      const secs = ((Date.now() - t0) / 1000).toFixed(0);
-      const at = n => answers.filter(r => r.pv >= n).length;
-      console.log(`  built ${s.id}: ${answers.length} answers · well known @50k ${at(5e4)} @100k ${at(1e5)} @250k ${at(2.5e5)} · ${secs}s · top: ${diff.top5.join(", ")}`);
-      if (answers.length < s.min) { skip[idea.key] = { until: addDays(today, 60), why: `${answers.length} answers` }; return { ok: false, reason: `only ${answers.length} answers (${secs}s)` }; }
-      if (diff.known < s.minKnown) { skip[idea.key] = { until: addDays(today, 60), why: `${diff.known} well-known answers` }; return { ok: false, reason: `too obscure: ${diff.known} well-known of ${answers.length} (${secs}s)` }; }
-      return { ok: true, spec: s, answers, diff, secs };
+      const r = await buildIdea(s);
+      if (!r.ok) { if (r.skipDays) skip[idea.key] = { until: addDays(today, r.skipDays), why: r.reason }; return { ok: false, reason: r.reason }; }
+      return { ok: true, spec: s, answers: r.answers, diff: r.diff, secs: r.secs };
     } catch (e) { return { ok: false, reason: "error: " + e.message }; }
   }
 

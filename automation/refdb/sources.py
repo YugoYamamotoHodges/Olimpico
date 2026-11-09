@@ -202,3 +202,17 @@ def tm_clubs_to_items(tm_ids):
               OPTIONAL {{ ?a schema:about ?t ; schema:isPartOf <https://en.wikipedia.org/> ; schema:name ?title }} }}"""):
             out.setdefault(val(b, "tmv"), (qid(val(b, "t")), val(b, "title") or val(b, "label")))
     return out
+
+
+# ---------- tm: who played in which top league (Transfermarkt covers about 2012 onward completely) ----------
+TM_LEAGUES = {"GB1": "Premier League", "ES1": "La Liga", "IT1": "Serie A", "L1": "Bundesliga", "FR1": "Ligue 1", "NL1": "Eredivisie",
+              "PO1": "Primeira Liga", "MLS1": "MLS", "SC1": "Scottish Premiership", "TR1": "Süper Lig", "BE1": "Belgian Pro League"}
+
+
+def transfermarkt_leagues(con):
+    out = {}
+    for code, name in TM_LEAGUES.items():
+        rows = con.execute("SELECT player_id, count(*), min(date), max(date) FROM appearances WHERE competition_id = ? GROUP BY player_id", [code]).fetchall()
+        if rows:
+            out[code] = {"name": name, "players": {str(pid): [int(n), str(a)[:4], str(b)[:4]] for pid, n, a, b in rows}}
+    return out

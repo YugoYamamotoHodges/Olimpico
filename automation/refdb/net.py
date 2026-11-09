@@ -1,5 +1,5 @@
 """Polite HTTP helpers: one shared pace per host, retries with back-off, a clear User-Agent."""
-import json, time, urllib.parse, urllib.request, urllib.error
+import http.client, json, time, urllib.parse, urllib.request, urllib.error
 
 UA = "OlimpicoRefDB/1.0 (https://playolimpico.com; daily soccer trivia reference data)"
 _last = {}
@@ -31,7 +31,7 @@ def fetch(url, data=None, headers=None, tries=6, timeout=90):
             if e.code == 404:
                 return None
             raise
-        except (urllib.error.URLError, TimeoutError, ConnectionError):
+        except (urllib.error.URLError, TimeoutError, ConnectionError, http.client.HTTPException):   # incl. answers cut off mid-way
             if attempt == tries - 1:
                 raise
             time.sleep(3 * (attempt + 1))

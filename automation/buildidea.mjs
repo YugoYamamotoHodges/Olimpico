@@ -1,0 +1,77 @@
+/* Builds one prompt idea into a checked answer list. Shared by the autopilot (fill.mjs) and test runs.
+
+   data (Wikidata / Wikipedia / reference database) → names tidied → reference-database check → era (1990 at the earliest)
+   chosen so the list has at most CAP answers → Claude's review (wrong / missing answers) → Claude's share estimates → difficulty check.
+   Returns { ok, answers, diff } or { ok: false, reason, skipDays }. */
+import { buildRows, difficulty, crossCheck, titleNames, clubNames, reconcile, refdbTeam, eraFilter, CAP, ERAS, refdb, activeSince } from "./engine.mjs";
+import { review, recall, findItems } from "./ai.mjs";
+
+function chooseEra(rows, s) {
+  const e = s.era;
+  const options = e.born ? e.born : ERAS;
+  for (const Y of options) {
+    const f = e.born ? rows.filter(r => r.born != null && r.born >= Y) : eraFilter(rows, e.teams, Y);
+    if (f.length <= CAP) return f.length >= s.min ? { rows: f, Y } : { short: f.length, Y };
+  }
+  return null;
+}
+
+export async function buildIdea(s, log = console.log) {
+  const t0 = Date.now();
+  if (s.precheck) { const why = await s.precheck(); if (why) return { ok: false, reason: why, skipDays: 90 }; }
+  if (s.prepare) { const why = await s.prepare(s); if (why) return { ok: false, reason: why, skipDays: 30 }; }
+  let answers = await buildRows(s.cond, s.apps || []);
+  if (s.nameFromTitle) titleNames(answers);
+  if (s.clubNames) clubNames(answers);
+  if (s.keep) answers = answers.filter(s.keep);
+
+  const rk = s.refdbTeams && refdbTeam(s.refdbTeams[0]) ? await reconcile(answers, s.refdbTeams, { add: s.refdbAdd !== false }) : { used: false };
+  if (rk.used) log(`  reference database ${s.id}: dropped ${rk.dropped} flagged · added ${rk.added} · ${rk.both} confirmed by 2+ sources`);
+  else if (s.cross) {
+    try { const x = await s.cross(); const cr = await crossCheck(answers, x.cats, { extras: x.extras !== false }); if (cr.checked) log(`  cross-check ${s.id}: ${cr.both} on both · ${cr.wd} Wikidata only · ${cr.added} added`); }
+    catch (e) { log(`  cross-check ${s.id} failed: ${e.message}`); }
+  }
+
+  /* era and cap */
+  if (s.era) {
+    const pick = chooseEra(answers, s);
+    if (!pick) return { ok: false, reason: `over ${CAP} answers even in the latest era (${answers.length} in all)`, skipDays: 120 };
+    if (pick.short != null) return { ok: false, reason: `only ${pick.short} answers from ${pick.Y} on`, skipDays: 60 };
+    answers = pick.rows; s.q = s.era.q(pick.Y); s.hint = s.era.hint(pick.Y); s.params = { ...s.params, era: pick.Y };
+  } else if (answers.length > CAP) return { ok: false, reason: `${answers.length} answers, over the ${CAP} cap`, skipDays: 120 };
+  if (answers.length < s.min) return { ok: false, reason: `only ${answers.length} answers`, skipDays: 60 };
+
+  /* Claude's review: drop answers it's sure are wrong (unless two sources back them), add well-known missing ones that check out */
+  const rv = await review(s.q, s.hint, answers);
+  if (rv) {
+    const drop = new Set(rv.wrong.filter(r => r.c !== "both" && !r.star));
+    if (drop.size) answers = answers.filter(r => !drop.has(r));
+    let added = [];
+    const have = new Set(answers.map(r => r.qid));
+    const ids = (await findItems(rv.missing)).filter(q => !have.has(q));
+    if (ids.length) {
+      /* the same query, limited to the suggested items: they only count if they meet every condition the others met */
+      /* relationships Wikidata often lacks (father, brother) are checked against the looser base conditions instead */
+      const core = s.aiBase ? [s.aiBase, s.aiBasePost || ""] : s.cond.startsWith("__CORE__") ? s.cond.slice(8).split("__POST__") : [s.cond, ""];
+      let extra = await buildRows(`__CORE__VALUES ?item { ${ids.map(q => "wd:" + q).join(" ")} }\n  ${core[0]}__POST__${core[1] || ""}`, s.apps || []).catch(() => []);
+      if (s.refdbTeams && refdb()) {   /* team prompts: the reference database must agree they played there (in the era) */
+        const Y = s.params.era || 0;
+        extra = extra.filter(r => s.refdbTeams.every(k => (refdb().teams[k] || []).some(m => m[0] === r.qid && m[8] && (!Y || activeSince(m, Y, r.born)))));
+      }
+      if (s.era && s.era.born) extra = extra.filter(r => r.born != null && r.born >= s.params.era);
+      if (s.keep) extra = extra.filter(s.keep);
+      for (const r of extra) { r.c = "ai"; answers.push(r); }
+      added = extra.map(r => r.name);
+    }
+    log(`  AI review ${s.id}: removed ${drop.size}${drop.size ? ` (${[...drop].slice(0, 5).map(r => r.name).join(", ")})` : ""} · suggested ${rv.missing.length} missing · added ${added.length}${added.length ? ` (${added.slice(0, 6).join(", ")})` : ""}`);
+  }
+  const rc = await recall(s.q, answers);
+  if (rc.used) log(`  AI rarity ${s.id}: rated ${rc.rated} answers`);
+
+  const diff = difficulty(answers);
+  const secs = ((Date.now() - t0) / 1000).toFixed(0);
+  log(`  built ${s.id}: ${answers.length} answers · well known ${diff.known} · ${secs}s · top: ${diff.top5.join(", ")}`);
+  if (answers.length < s.min) return { ok: false, reason: `only ${answers.length} answers (${secs}s)`, skipDays: 60 };
+  if (diff.known < s.minKnown) return { ok: false, reason: `too obscure: ${diff.known} well-known of ${answers.length} (${secs}s)`, skipDays: 60 };
+  return { ok: true, answers, diff, secs };
+}

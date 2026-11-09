@@ -76,3 +76,28 @@ export async function maint(sb, { DRY, say }) {
     say(`- ${row.day} ${row.q}: tiers ${before.join("/")} → ${after.join("/")}${repick}${dups ? ` · merged ${dups} same-name duplicates` : ""}${rec}`);
   }
 }
+
+/* Rework (Nov 2026): take unchecked autopilot prompts scheduled after tomorrow off the schedule when they break the new rules
+   (more than CAP answers, or a player prompt built before eras existed). The next planning run refills the days. */
+import { CAP } from "./engine.mjs";
+import { addDays } from "./plan.mjs";
+const ERA_FAMILIES = /^(club-|both-|natpos-|fun-(father|brother|tall|short|singer|league-|college-|letter-|debut-|joined-|apps100-|goals50-|caps50-|intlgoals20-)|award-|won-)/;
+export async function rework(sb, { DRY, say }) {
+  const after = addDays(etToday(), 1);
+  const { data, error } = await sb.from("prompts").select("id,q,day,slot,answers,params,meta").eq("status", "approved").gt("day", after).order("day");
+  if (error) throw new Error("Supabase: " + error.message);
+  say(`\n## Rework: ${data.length} prompts scheduled after ${after}${DRY ? " (dry run)" : ""}`);
+  let cut = 0;
+  for (const r of data) {
+    const auto = r.meta && r.meta.auto, reviewed = auto && auto.reviewed;
+    const big = r.answers.length > CAP, noEra = ERA_FAMILIES.test(r.id) && !(r.params && r.params.era);
+    if (!auto || reviewed || !(big || noEra)) continue;
+    cut++;
+    say(`- ${r.day} cut (${big ? r.answers.length + " answers" : "no era"}): ${r.q}`);
+    if (DRY) continue;
+    const meta = { ...r.meta, auto: { ...auto, reworked: new Date().toISOString() } }; delete meta.plan;
+    const { error: e } = await sb.from("prompts").update({ status: "cut", day: null, slot: null, meta, updated_at: new Date().toISOString() }).eq("id", r.id);
+    if (e) throw new Error(e.message);
+  }
+  say(`${cut} taken off; the next planning run refills those days.`);
+}

@@ -69,9 +69,10 @@ function displayClub(l) { return l.replace(/\s+(F\.C\.|A\.F\.C\.|FC|CF|AFC)$/, "
 function query(cond, apps = [], withPos = false) {
   const sel = apps.map(n => `(MAX(?apps${n}) AS ?a${n}) (SUM(IF(BOUND(?apps${n}), 0, 1)) AS ?u${n})`).join(" ") + (withPos ? ' (GROUP_CONCAT(DISTINCT ?posv; separator=" ") AS ?poss)' : "");
   const opt = apps.map(n => `OPTIONAL { ?st${n} pq:P1350 ?apps${n} }`).join("\n  ");
-  return `SELECT ?item ?label ?sl ?article (GROUP_CONCAT(DISTINCT ?alt; separator="|") AS ?alts) ${sel} WHERE {
+  return `SELECT ?item ?label ?sl ?article (GROUP_CONCAT(DISTINCT ?alt; separator="|") AS ?alts) (MIN(YEAR(?dob0)) AS ?born) ${sel} WHERE {
   ${cond}
   ${opt}
+  OPTIONAL { ?item wdt:P569 ?dob0 }
   ?item rdfs:label ?label . FILTER(LANG(?label) = "en")
   ?item wikibase:sitelinks ?sl .
   ?article schema:about ?item ; schema:isPartOf <https://en.wikipedia.org/> .
@@ -179,7 +180,7 @@ export async function buildRows(cond, apps = []) {
       appsShown = appsShown == null ? am : Math.min(appsShown, am ?? appsShown);
     }
     if (verified === null) continue;
-    rows.push({ name, qid, sl: +x.sl.value, article: x.article.value, alts: (x.alts ? x.alts.value.split("|") : []).map(cleanLabel), pv: null, v: apps.length ? verified : true, apps: appsShown });
+    rows.push({ name, qid, sl: +x.sl.value, article: x.article.value, alts: (x.alts ? x.alts.value.split("|") : []).map(cleanLabel), pv: null, v: apps.length ? verified : true, apps: appsShown, born: x.born ? +x.born.value : null });
   }
   if (rows.length) await fetchViews(rows);
   for (const r of rows) if (r.pv == null) r.pv = 30 * r.sl * r.sl;
@@ -380,49 +381,8 @@ export async function reconcile(rows, teamKeys, { add = true, post = `${IS_PLAYE
   return { used: true, dropped, added, both: rows.filter(r => r.c === "both").length };
 }
 
-/* ---------- AI check on rarity ----------
-   Page views and language counts can't tell that Lauren was an Invincible regular or that Tim Howard is the answer every
-   American gives for Everton. So Claude also estimates, for the best-known answers, what share of players would give each one;
-   the estimate (r.l, in %) is blended into the rarity score with a weight fitted to real answers (calibrate.mjs).
-   Needs the ANTHROPIC_API_KEY secret; without it everything works as before. */
-const LLM_MODEL = process.env.OLIMPICO_LLM_MODEL || "claude-sonnet-5-5";
-export const LLM_FLOOR = 0.05;   /* % given to answers Claude wasn't asked about (outside the top candidates) or scored as ~0 */
-export async function llmRecall(question, rows, { top = 150 } = {}) {
-  const key = process.env.ANTHROPIC_API_KEY;
-  if (!key || !rows.length) return { used: false };
-  const ranked = rows.slice().sort((a, b) => (b.sl || 0) - (a.sl || 0) || (b.pv || 0) - (a.pv || 0)).slice(0, top);
-  const list = ranked.map((r, i) => `${i + 1}. ${r.name}`).join("\n");
-  const prompt = `Olímpico is a daily soccer trivia game. Players see a prompt and type ONE answer; rare correct answers score more.
-Players are mostly casual-to-keen fans aged 16-35, many in the US, plenty following the Premier League, La Liga and the USMNT.
-
-Prompt: "${question}"
-
-Below are correct answers (not in any meaningful order). For each, estimate the percentage of players who would give it as their answer.
-Think about how people actually answer: the first famous name that comes to mind, current stars, club legends fans of that club know,
-and how strongly the person is tied to this specific prompt (a famous player who barely played for the club is a less likely answer than a club legend).
-Also count the share for answers not on this list as part of the 100%.
-
-${list}
-
-Reply with only a JSON object mapping each number to a percentage, e.g. {"1": 22.5, "2": 0.4, ...}. Use decimals for rare answers; the values plus the unlisted share should total about 100.`;
-  for (let attempt = 0; attempt < 3; attempt++) {
-    try {
-      const res = await fetch("https://api.anthropic.com/v1/messages", { method: "POST", signal: AbortSignal.timeout(180000),
-        headers: { "x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json" },
-        body: JSON.stringify({ model: LLM_MODEL, max_tokens: 6000, messages: [{ role: "user", content: prompt }] }) });
-      if (res.status === 429 || res.status >= 500) { await sleep(10000 * (attempt + 1)); continue; }
-      const j = await res.json();
-      if (!res.ok) throw new Error(j.error ? j.error.message : "HTTP " + res.status);
-      const text = (j.content || []).map(c => c.text || "").join("");
-      const obj = JSON.parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1));
-      let got = 0;
-      ranked.forEach((r, i) => { const v = +obj[String(i + 1)]; if (Number.isFinite(v) && v >= 0) { r.l = Math.max(LLM_FLOOR, Math.min(100, v)); got++; } });
-      for (const r of rows) if (r.l == null) r.l = LLM_FLOOR;
-      return { used: true, rated: got, model: LLM_MODEL };
-    } catch (e) { if (attempt === 2) return { used: false, error: e.message }; await sleep(5000); }
-  }
-  return { used: false, error: "busy" };
-}
+/* AI estimates (r.l, % of players expected to give the answer) come from ai.mjs; this floor stands in for answers it didn't rate */
+export const LLM_FLOOR = 0.05;
 
 /* clubs as people say them: Wikipedia's title without "FC"/"CF"/"A.F.C." ("Real Madrid Club de Fútbol" -> "Real Madrid") */
 export function clubNames(rows) {
@@ -431,4 +391,27 @@ export function clubNames(rows) {
     const t = tidy(titleOf(r.article) || r.name);
     if (t && t !== r.name) { r.al = [...new Set([r.name, ...r.al].filter(a => norm(a) !== norm(t)))].slice(0, 8); r.name = t; }
   }
+}
+
+
+/* ---------- eras and the answer cap ----------
+   Players' audience is roughly 16-40, so player prompts cover a recent era, chosen per prompt as the earliest of
+   ERAS that keeps the list at CAP answers or fewer (more than that is mostly noise and data errors). */
+export const CAP = 300;
+export const ERAS = [1990, 2000, 2010];
+/* is this reference-database membership in the era? [qid, name, sources, apps_wd, goals_wd, apps_tm, start, end, ready] */
+export function activeSince(m, Y, born) {
+  if (m[7] != null && m[7] >= Y) return true;           /* spell ended in or after Y */
+  if (m[6] != null && m[6] >= Y) return true;           /* or started in or after Y */
+  if (m[5]) return Y <= 2012;                           /* Transfermarkt saw him play for them (2012 on) */
+  if (m[6] != null && m[7] == null) return m[6] >= Y - 4;   /* open-ended spell: assume a few seasons */
+  if (m[6] == null && m[7] == null && born) return born >= Y - 18;
+  return false;
+}
+export function startedSince(m, Y) { return (m[6] != null && m[6] >= Y) || (m[6] == null && !!m[5] && Y <= 2012); }
+/* rows in the era for every team (two-club prompts need both spells in the era); people missing from the database: by birth year */
+export function eraFilter(rows, teamKeys, Y, test = activeSince) {
+  const db = refdb(); const born = (db && db.born) || {};
+  const maps = teamKeys.map(k => new Map(((db && db.teams[k]) || []).map(m => [m[0], m])));
+  return rows.filter(r => maps.every(mp => { const m = mp.get(r.qid); const b = r.born ?? (+born[r.qid] || null); return m ? test(m, Y, b) : (b != null && b >= Y - 18); }));
 }
