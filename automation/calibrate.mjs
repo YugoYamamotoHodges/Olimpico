@@ -62,11 +62,11 @@ for (const [g, data] of Object.entries(groups)) {
   if (data.length < 4) { lines.push("Not enough data yet; keeping the current weights."); continue; }
   const base = fit(data, [0, 1]), cvBase = cv(data, [0, 1]);
   lines.push(`views+languages: a=${base[0].toFixed(2)} b=${base[1].toFixed(2)} · held-out error ${cvBase.toFixed(1)}`);
-  out[g] = { a: +base[0].toFixed(3), b: +base[1].toFixed(3), w: 0 };
+  out[g] = { a: +base[0].toFixed(3), b: +base[1].toFixed(3), w: 0, a0: +base[0].toFixed(3), b0: +base[1].toFixed(3) };   /* a0/b0: for answer lists without AI estimates */
   if (withL.length >= 4) {
     const full = fit(withL, [0, 1, 2]), cvFull = cv(withL, [0, 1, 2]), cvB2 = cv(withL, [0, 1]);
     lines.push(`+ AI estimate:    a=${full[0].toFixed(2)} b=${full[1].toFixed(2)} w=${full[2].toFixed(2)} · held-out error ${cvFull.toFixed(1)} vs ${cvB2.toFixed(1)} without (same prompts)`);
-    if (cvFull < cvB2 - 1) { out[g] = { a: +full[0].toFixed(3), b: +full[1].toFixed(3), w: +full[2].toFixed(3) }; lines.push(`→ the AI estimate helps on unseen prompts: using it (${((1 - cvFull / cvB2) * 100).toFixed(1)}% better).`); }
+    if (cvFull < cvB2 - 1) { out[g] = { ...out[g], a: +full[0].toFixed(3), b: +full[1].toFixed(3), w: +full[2].toFixed(3) }; lines.push(`→ the AI estimate helps on unseen prompts: using it (${((1 - cvFull / cvB2) * 100).toFixed(1)}% better).`); }
     else lines.push("→ the AI estimate doesn't help on unseen prompts yet: not using it.");
   }
 }

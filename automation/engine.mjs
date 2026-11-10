@@ -213,8 +213,9 @@ try { const f = new URL("./rarity.json", import.meta.url); const j = JSON.parse(
 export function modelOf(m) { return typeof m === "number" ? { a: m, b: 0 } : m && m.a != null ? m : RARITY.people; }
 const TOP_SHARE = 0.12;
 export function tierRows(rows, model = RARITY.people) {
-  const { a: A, b: B, w: W = 0 } = modelOf(model);
-  const useL = W && rows.some(r => r.l != null);
+  const m = modelOf(model), useL = m.w && rows.some(r => r.l != null);
+  /* lists without AI estimates use the weights fitted without them (a0, b0) */
+  const A = useL || m.a0 == null ? m.a : m.a0, B = useL || m.b0 == null ? m.b : m.b0, W = m.w || 0;
   const z = rows.map(r => A * Math.log(Math.max(1, r.pv)) + B * Math.log((r.sl || 0) + 1) + (useL ? W * Math.log(Math.max(LLM_FLOOR, r.l ?? LLM_FLOOR)) : 0)), top = Math.max(...z);
   const shares = s => { const w = z.map(v => Math.exp(s * (v - top))), sum = w.reduce((x, y) => x + y, 0) || 1; return w.map(v => v / sum); };
   const cumTiers = sh => { const t = new Array(sh.length); let c = 0; for (const i of sh.map((_, i) => i).sort((i, j) => sh[j] - sh[i])) { t[i] = c < .5 ? 1 : c < .75 ? 2 : c < .9 ? 3 : 4; c += sh[i]; } return t; };
