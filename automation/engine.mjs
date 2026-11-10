@@ -216,7 +216,7 @@ export function tierRows(rows, model = RARITY.people) {
   const m = modelOf(model), useL = m.w && rows.some(r => r.l != null);
   /* lists without AI estimates use the weights fitted without them (a0, b0) */
   const A = useL || m.a0 == null ? m.a : m.a0, B = useL || m.b0 == null ? m.b : m.b0, W = m.w || 0;
-  const z = rows.map(r => A * Math.log(Math.max(1, r.pv)) + B * Math.log((r.sl || 0) + 1) + (useL ? W * Math.log(Math.max(LLM_FLOOR, r.l ?? LLM_FLOOR)) : 0)), top = Math.max(...z);
+  const z = rows.map(r => A * Math.log(Math.max(1, r.pv)) + B * Math.log((r.sl || 0) + 1) + (useL ? W * Math.log(Math.max(LLM_FLOOR, r.l ?? LLM_FLOOR)) : 0) + (r.assoc ? Math.log(r.assoc) : 0)), top = Math.max(...z);
   const shares = s => { const w = z.map(v => Math.exp(s * (v - top))), sum = w.reduce((x, y) => x + y, 0) || 1; return w.map(v => v / sum); };
   const cumTiers = sh => { const t = new Array(sh.length); let c = 0; for (const i of sh.map((_, i) => i).sort((i, j) => sh[j] - sh[i])) { t[i] = c < .5 ? 1 : c < .75 ? 2 : c < .9 ? 3 : 4; c += sh[i]; } return t; };
   const flat = shares(1);
@@ -254,13 +254,13 @@ export function toDbRow({ id, q, hint, template, params, rows, status = "draft",
   const model = people ? RARITY.people : RARITY.things;
   tierRows(rows, model);
   const answers = rows.map(r => [r.name, r.star ? 5 : r.tier, ...r.al]);
-  const meta = { model, rows: rows.map(r => ({ n: r.name, q: r.qid, pv: r.pv, sl: r.sl, t: r.manual ? r.tier : null, s: !!r.star, a: r.article, v: r.v !== false, ap: r.apps ?? null, c: r.c || null, l: r.l ?? null, f: r.aiFlag ? 1 : null })), ...extraMeta };
+  const meta = { model, rows: rows.map(r => ({ n: r.name, q: r.qid, pv: r.pv, sl: r.sl, t: r.manual ? r.tier : null, s: !!r.star, a: r.article, v: r.v !== false, ap: r.apps ?? null, c: r.c || null, l: r.l ?? null, f: r.aiFlag ? 1 : null, as: r.assoc ?? null })), ...extraMeta };
   return { id, q, hint, answers, template, params, meta, status, day, slot, updated_at: new Date().toISOString() };
 }
 /* rebuild in-memory rows from a stored database row (for picking a fallback Olímpico) */
 export function rowsFromDb(row) {
   const m = row.meta && row.meta.rows ? Object.fromEntries(row.meta.rows.map(x => [x.n, x])) : {};
-  return (row.answers || []).map(([n, t, ...al]) => { const x = m[n] || {}; return { name: n, qid: x.q || null, pv: x.pv ?? Math.pow(10, 5 - Math.min(4, t)), sl: x.sl ?? (x.pv == null ? 30 - 5 * Math.min(4, t) : 0), article: x.a || "", al, star: t === 5 || !!x.s, manual: x.t != null, tier: x.t != null ? x.t : (t === 5 ? 4 : t), v: x.v !== false, apps: x.ap ?? null, c: x.c || null, l: x.l ?? null, aiFlag: !!x.f }; });
+  return (row.answers || []).map(([n, t, ...al]) => { const x = m[n] || {}; return { name: n, qid: x.q || null, pv: x.pv ?? Math.pow(10, 5 - Math.min(4, t)), sl: x.sl ?? (x.pv == null ? 30 - 5 * Math.min(4, t) : 0), article: x.a || "", al, star: t === 5 || !!x.s, manual: x.t != null, tier: x.t != null ? x.t : (t === 5 ? 4 : t), v: x.v !== false, apps: x.ap ?? null, c: x.c || null, l: x.l ?? null, aiFlag: !!x.f, assoc: x.as ?? null }; });
 }
 
 /* Star one Olímpico on a stored database row (the Studio's top suggestion), unless one is already starred.
@@ -378,7 +378,15 @@ export async function reconcile(rows, teamKeys, { add = true, post = `${IS_PLAYE
   const count = new Map();
   for (const r of rows) for (const k of new Set([r.name, ...r.al].map(norm))) count.set(k, (count.get(k) || 0) + 1);
   for (const r of rows) r.al = r.al.filter(a => count.get(norm(a)) === 1);
-  for (const r of rows) { const srcs = ts.map(t => t.ready.get(r.qid)).filter(Boolean).map(x => x[2].split(",").length); r.c = srcs.length === ts.length && Math.min(...srcs) >= 2 ? "both" : "wd"; }
+  for (const r of rows) {
+    const ms = ts.map(t => t.ready.get(r.qid));
+    const srcs = ms.filter(Boolean).map(x => x[2].split(",").length); r.c = srcs.length === ts.length && Math.min(...srcs) >= 2 ? "both" : "wd";
+    /* appearances: the most any source records (Wikidata league games or Transfermarkt games since 2012); for two clubs, the smaller */
+    const ap = ms.map(m => (m ? Math.max(m[3] || 0, m[5] || 0) : 0));
+    if (ms.every(Boolean) && Math.min(...ap) > 0) { r.apps = Math.min(...ap); r.v = true; }
+    else if (ms.every(Boolean) && r.v === false) r.v = true;   /* confirmed by the database, count unknown */
+    r.assoc = assocFactor(r.apps);
+  }
   return { used: true, dropped, added, both: rows.filter(r => r.c === "both").length };
 }
 
@@ -416,3 +424,10 @@ export function eraFilter(rows, teamKeys, Y, test = activeSince) {
   const maps = teamKeys.map(k => new Map(((db && db.teams[k]) || []).map(m => [m[0], m])));
   return rows.filter(r => maps.every(mp => { const m = mp.get(r.qid); const b = r.born ?? (+born[r.qid] || null); return m ? test(m, Y, b) : (b != null && b >= Y - 18); }));
 }
+
+
+/* How tied an answer is to the club or country: players rarely name someone who played twice for them (Ivan Toney, 2 games for
+   Newcastle), however famous. Multiplies the estimated share: full at 60+ games, about a fifth at 2 games, unchanged if unknown.
+   Prior weight, to be refitted once more club prompts have been played (calibrate.mjs). */
+export const ASSOC = { full: 60, power: 0.5 };
+export function assocFactor(apps) { return apps > 0 ? Math.pow(Math.min(apps, ASSOC.full) / ASSOC.full, ASSOC.power) : null; }

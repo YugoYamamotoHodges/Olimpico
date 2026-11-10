@@ -15,6 +15,7 @@ import { toDbRow, pickOlimpico, BLOCKED } from "./engine.mjs";
 import { buildIdea } from "./buildidea.mjs";
 import { allIdeas, pairIdea, honoursIdea, CLUB_NAMES } from "./catalog.mjs";
 import { ideas as aiIdeas, available as aiAvailable, spent as aiSpent } from "./ai.mjs";
+import { writePrompts, recipeIdea } from "./recipes.mjs";
 import { maint, rework } from "./maint.mjs";
 import { describe, fillDay, addDays, etToday, ENT_GAP } from "./plan.mjs";
 
@@ -143,6 +144,11 @@ async function main() {
       for (const i of extra) { if (skip[i.key] || byKey.has(i.key)) continue; try { i.spec = await i.make(); i.ents = i.spec.ents; i.ai = true; if (!existing.has(i.spec.id)) (pool[i.family] ||= []).push(i); } catch { /* skip */ } }
       say(`Claude picked ${n} ideas and suggested ${extra.length} new ones · AI spend this month $${aiSpent().usd.toFixed(2)}`);
     }
+    /* Claude writes new prompts as data recipes; they go first in the fun pool (answers still come from the data) */
+    const written = await writePrompts(recent, 8);
+    let added = 0;
+    for (const r of written) { const i = recipeIdea(r); if (skip[i.key] || existing.has(i.key.replace(":", "-"))) continue; try { i.spec = await i.make(); i.ents = []; (pool.fun ||= []).push(i); added++; } catch { /* skip */ } }
+    if (written.length) say(`Claude wrote ${written.length} prompts (${added} new): ${written.map(r => "“" + r.q + "”").join(" · ")}`);
   }
 
   /* build = fetch the answers from Wikidata and check the prompt is fair */
@@ -178,7 +184,7 @@ async function main() {
       } else {
         const s = g.spec;
         const row = toDbRow({ id: s.id, q: s.q, hint: s.hint, template: s.tpl, params: s.params, rows: g.answers, people: s.people !== false,
-          extraMeta: { plan: { day, slot }, auto: { family: g.idea.family, kind: g.idea.kind || null, ents: s.ents, known: g.diff.known, total: g.diff.total, built: new Date().toISOString(), reviewed: false } } });
+          extraMeta: { plan: { day, slot }, auto: { family: g.idea.family, kind: g.idea.kind || null, ents: s.ents, known: g.diff.known, total: g.diff.total, rating: s.rating || null, byClaude: !!g.idea.recipe, built: new Date().toISOString(), reviewed: false } } });
         let star = "";
         if (AUTO_APPROVE) { star = pickOlimpico(row); row.status = "approved"; row.day = day; row.slot = slot; row.meta.auto.scheduled = new Date().toISOString(); }
         await write(row);

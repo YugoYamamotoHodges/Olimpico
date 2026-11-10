@@ -32,7 +32,7 @@ export function spent() { return spend(); }
 export const available = () => !!KEY();
 
 /* one call; returns the parsed JSON object, or null (no key, over budget, or error) */
-async function ask(model, prompt, maxOut, why, { raw = false } = {}) {
+export async function ask(model, prompt, maxOut, why, { raw = false } = {}) {
   if (!KEY()) return null;
   const [pi, po] = PRICE[model] || PRICE["claude-sonnet-5-5"];
   const worst = (prompt.length / 3.5 * pi + maxOut * po) / 1e6;
@@ -57,7 +57,7 @@ async function ask(model, prompt, maxOut, why, { raw = false } = {}) {
   return null;
 }
 
-const AUDIENCE = "Olímpico is a daily soccer trivia game: players see a prompt and type ONE answer; rare correct answers score more. Players are mostly 16-40, many in the US, mostly following the Premier League, La Liga, Serie A, the Bundesliga, MLS and the USMNT.";
+export const AUDIENCE = "Olímpico is a daily soccer trivia game: players see a prompt and type ONE answer; rare correct answers score more. Players are mostly 16-40, many in the US, mostly following the Premier League, La Liga, Serie A, the Bundesliga, MLS and the USMNT.";
 const listOf = rows => rows.map((r, i) => `${i + 1}. ${r.name}`).join("\n");
 
 /* 1. wrong / missing answers. Returns { wrong: [row], missing: [name] } or null */
@@ -72,11 +72,14 @@ ${listOf(rows)}
 Check the list for this exact prompt (including any year limit in it):
 - "wrong": numbers of answers you are certain do NOT fit the prompt (wrong person, wrong club, clearly outside the years). If in any doubt, leave it out.
 - "missing": up to 20 well-known correct answers that are NOT on the list, written as their usual English Wikipedia title. Only ones you're sure of.
+- "difficulty": 1-10 for a typical player (1 = almost everyone gets one, 5 = most fans get one after a think, 8 = most fans give up, 10 = impossible).
+- "fun": 1-10 (is it a satisfying, interesting prompt for these fans?).
 
 Don't explain or go through the list in writing: reply with ONLY this JSON object and nothing before or after it:
-{"wrong": [3, 17], "missing": ["Erling Haaland", "Timothy Weah"]}`, 1600, "review");
+{"wrong": [3, 17], "missing": ["Erling Haaland", "Timothy Weah"], "difficulty": 4, "fun": 7}`, 1600, "review");
   if (!j) return null;
-  return { wrong: (j.wrong || []).map(n => rows[+n - 1]).filter(Boolean), missing: (j.missing || []).filter(x => typeof x === "string" && x.length > 2).slice(0, 20) };
+  return { wrong: (j.wrong || []).map(n => rows[+n - 1]).filter(Boolean), missing: (j.missing || []).filter(x => typeof x === "string" && x.length > 2).slice(0, 20),
+    difficulty: Number.isFinite(+j.difficulty) ? +j.difficulty : null, fun: Number.isFinite(+j.fun) ? +j.fun : null };
 }
 
 /* 2. share estimates (r.l, %) for every answer */

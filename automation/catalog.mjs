@@ -252,6 +252,8 @@ export function pairIdea(n1, n2) { const a = C[n1], b = C[n2]; if (!a || !b) thr
       era: { teams: [a.id, b.id], q: Y => `Name a player who has played for both ${a.label} and ${b.label} since ${Y}`, hint: Y => `Men's first teams, both spells in ${Y} or later. Loans count.` } };
   } }; }
 export const CLUB_NAMES = CLUBS.map(c => c[0]);
+export const CLUB_LIST = CLUBS.map(([name, id]) => ({ name, id }));
+export const NATIONS_LIST = COUNTRIES.map(([id, label]) => ({ id, name: label.replace(/^the /, "") }));
 function refIdea(k, f) { return { family: "fun", kind: f.kind, key: "fun:" + k, make: async () => ({
     id: "fun-" + k, ents: [], q: f.q, hint: f.hint, tpl: "fun", params: { tpl: "custom", fun: k }, people: !f.things,
     min: f.min || 12, minKnown: f.minKnown || 8, keep: f.keep, clubNames: !!f.clubNames,
@@ -276,9 +278,11 @@ export function allIdeas() {
     id: "mgr-" + id.toLowerCase(), ents: [id], q: `Name someone who has managed ${label}`, hint: "Head coaches only, permanent or caretaker. Any era.", tpl: "managers", params: { tpl: "managers", a },
     cond: `__MANAGERS_${id}__`, min: 10, minKnown: 6 }) }); }
   for (const [n1, n2] of PAIRS) ideas.push(pairIdea(n1, n2));
-  for (const [cid, label] of COUNTRIES) for (const pos of Object.keys(POSITIONS)) ideas.push({ family: "nation", key: `nat:${cid}:${pos}`, make: async () => ({
+  /* position prompts only for national teams most players follow (Scotland midfielders were too hard for them) */
+  const POSITION_NATIONS = new Set(["Q21", "Q30", "Q155", "Q414", "Q142", "Q183", "Q29", "Q38", "Q55", "Q45", "Q96", "Q31"]);
+  for (const [cid, label] of COUNTRIES.filter(([cid]) => POSITION_NATIONS.has(cid))) for (const pos of Object.keys(POSITIONS)) ideas.push({ family: "nation", key: `nat:${cid}:${pos}`, make: async () => ({
     id: `natpos-${cid}-${pos}`.toLowerCase(), ents: [cid], q: `Name a ${POSITIONS[pos]} who has played for ${label}`, hint: "Men's senior national team. Youth caps don't count.", tpl: "nation_position", params: { tpl: "nation_position", a: { id: cid, label }, pos },
-    cond: `__SENIOR_NT_${cid}_1__\n  ${IS_PLAYER}\n  ${NOT_WOMEN}\n  __POS_${pos}__`, apps: ["1"], min: 20, minKnown: 8,
+    cond: `__SENIOR_NT_${cid}_1__\n  ${IS_PLAYER}\n  ${NOT_WOMEN}\n  __POS_${pos}__`, apps: ["1"], min: 20, minKnown: 8, minStars: 6,
     refdbTeams: [cid], refdbAdd: false,   /* positions come from Wikidata, so only drop flagged answers */
     era: { teams: [cid], q: Y => `Name a ${POSITIONS[pos]} who has played for ${label} since ${Y}`, hint: Y => `Men's senior national team, ${Y} or later. Youth caps don't count.` },
     cross: async () => ({ cats: [cid === "Q30" ? "United States men's international soccer players" : `${label.replace(/^the /, "")} men's international footballers`], extras: false }) }) });

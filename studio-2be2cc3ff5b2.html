@@ -372,7 +372,7 @@ async function buildRows(cond, usePv, apps = []) {
   } else b = await sparql(query(await resolveManagers(await resolveSenior(cond)), apps, !!posTok));
   if (posSet) b = b.filter(x => (x.poss ? x.poss.value : "").split(" ").some(u => posSet.has(u.split("/").pop())));
   let dropped = 0;
-  const seen = new Set(), rows = [];
+  const seen = new Set(); let rows = [];
   for (const x of b) {
     const qid = x.item.value.split("/").pop(); if (seen.has(qid)) continue; seen.add(qid);
     const name = cleanLabel(x.label.value);
@@ -390,6 +390,10 @@ async function buildRows(cond, usePv, apps = []) {
   if (apps.length) log(`  removed ${dropped} with 0 first-team appearances; ${rows.filter(r => !r.v).length} kept but marked ? (no appearance data)`);
   if (usePv && rows.length) await fetchViews(rows, (d, n) => log(`  page views ${d}/${n}`));
   for (const r of rows) if (r.pv == null) r.pv = 30 * r.sl * r.sl;
+  /* one answer per name: different people (or grounds) sharing a name become one answer, keeping the better-known one */
+  const keep = new Map();
+  for (const r of rows) { const k = norm(r.name), o = keep.get(k); if (!o) { keep.set(k, r); continue; } const [x, y] = (r.pv || 0) > (o.pv || 0) ? [r, o] : [o, r]; x.alts = [...new Set([...(x.alts || []), ...(y.alts || [])])]; keep.set(k, x); }
+  rows = [...keep.values()];
   buildAliases(rows);
   return rows;
 }
@@ -409,7 +413,9 @@ function buildAliases(rows) {
 }
 /* rarity: share ∝ views^a × (languages+1)^b, times the "spread" slider; tiers by cumulative share.
    Weights fitted to players' real answers (same as the autopilot's engine.mjs). People and things get different weights. */
-const RARITY = { people: { a: 0.35, b: 1.0 }, things: { a: 0.17, b: 1.8 } };
+/* keep in step with automation/rarity.json (w = weight of the AI estimate, stored per answer as l) */
+const RARITY = { people: { a: 0.264, b: 0.527, w: 0.353, a0: 0.437, b0: 0.886 }, things: { a: 0.098, b: 1.976, w: 0, a0: 0.098, b0: 1.976 } };   /* fitted 2026-11-09 */
+const LLM_FLOOR = 0.05;
 const THING_FUN = /^(club-|ground-|stadium-|scored-)/;
 function defaultModel(template, params, q = "") {
   const p = params || {};
@@ -420,8 +426,11 @@ function defaultModel(template, params, q = "") {
 }
 const TOP_SHARE = 0.12;
 function tierRows(rows, model, spread = 1) {
-  const { a, b } = model || RARITY.people, A = a * spread, B = b * spread;
-  const z = rows.map(r => A * Math.log(Math.max(1, r.pv)) + B * Math.log((r.sl || 0) + 1)), top = Math.max(...z, 0);
+  /* stored prompts keep the weights they were built with; ones from before the AI estimate get the current fitted ones */
+  const m0 = model || RARITY.people, m = m0.a0 == null && m0.w == null ? (m0.b > 1.5 ? RARITY.things : RARITY.people) : m0;
+  const useL = m.w && rows.some(r => r.l != null);
+  const A = (useL || m.a0 == null ? m.a : m.a0) * spread, B = (useL || m.b0 == null ? m.b : m.b0) * spread, W = (m.w || 0) * spread;
+  const z = rows.map(r => A * Math.log(Math.max(1, r.pv)) + B * Math.log((r.sl || 0) + 1) + (useL ? W * Math.log(Math.max(LLM_FLOOR, r.l ?? LLM_FLOOR)) : 0) + (r.assoc ? Math.log(r.assoc) * spread : 0)), top = Math.max(...z);
   const shares = s => { const w = z.map(v => Math.exp(s * (v - top))), sum = w.reduce((x, y) => x + y, 0) || 1; return w.map(v => v / sum); };
   const cumTiers = sh => { const t = new Array(sh.length); let c = 0; for (const i of sh.map((_, i) => i).sort((i, j) => sh[j] - sh[i])) { t[i] = c < .5 ? 1 : c < .75 ? 2 : c < .9 ? 3 : 4; c += sh[i]; } return t; };
   const flat = shares(1);
@@ -448,13 +457,13 @@ function makeDraft(id, q, hint, template, params, rows) {
 }
 function draftToRow(d, extra = {}) {
   const answers = d.rows.map(r => [r.name, r.star ? 5 : r.tier, ...r.al]);
-  const meta = { model: d.model, spread: d.spread, rows: d.rows.map(r => ({ n: r.name, q: r.qid, pv: r.pv, sl: r.sl, t: r.manual ? r.tier : null, s: !!r.star, a: r.article, v: r.v !== false, ap: r.apps ?? null, c: r.c || null })) };
+  const meta = { model: d.model, spread: d.spread, rows: d.rows.map(r => ({ n: r.name, q: r.qid, pv: r.pv, sl: r.sl, t: r.manual ? r.tier : null, s: !!r.star, a: r.article, v: r.v !== false, ap: r.apps ?? null, c: r.c || null, l: r.l ?? null, as: r.assoc ?? null })) };
   if (d.plan) meta.plan = d.plan; if (d.auto) meta.auto = d.auto; /* autopilot's planned day/slot and notes */
   return { id: d.id, q: d.q, hint: d.hint, answers, template: d.template, params: d.params, meta, status: d.status, updated_at: new Date().toISOString(), ...extra };
 }
 function rowToDraft(row) {
   const m = row.meta && row.meta.rows ? Object.fromEntries(row.meta.rows.map(x => [x.n, x])) : {};
-  const rows = (row.answers || []).map(([n, t, ...al]) => { const x = m[n] || {}; return { name: n, qid: x.q || null, pv: x.pv ?? null, sl: x.sl || 0, article: x.a || "", al, star: t === 5 || !!x.s, manual: x.t != null, tier: x.t != null ? x.t : (t === 5 ? 4 : t), v: x.v !== false, apps: x.ap ?? null, c: x.c || null }; });
+  const rows = (row.answers || []).map(([n, t, ...al]) => { const x = m[n] || {}; return { name: n, qid: x.q || null, pv: x.pv ?? null, sl: x.sl || 0, article: x.a || "", al, star: t === 5 || !!x.s, manual: x.t != null, tier: x.t != null ? x.t : (t === 5 ? 4 : t), v: x.v !== false, apps: x.ap ?? null, c: x.c || null, l: x.l ?? null, assoc: x.as ?? null }; });
   if (!(row.meta && row.meta.rows)) rows.forEach(r => { if (!r.star) r.manual = true; });
   const hasPv = rows.every(r => r.pv != null);
   if (!hasPv) rows.forEach(r => { if (r.pv == null) r.pv = Math.pow(10, 5 - Math.min(4, r.tier)); });
@@ -778,6 +787,7 @@ $("saveBtn").addEventListener("click", async () => {
 $("rebuildBtn").addEventListener("click", async () => {
   const d = editing, p = d.params || {};
   if (!p.tpl || p.tpl === "builtin") return setStatus("editStatus", "This prompt wasn't made from Wikidata, so it can't be rebuilt.", "err");
+  if (p.era || p.fun && /^(league-|letter-|debut-|joined-|apps100-|goals50-|caps50-|intlgoals20-|scoredclub-|college-)/.test(p.fun)) return setStatus("editStatus", "The autopilot built this one from the reference database with a year limit, which the Studio can't redo. Edit answers by hand, or Replace it.", "err");
   $("rebuildBtn").disabled = true; setStatus("editStatus", "Rebuilding from Wikidata… (page views can take a few minutes)");
   try {
     const spec = specFor(p.tpl, p.a, p.b, p.pos, p.cond);

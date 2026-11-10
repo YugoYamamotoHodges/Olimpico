@@ -43,10 +43,10 @@ export async function maint(sb, { DRY, say }) {
     if (teamKeys && teamKeys.every(k => k && refdbTeam(k)) && row.meta && row.meta.rows) {
       const rs = rowsFromDb(row);
       const r = await reconcile(rs, teamKeys, { add: row.template !== "nation_position" });
-      if (r.used && (r.dropped || r.added)) {
+      if (r.used) {   /* always rewrite: appearances and the "how tied to the club" factor come from the database too */
         const fresh = toDbRow({ id: row.id, q: row.q, hint: row.hint, template: row.template, params: row.params, rows: rs, people: true });
         row.answers = fresh.answers; row.meta.rows = fresh.meta.rows; row.meta.model = fresh.meta.model;
-        rec = ` · reference database: −${r.dropped} flagged, +${r.added} added`;
+        rec = ` · reference database: −${r.dropped} flagged, +${r.added} added, appearances filled`;
         if (!DRY) { const { error: e } = await sb.from("prompts").update({ answers: row.answers, meta: row.meta, updated_at: new Date().toISOString() }).eq("id", row.id); if (e) throw new Error(e.message); }
       }
     }

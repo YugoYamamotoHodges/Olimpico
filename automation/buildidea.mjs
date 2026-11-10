@@ -3,7 +3,7 @@
    data (Wikidata / Wikipedia / reference database) → names tidied → reference-database check → era (1990 at the earliest)
    chosen so the list has at most CAP answers → Claude's review (wrong / missing answers) → Claude's share estimates → difficulty check.
    Returns { ok, answers, diff } or { ok: false, reason, skipDays }. */
-import { buildRows, fetchViews, difficulty, crossCheck, titleNames, clubNames, reconcile, refdbTeam, eraFilter, CAP, ERAS, refdb, activeSince } from "./engine.mjs";
+import { assocFactor, buildRows, fetchViews, difficulty, crossCheck, titleNames, clubNames, reconcile, refdbTeam, eraFilter, CAP, ERAS, refdb, activeSince } from "./engine.mjs";
 import { review, recall, findItems } from "./ai.mjs";
 import { wikipediaSays, titleOf } from "./wiki.mjs";
 
@@ -26,6 +26,7 @@ export async function buildIdea(s, log = console.log) {
   if (s.nameFromTitle) titleNames(answers);
   if (s.clubNames) clubNames(answers);
   if (s.keep) answers = answers.filter(s.keep);
+  if (s.annotate) { s.annotate(answers); for (const r of answers) if (r.apps > 0) r.assoc = assocFactor(r.apps); }
 
   const rk = s.refdbTeams && refdbTeam(s.refdbTeams[0]) ? await reconcile(answers, s.refdbTeams, { add: s.refdbAdd !== false, views: false }) : { used: false };
   if (rk.used) log(`  reference database ${s.id}: dropped ${rk.dropped} flagged · added ${rk.added} · ${rk.both} confirmed by 2+ sources`);
@@ -46,6 +47,9 @@ export async function buildIdea(s, log = console.log) {
   if (answers.length < s.min) return { ok: false, reason: `only ${answers.length} answers`, skipDays: 60 };
   await fetchViews(answers.filter(r => r.pv == null));
   for (const r of answers) if (r.pv == null) r.pv = 30 * r.sl * r.sl;
+  /* playable: enough household names (250k+ English Wikipedia views a year) that most fans have a way in */
+  const stars = answers.filter(r => r.pv >= 250000).length;
+  if (stars < (s.minStars ?? 4)) return { ok: false, reason: `only ${stars} household-name answers (needs ${s.minStars ?? 4})`, skipDays: 90 };
 
   /* Claude's review: drop answers it's sure are wrong (unless two sources back them), add well-known missing ones that check out */
   const rv = await review(s.q, s.hint, answers);
@@ -74,7 +78,12 @@ export async function buildIdea(s, log = console.log) {
       for (const r of extra) { r.c = "ai"; answers.push(r); }
       added = extra.map(r => r.name);
     }
-    log(`  AI review ${s.id}: removed ${drop.size}${drop.size ? ` (${[...drop].slice(0, 5).map(r => r.name).join(", ")})` : ""} · suggested ${rv.missing.length} missing · added ${added.length}${added.length ? ` (${added.slice(0, 6).join(", ")})` : ""}`);
+    if (rv.difficulty != null && (rv.difficulty >= 8 || (rv.fun != null && rv.fun <= 3))) {
+      log(`  AI review ${s.id}: difficulty ${rv.difficulty}, fun ${rv.fun}: skipped as too hard or dull`);
+      return { ok: false, reason: `Claude: difficulty ${rv.difficulty}/10, fun ${rv.fun}/10`, skipDays: 120 };
+    }
+    s.rating = { difficulty: rv.difficulty, fun: rv.fun };
+    log(`  AI review ${s.id}: difficulty ${rv.difficulty} fun ${rv.fun} · removed ${drop.size}${drop.size ? ` (${[...drop].slice(0, 5).map(r => r.name).join(", ")})` : ""} · suggested ${rv.missing.length} missing · added ${added.length}${added.length ? ` (${added.slice(0, 6).join(", ")})` : ""}`);
   }
   const rc = await recall(s.q, answers);
   if (rc.used) log(`  AI rarity ${s.id}: rated ${rc.rated} answers`);
