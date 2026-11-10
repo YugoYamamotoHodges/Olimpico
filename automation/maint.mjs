@@ -3,7 +3,7 @@
       come off the schedule; the next autopilot run fills the gaps with new prompts.
    2. every other scheduled prompt with answer data gets its tiers redone with the fitted rarity model.
       Stars (Olímpico picks) and tiers you set by hand are kept. */
-import { rowsFromDb, tierRows, modelFor, pickOlimpico, norm, reconcile, refdbTeam, toDbRow } from "./engine.mjs";
+import { rowsFromDb, tierRows, modelFor, pickOlimpico, norm, reconcile, refdbTeam, toDbRow, eraFilter } from "./engine.mjs";
 import { etToday } from "./plan.mjs";
 export const RETIRED = /^fun-(politician|actor|cricketer|knight|bday-|born-)/;
 export async function maint(sb, { DRY, say }) {
@@ -43,6 +43,8 @@ export async function maint(sb, { DRY, say }) {
     if (teamKeys && teamKeys.every(k => k && refdbTeam(k)) && row.meta && row.meta.rows) {
       const rs = rowsFromDb(row);
       const r = await reconcile(rs, teamKeys, { add: row.template !== "nation_position" });
+      /* year-limited prompts: the database lists every era, so cut back to the prompt's era after adding */
+      if (row.params && row.params.era) { const keep = eraFilter(rs, teamKeys, row.params.era); rs.length = 0; rs.push(...keep); }
       if (r.used) {   /* always rewrite: appearances and the "how tied to the club" factor come from the database too */
         const fresh = toDbRow({ id: row.id, q: row.q, hint: row.hint, template: row.template, params: row.params, rows: rs, people: true });
         row.answers = fresh.answers; row.meta.rows = fresh.meta.rows; row.meta.model = fresh.meta.model;
