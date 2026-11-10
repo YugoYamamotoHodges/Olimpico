@@ -234,7 +234,7 @@ export function suggestions(rows) {
   /* when Wikipedia was checked too, only answers both sources agree on can be the Olímpico */
   const crossed = rows.some(r => r.c);
   /* the most findable of the rare answers: the most-read page within Scorpion (current players people still know) */
-  return rows.filter(r => r.auto === 4 && !r.star && r.v !== false && (!crossed || r.c === "both")).sort((a, b) => b.pv - a.pv).slice(0, 8);
+  return rows.filter(r => r.auto === 4 && !r.star && !r.aiFlag && r.c !== "ai" && r.v !== false && (!crossed || r.c === "both")).sort((a, b) => b.pv - a.pv).slice(0, 8);
 }
 
 /* ---------- difficulty ---------- */
@@ -253,13 +253,13 @@ export function toDbRow({ id, q, hint, template, params, rows, status = "draft",
   const model = people ? RARITY.people : RARITY.things;
   tierRows(rows, model);
   const answers = rows.map(r => [r.name, r.star ? 5 : r.tier, ...r.al]);
-  const meta = { model, rows: rows.map(r => ({ n: r.name, q: r.qid, pv: r.pv, sl: r.sl, t: r.manual ? r.tier : null, s: !!r.star, a: r.article, v: r.v !== false, ap: r.apps ?? null, c: r.c || null, l: r.l ?? null })), ...extraMeta };
+  const meta = { model, rows: rows.map(r => ({ n: r.name, q: r.qid, pv: r.pv, sl: r.sl, t: r.manual ? r.tier : null, s: !!r.star, a: r.article, v: r.v !== false, ap: r.apps ?? null, c: r.c || null, l: r.l ?? null, f: r.aiFlag ? 1 : null })), ...extraMeta };
   return { id, q, hint, answers, template, params, meta, status, day, slot, updated_at: new Date().toISOString() };
 }
 /* rebuild in-memory rows from a stored database row (for picking a fallback Olímpico) */
 export function rowsFromDb(row) {
   const m = row.meta && row.meta.rows ? Object.fromEntries(row.meta.rows.map(x => [x.n, x])) : {};
-  return (row.answers || []).map(([n, t, ...al]) => { const x = m[n] || {}; return { name: n, qid: x.q || null, pv: x.pv ?? Math.pow(10, 5 - Math.min(4, t)), sl: x.sl ?? (x.pv == null ? 30 - 5 * Math.min(4, t) : 0), article: x.a || "", al, star: t === 5 || !!x.s, manual: x.t != null, tier: x.t != null ? x.t : (t === 5 ? 4 : t), v: x.v !== false, apps: x.ap ?? null, c: x.c || null, l: x.l ?? null }; });
+  return (row.answers || []).map(([n, t, ...al]) => { const x = m[n] || {}; return { name: n, qid: x.q || null, pv: x.pv ?? Math.pow(10, 5 - Math.min(4, t)), sl: x.sl ?? (x.pv == null ? 30 - 5 * Math.min(4, t) : 0), article: x.a || "", al, star: t === 5 || !!x.s, manual: x.t != null, tier: x.t != null ? x.t : (t === 5 ? 4 : t), v: x.v !== false, apps: x.ap ?? null, c: x.c || null, l: x.l ?? null, aiFlag: !!x.f }; });
 }
 
 /* Star one Olímpico on a stored database row (the Studio's top suggestion), unless one is already starred.

@@ -186,3 +186,20 @@ export async function categoryTree(root, depth = 2, skip = /women|female|ladies|
   }
   return [...pages].filter(t => !skip.test(t));
 }
+
+/* second source for family facts Claude suggests: the player's Wikipedia article must say it ("his father, X, was a footballer") */
+const FAMILY_RX = {
+  father: /\b(his|whose) (late )?father\b[^.]{0,140}\b(footballer|played (professional(ly)?|for|as)|former (professional |international )?(player|striker|midfielder|defender|goalkeeper|forward))|\bson of (the )?(former )?[^.]{0,60}\b(footballer|international|striker|midfielder|defender|goalkeeper)/i,
+  brother: /\b(his|whose) (older |younger |twin |elder )?brothers?\b[^.]{0,140}\b(footballer|plays? (professional(ly)?|for|as)|played (professional(ly)?|for|as))|\bbrother of (the )?[^.]{0,60}\b(footballer|striker|midfielder|defender|goalkeeper)/i,
+};
+export async function wikipediaSays(titles, relation) {
+  const rx = FAMILY_RX[relation]; if (!rx) return new Set();
+  const ok = new Set();
+  for (let i = 0; i < titles.length; i += 20) {
+    const j = await wp(`action=query&prop=extracts&explaintext=1&exlimit=20&redirects=1&titles=${encodeURIComponent(titles.slice(i, i + 20).join("|"))}`);
+    const map = new Map();
+    for (const r of [...((j.query && j.query.normalized) || []), ...((j.query && j.query.redirects) || [])]) map.set(r.to, r.from);
+    for (const p of (j.query && j.query.pages) || []) if (p.extract && rx.test(p.extract)) { let t = p.title; ok.add(t); while (map.has(t)) { t = map.get(t); ok.add(t); } }
+  }
+  return ok;
+}

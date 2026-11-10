@@ -5,6 +5,7 @@
    Returns { ok, answers, diff } or { ok: false, reason, skipDays }. */
 import { buildRows, fetchViews, difficulty, crossCheck, titleNames, clubNames, reconcile, refdbTeam, eraFilter, CAP, ERAS, refdb, activeSince } from "./engine.mjs";
 import { review, recall, findItems } from "./ai.mjs";
+import { wikipediaSays, titleOf } from "./wiki.mjs";
 
 function chooseEra(rows, s) {
   const e = s.era;
@@ -49,7 +50,10 @@ export async function buildIdea(s, log = console.log) {
   /* Claude's review: drop answers it's sure are wrong (unless two sources back them), add well-known missing ones that check out */
   const rv = await review(s.q, s.hint, answers);
   if (rv) {
-    const drop = new Set(rv.wrong.filter(r => r.c !== "both" && !r.star));
+    /* Claude can be wrong too (it flagged Daley Blind, born 1990, as outside "born 1990 or later"): it only removes answers that
+       just one source backs in a team prompt */
+    const drop = new Set(rv.wrong.filter(r => r.c === "wd" && !r.star));
+    /* (its flags on other answers were too often wrong in testing, e.g. Ianis Hagi and Martin Ødegaard for "father was a pro", so they're ignored) */
     if (drop.size) answers = answers.filter(r => !drop.has(r));
     let added = [];
     const have = new Set(answers.map(r => r.qid));
@@ -65,6 +69,8 @@ export async function buildIdea(s, log = console.log) {
       }
       if (s.era && s.era.born) extra = extra.filter(r => r.born != null && r.born >= s.params.era);
       if (s.keep) extra = extra.filter(s.keep);
+      /* family facts need a second source: the player's own Wikipedia article has to say it */
+      if (s.aiVerify && extra.length) { const ok = await wikipediaSays(extra.map(r => titleOf(r.article)), s.aiVerify); extra = extra.filter(r => ok.has(titleOf(r.article))); }
       for (const r of extra) { r.c = "ai"; answers.push(r); }
       added = extra.map(r => r.name);
     }

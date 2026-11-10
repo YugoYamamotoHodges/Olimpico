@@ -16,6 +16,10 @@ export const MODELS = { review: process.env.OLIMPICO_REVIEW_MODEL || "claude-son
 /* USD per million tokens [input, output] (Anthropic's list prices, prompts under 100k tokens) */
 const PRICE = { "claude-haiku-5-5": [0.10, 0.50], "claude-sonnet-5-5": [2, 10], "claude-opus-5-5": [4, 20] };
 const BUDGET = +(process.env.LLM_BUDGET || 4.5);
+/* These newer models think before answering by default, and thinking is billed as output (and was eating the whole token
+   allowance). The answers here are judgment calls, not puzzles, so thinking is switched off or to its lowest setting. */
+const LIGHT = { "claude-haiku-5-5": { thinking: { type: "disabled" }, output_config: { effort: "low" } },
+  "claude-sonnet-5-5": { thinking: { type: "between_tools" }, output_config: { effort: "low" } } };
 const SPEND = process.env.LLM_SPEND_FILE || new URL("./state/llm-spend.json", import.meta.url).pathname;
 const month = () => new Date().toISOString().slice(0, 7);
 function spend() { try { const s = JSON.parse(fs.readFileSync(SPEND, "utf8")); return s.month === month() ? s : { month: month(), usd: 0, calls: 0 }; } catch { return { month: month(), usd: 0, calls: 0 }; } }
@@ -28,7 +32,7 @@ export function spent() { return spend(); }
 export const available = () => !!KEY();
 
 /* one call; returns the parsed JSON object, or null (no key, over budget, or error) */
-async function ask(model, prompt, maxOut, why) {
+async function ask(model, prompt, maxOut, why, { raw = false } = {}) {
   if (!KEY()) return null;
   const [pi, po] = PRICE[model] || PRICE["claude-sonnet-5-5"];
   const worst = (prompt.length / 3.5 * pi + maxOut * po) / 1e6;
@@ -37,14 +41,17 @@ async function ask(model, prompt, maxOut, why) {
     try {
       const res = await fetch("https://api.anthropic.com/v1/messages", { method: "POST", signal: AbortSignal.timeout(180000),
         headers: { "x-api-key": KEY(), "anthropic-version": "2023-06-01", "content-type": "application/json" },
-        body: JSON.stringify({ model, max_tokens: maxOut, messages: [{ role: "user", content: prompt }] }) });
+        body: JSON.stringify({ model, max_tokens: maxOut, ...LIGHT[model], messages: [{ role: "user", content: prompt }] }) });
       if (res.status === 429 || res.status >= 500) { await sleep(10000 * (attempt + 1)); continue; }
       const j = await res.json();
       if (!res.ok) throw new Error(j.error ? j.error.message : "HTTP " + res.status);
       if (j.usage) record(model, j.usage);
-      const text = (j.content || []).map(c => c.text || "").join("");
+      const text = (j.content || []).filter(c => c.type === "text").map(c => c.text || "").join("");
+      if (j.stop_reason === "max_tokens") console.log(`  AI ${why}: answer cut off at ${maxOut} tokens (using what arrived)`);
+      if (raw) return text;
       const a = text.indexOf("{"), b = text.lastIndexOf("}");
-      return JSON.parse(text.slice(a, b + 1));
+      if (a < 0 || b <= a) { console.log(`  AI ${why}: no JSON in the reply (${j.stop_reason}): ${text.slice(0, 120)}`); return null; }   /* paid for: don't retry */
+      try { return JSON.parse(text.slice(a, b + 1)); } catch (e) { console.log(`  AI ${why}: unreadable JSON: ${e.message}`); return null; }
     } catch (e) { if (attempt === 2) { console.log(`  AI ${why} failed: ${e.message}`); return null; } await sleep(4000); }
   }
   return null;
@@ -63,10 +70,11 @@ These are the accepted answers, built from Wikidata, Wikipedia and Transfermarkt
 ${listOf(rows)}
 
 Check the list for this exact prompt (including any year limit in it):
-- "wrong": numbers of answers you are confident do NOT fit the prompt (wrong person, wrong club, outside the years). Leave out anything you're unsure of.
+- "wrong": numbers of answers you are certain do NOT fit the prompt (wrong person, wrong club, clearly outside the years). If in any doubt, leave it out.
 - "missing": up to 20 well-known correct answers that are NOT on the list, written as their usual English Wikipedia title. Only ones you're sure of.
 
-Reply with only JSON: {"wrong": [3, 17], "missing": ["Erling Haaland", "Timothy Weah"]}`, 900, "review");
+Don't explain or go through the list in writing: reply with ONLY this JSON object and nothing before or after it:
+{"wrong": [3, 17], "missing": ["Erling Haaland", "Timothy Weah"]}`, 1600, "review");
   if (!j) return null;
   return { wrong: (j.wrong || []).map(n => rows[+n - 1]).filter(Boolean), missing: (j.missing || []).filter(x => typeof x === "string" && x.length > 2).slice(0, 20) };
 }
@@ -84,10 +92,12 @@ Very obscure answers get small decimals (0.05). Values should add up to about 10
 
 ${listOf(rows)}
 
-Reply with only a JSON object mapping each number to a percentage: {"1": 22.5, "2": 0.4, ...}`, Math.min(8000, 40 + rows.length * 9), "rarity");
+Reply with only the numbers and percentages, comma-separated on one line, no other text: 1:22.5,2:0.4,3:0.05,...`, Math.min(12000, 200 + rows.length * 12), "rarity", { raw: true });
   if (!j) return { used: false };
+  const got0 = new Map([...j.matchAll(/(\d+)\s*[:=]\s*(\d+(?:\.\d+)?)/g)].map(m => [+m[1], +m[2]]));
+  if (got0.size < rows.length / 2) { console.log(`  AI rarity: only ${got0.size} of ${rows.length} answers rated, not used`); rows.forEach(r => { r.l = null; }); return { used: false }; }
   let got = 0;
-  rows.forEach((r, i) => { const v = +j[String(i + 1)]; if (Number.isFinite(v) && v >= 0) { r.l = Math.max(LLM_FLOOR, Math.min(100, v)); got++; } else r.l = LLM_FLOOR; });
+  rows.forEach((r, i) => { const v = got0.get(i + 1); if (Number.isFinite(v) && v >= 0) { r.l = Math.max(LLM_FLOOR, Math.min(100, v)); got++; } else r.l = LLM_FLOOR; });
   return { used: true, rated: got, model: MODELS.recall };
 }
 
@@ -105,7 +115,7 @@ ${options.map(o => `${o.key}: ${o.q}`).join("\n")}
 2. "pairs": up to 4 pairs of clubs (from this list only: ${clubs.join(", ")}) with a famous link between them that would make a good "played for both" prompt.
 3. "stars": up to 4 famous players (English Wikipedia title) with a long, well-known list of trophies, for "name a trophy X has won".
 
-Reply with only JSON: {"pick": ["fun:...", "club:..."], "pairs": [["Arsenal", "Barcelona"]], "stars": ["Gareth Bale"]}`, 700, "ideas");
+Reply with ONLY this JSON object, no explanation: {"pick": ["fun:...", "club:..."], "pairs": [["Arsenal", "Barcelona"]], "stars": ["Gareth Bale"]}`, 1200, "ideas");
   return j ? { pick: (j.pick || []).filter(k => typeof k === "string"), pairs: (j.pairs || []).filter(p => Array.isArray(p) && p.length === 2), stars: (j.stars || []).filter(s => typeof s === "string").slice(0, 4) } : null;
 }
 
