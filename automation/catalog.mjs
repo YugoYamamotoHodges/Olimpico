@@ -112,7 +112,12 @@ const ICONS = ["Pelé", "Diego Maradona", "Zinedine Zidane", "Johan Cruyff", "Fr
   "Davor Šuker", "Fernando Torres", "Nemanja Vidić", "Ian Wright", "Xabi Alonso", "Cha Bum-kun", "Gianfranco Zola", "Ashley Cole", "Sol Campbell", "Hernán Crespo",
   "Michael Essien", "Gennaro Gattuso", "Luis Hernández (footballer, born 1968)", "Roy Keane", "Henrik Larsson", "Juan Sebastián Verón", "Gianluca Zambrotta",
   "Mia Hamm", "Nadine Angerer", "Birgit Prinz", "Alex Morgan", "Homare Sawa", "Camille Abily", "Julie Foudy", "Aya Miyama", "Lotta Schelin", "Caroline Seger",
-  "Kelly Smith", "Steffi Jones", "Marinette Pichon", "Sissi (footballer)"];
+  "Kelly Smith", "Steffi Jones", "Marinette Pichon", "Sissi (footballer)",
+  /* Icons in earlier editions (FIFA 18 onward) or added in FC 27: players count anyone who has had an Icon card */
+  "Hidetoshi Nakata", "Ronaldo (Brazilian footballer)", "Ronaldinho", "Peter Schmeichel", "Clarence Seedorf", "Michael Ballack", "Karl-Heinz Rummenigge",
+  "Jean-Pierre Papin", "Lúcio", "Maicon (footballer, born 1981)", "David Trezeguet", "Yaya Touré", "Park Ji-sung", "Jaap Stam", "Wesley Sneijder", "Bastian Schweinsteiger",
+  "Ryan Giggs", "Rafael Márquez", "Sergio Agüero", "Raphaël Varane", "Pepe (footballer, born 1983)", "Ellen White", "Formiga (footballer)", "Hege Riise", "Yūki Nagasato",
+  "Tobin Heath", "Christine Sinclair"];
 async function iconTitles() { const m = await canonicalTitles(ICONS); return new Set(m.values()); }
 const WC = [["West Germany", 1990], ["Brazil", 1994], ["France", 1998], ["Brazil", 2002], ["Italy", 2006], ["Spain", 2010], ["Germany", 2014],
   ["France", 2018], ["Argentina", 2022], ["Spain", 2026]];
@@ -139,9 +144,9 @@ const WIKI_FUN = {};
 for (const L of LETTERS) WIKI_FUN[`letter-pl-${L.toLowerCase()}`] = { kind: "letter", q: `Name a Premier League player whose surname starts with ${L}`,
   hint: `Anyone who has played in the Premier League (1992 onwards). Surname as it's usually written: “El Zhar” counts as Z.`,
   titles: async () => new Set((await category("Premier League players")).filter(m => !/^List of /.test(m.title) && initial(m) === L).map(m => m.title)), post: FOOTBALLER_POST, min: 20, minKnown: 10 };
-WIKI_FUN["icons"] = { kind: "icon", q: "Name a player who has an Icon card in EA Sports FC", hint: "Icons from FC 25, FC 26 or FC 27 Ultimate Team. Men and women.", titles: iconTitles, post: FOOTBALLER, min: 60, minKnown: 30 };
-for (const [k, lg] of [["pl", "pl"], ["laliga", "laliga"], ["seriea", "seriea"]]) WIKI_FUN[`icons-${k}`] = { kind: "icon", q: `Name an EA Sports FC Icon who played in ${LEAGUES[lg][0]}`,
-  hint: "Icons from FC 25, FC 26 or FC 27 Ultimate Team.", titles: async () => { const i = await iconTitles(), l = await categoryTitles(LEAGUES[lg][1]); return new Set([...i].filter(t => l.has(t))); }, post: FOOTBALLER, min: 10, minKnown: 8 };
+WIKI_FUN["icons"] = { kind: "icon", q: "Name a player who has had an Icon card in FIFA or EA Sports FC Ultimate Team", hint: "Any edition since Icons began (FIFA 18 onward). Men and women.", titles: iconTitles, post: FOOTBALLER, min: 60, minKnown: 30 };
+for (const [k, lg] of [["pl", "pl"], ["laliga", "laliga"], ["seriea", "seriea"]]) WIKI_FUN[`icons-${k}`] = { kind: "icon", q: `Name a FIFA / EA Sports FC Icon who played in ${LEAGUES[lg][0]}`,
+  hint: "Anyone who has had an Icon card, FIFA 18 onward.", titles: async () => { const i = await iconTitles(), l = await categoryTitles(LEAGUES[lg][1]); return new Set([...i].filter(t => l.has(t))); }, post: FOOTBALLER, min: 10, minKnown: 8 };
 for (const [c, y] of WC) WIKI_FUN[`squad-wc-${c.toLowerCase().replace(/ /g, "")}-${y}`] = { kind: "squad-wc", q: `Name a player from ${nice(c)}'s ${y} World Cup-winning squad`,
   hint: "Anyone in the tournament squad, played or not.", titles: async () => new Set(await squadBox(`${c} squad ${y} FIFA World Cup`)), post: FOOTBALLER, min: 18, minKnown: 8 };
 for (const [c, y] of EURO) WIKI_FUN[`squad-euro-${c.toLowerCase()}-${y}`] = { kind: "squad-euro", q: `Name a player from ${nice(c)}'s Euro ${y}-winning squad`,
