@@ -1,6 +1,6 @@
 """Olímpico reference database: who played for which club and national team, from several sources, cleaned.
 
-    python refdb/build.py --out OUTDIR [--only Q9617,Q30] [--no-tm] [--no-openfootball]
+    python refdb/build.py --out OUTDIR [--only Q9617,Q30] [--no-tm] [--no-openfootball] [--no-icons]
 
 Writes OUTDIR/refdb.sqlite and OUTDIR/report.md. Set FOOTBALL_DATA_KEY to add football-data.org squads.
 Every membership records which sources list it; a membership is "answer-ready" when no cleaning rule flagged it."""
@@ -14,6 +14,7 @@ ap.add_argument("--out", default="out")
 ap.add_argument("--only", default="")
 ap.add_argument("--no-tm", action="store_true")
 ap.add_argument("--no-openfootball", action="store_true")
+ap.add_argument("--no-icons", action="store_true")
 args = ap.parse_args()
 os.makedirs(args.out, exist_ok=True)
 log = collections.Counter()
@@ -197,6 +198,19 @@ for r in league_rows:
     seen_ls.add(k); ls_rows.append(r)
 say(f"of: {len(ls_rows)} league-season clubs")
 
+# ---------- 6b. Icon cards per edition (fifauteam.com; see icons.py) ----------
+icons_out = {}
+if not args.no_icons:
+    try:
+        import icons as I
+        from net import fetch, get_json
+        found, misses, _ = I.build(fetch, get_json, norm, log=say)
+        icons_out = {q: [e["title"], e["editions"]] for q, e in found.items()}
+        for m in misses:
+            note("Icon card not matched to a Wikipedia article (left out)", ex=m)
+    except Exception as e:   # a site change shouldn't sink the whole build: the autopilot falls back to its own list
+        say(f"icons: skipped ({e!r})")
+
 # ---------- 7. write ----------
 db = os.path.join(args.out, "refdb.sqlite")
 if os.path.exists(db):
@@ -228,7 +242,7 @@ for m in members.values():
     if p.get("qid"):
         export[m.team].append([p["qid"], p["name"], ",".join(sorted(m.src)), m.apps.get("wd"), m.goals.get("wd"), m.apps.get("tm"), m.start, m.end, int(m.answer_ready)])
 dob = {p["qid"]: (p.get("dob") or "")[:4] for p in people.values() if p.get("qid") and p.get("dob")}
-json.dump({"built": time.strftime("%Y-%m-%d"), "teams": export, "scored": scored, "leagues": leagues, "born": dob}, open(os.path.join(args.out, "answers.json"), "w"), ensure_ascii=False, separators=(",", ":"))
+json.dump({"built": time.strftime("%Y-%m-%d"), "teams": export, "scored": scored, "leagues": leagues, "born": dob, "icons": icons_out}, open(os.path.join(args.out, "answers.json"), "w"), ensure_ascii=False, separators=(",", ":"))
 
 # ---------- 9. report ----------
 L = ["# Olímpico reference database", "", f"Built in {time.time() - t0:.0f}s. {len(teams)} teams, {len(used)} people, {len(members)} memberships.", "",
@@ -237,6 +251,7 @@ for t in teams:
     ms = [m for m in members.values() if m.team == t["key"]]
     only = lambda s: sum(1 for m in ms if m.src == {s})
     L.append(f"| {t['name']} | {sum(m.answer_ready for m in ms)} | {sum(m.confidence >= 2 for m in ms)} | {only('wd')} | {only('wp')} | {only('tm')} | {sum(not m.answer_ready for m in ms)} |")
+L += ["", f"Icon cards: {len(icons_out)} players matched (FIFA 18 to the current EA Sports FC)." if icons_out else "Icon cards: not built this week.", ""]
 L += ["", "## Cleaning log", ""]
 for k, v in log.most_common():
     L.append(f"- **{k}**: {v}" + (f" — e.g. {', '.join(map(str, examples[k][:5]))}" if examples[k] else ""))

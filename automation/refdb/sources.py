@@ -43,7 +43,7 @@ PERSON_FIELDS = """?p wikibase:sitelinks ?sl .
       OPTIONAL { ?p rdfs:label ?label FILTER(LANG(?label) = "en") }
       OPTIONAL { ?a schema:about ?p ; schema:isPartOf <https://en.wikipedia.org/> ; schema:name ?title }
       OPTIONAL { ?p wdt:P2446 ?tm }  OPTIONAL { ?p wdt:P21 ?g }  OPTIONAL { ?p wdt:P569 ?dob }
-      BIND(EXISTS { ?p wdt:P106 wd:Q937857 } AS ?fb)  BIND(EXISTS { ?p wdt:P31 wd:Q5 } AS ?human)"""
+      BIND(EXISTS { ?p p:P106/ps:P106 wd:Q937857 } AS ?fb)  BIND(EXISTS { ?p wdt:P31 wd:Q5 } AS ?human)"""
 
 
 def person_from(b):

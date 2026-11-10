@@ -3,7 +3,7 @@ import http.client, json, time, urllib.parse, urllib.request, urllib.error
 
 UA = "OlimpicoRefDB/1.0 (https://playolimpico.com; daily soccer trivia reference data)"
 _last = {}
-PACE = {"en.wikipedia.org": 0.35, "query.wikidata.org": 1.0, "www.wikidata.org": 0.35, "api.football-data.org": 6.5}
+PACE = {"en.wikipedia.org": 0.35, "query.wikidata.org": 1.0, "www.wikidata.org": 0.35, "api.football-data.org": 6.5, "www.fifauteam.com": 3.0}
 
 
 def _wait(host):

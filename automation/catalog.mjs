@@ -52,7 +52,7 @@ const TROPHIES = [["Q11152", "the EFL Cup (League Cup)"], ["Q483794", "the Copa 
 
 /* ---------- fun ideas: creative, still built from Wikidata so every answer is checked ---------- */
 const MEN = "FILTER NOT EXISTS { ?item wdt:P21 wd:Q6581072 }";
-const FOOTBALLER = "?item wdt:P106 wd:Q937857 .";
+const FOOTBALLER = "?item p:P106/ps:P106 wd:Q937857 .";   /* any rank: Wikidata often ranks "manager" above "footballer" (Matthäus, Barnes) */
 const INTL = `?item p:P54/ps:P54 ?ntx . ?ntx wdt:P31 wd:Q135408445 . ${MEN}`;   /* p:/ps: reads old clubs too (wdt: hides them when a current club is marked preferred) */
 const fame = n => `?item wikibase:sitelinks ?slx . FILTER(?slx >= ${n})`;
 const ukClubWord = w => `?item wdt:P31 wd:Q476028 ; wdt:P17 wd:Q145 ; rdfs:label ?cl . FILTER(LANG(?cl) = "en" && CONTAINS(?cl, "${w}") && !REGEX(?cl, "Women|Ladies|L\\\\.F\\\\.C|W\\\\.F\\\\.C|Reserves|U2[0-9]|U1[0-9]|Academy|Girls"))`;
@@ -98,10 +98,11 @@ const LEAGUE_PAIRS = [["pl", "laliga"], ["pl", "seriea"], ["pl", "bundesliga"], 
 /* surname initial, from Wikipedia's sort key ("Zaha, Wilfried") */
 const initial = m => (m.sk || m.title.replace(/\s*\(.*\)$/, "").split(" ").pop()).normalize("NFD").replace(/[̀-ͯ]/g, "").toUpperCase()[0];
 const LETTERS = ["Z", "Y", "V", "J", "K", "I", "O", "W", "U"];
-/* EA Sports FC Icons in FC 25, FC 26 or FC 27 (from the in-game lists; every name is checked against Wikipedia and Wikidata) */
+/* Fallback only: the reference database's "icons" (built weekly from each edition's Icon list, refdb/icons.py) is the source.
+   This list is used when that's missing; it matches that source as of November 2026. */
 const ICONS = ["Pelé", "Diego Maradona", "Zinedine Zidane", "Johan Cruyff", "Franz Beckenbauer", "Bobby Charlton", "Garrincha", "Andrés Iniesta", "Paolo Maldini",
   "Gerd Müller", "Ferenc Puskás", "Lev Yashin", "Roberto Baggio", "Franco Baresi", "Gianluigi Buffon", "Cafu", "Carlos Alberto Torres", "Eusébio", "Thierry Henry",
-  "Zlatan Ibrahimović", "Oliver Kahn", "Marco van Basten", "Xavi", "Zico", "Dennis Bergkamp", "George Best", "Iker Casillas", "Alessandro Del Piero", "Toni Kroos",
+  "Zlatan Ibrahimović", "Oliver Kahn", "Marco van Basten", "Xavi (footballer, born 1980)", "Zico", "Dennis Bergkamp", "George Best", "Iker Casillas", "Alessandro Del Piero", "Toni Kroos",
   "Lothar Matthäus", "Bobby Moore", "Andrea Pirlo", "Raúl (footballer)", "Rivaldo", "Roberto Rivellino", "Roberto Carlos", "Gabriel Batistuta", "Emilio Butragueño",
   "Fabio Cannavaro", "Eric Cantona", "Didier Drogba", "Kenny Dalglish", "Samuel Eto'o", "Luís Figo", "Philipp Lahm", "Hugo Sánchez", "Jairzinho", "Kaká", "Gary Lineker",
   "Marcelo (footballer, born 1988)", "Alessandro Nesta", "Ruud van Nistelrooy", "Carles Puyol", "Alan Shearer", "Sócrates", "Hristo Stoichkov", "Francesco Totti",
@@ -115,10 +116,15 @@ const ICONS = ["Pelé", "Diego Maradona", "Zinedine Zidane", "Johan Cruyff", "Fr
   "Kelly Smith", "Steffi Jones", "Marinette Pichon", "Sissi (footballer)",
   /* Icons in earlier editions (FIFA 18 onward) or added in FC 27: players count anyone who has had an Icon card */
   "Hidetoshi Nakata", "Ronaldo (Brazilian footballer)", "Ronaldinho", "Peter Schmeichel", "Clarence Seedorf", "Michael Ballack", "Karl-Heinz Rummenigge",
-  "Jean-Pierre Papin", "Lúcio", "Maicon (footballer, born 1981)", "David Trezeguet", "Yaya Touré", "Park Ji-sung", "Jaap Stam", "Wesley Sneijder", "Bastian Schweinsteiger",
-  "Ryan Giggs", "Rafael Márquez", "Sergio Agüero", "Raphaël Varane", "Pepe (footballer, born 1983)", "Ellen White", "Formiga (footballer)", "Hege Riise", "Yūki Nagasato",
-  "Tobin Heath", "Christine Sinclair"];
-async function iconTitles() { const m = await canonicalTitles(ICONS); return new Set(m.values()); }
+  "Jean-Pierre Papin", "Lúcio", "Maicon (footballer, born 1981)", "David Trezeguet", "Yaya Touré", "Bastian Schweinsteiger", "Ryan Giggs", "Sergio Agüero",
+  "Raphaël Varane", "Pepe (footballer, born 1983)", "Ellen White (footballer)", "Formiga (footballer)", "Hege Riise", "Yūki Nagasato", "Tobin Heath", "Christine Sinclair",
+  "Ruud Gullit", "Filippo Inzaghi", "Jari Litmanen", "Jay-Jay Okocha", "Marc Overmars", "Rui Costa", "Christian Vieri", "Jens Lehmann", "Pep Guardiola", "Deco"];
+/* everyone who has had an Icon card: the weekly list when it's there (100+ players), else the fallback above */
+export async function iconTitles() {
+  const db = refdb(), ic = db && db.icons;
+  if (ic && Object.keys(ic).length >= 100) return new Set(Object.values(ic).map(([t]) => t));
+  const m = await canonicalTitles(ICONS); return new Set(m.values());
+}
 const WC = [["West Germany", 1990], ["Brazil", 1994], ["France", 1998], ["Brazil", 2002], ["Italy", 2006], ["Spain", 2010], ["Germany", 2014],
   ["France", 2018], ["Argentina", 2022], ["Spain", 2026]];
 const EURO = [["Denmark", 1992], ["Germany", 1996], ["France", 2000], ["Greece", 2004], ["Spain", 2008], ["Spain", 2012], ["Portugal", 2016],
@@ -239,7 +245,7 @@ const HONOURS_POST = `FILTER NOT EXISTS { VALUES ?no { wd:Q476028 wd:Q5 wd:Q6979
   FILTER EXISTS { ?item wdt:P641 wd:Q2736 }   # football only: no honorary degrees or Time 100
   FILTER EXISTS { VALUES ?k { wd:Q13406554 wd:Q618779 wd:Q623109 } ?item wdt:P31/wdt:P279* ?k }`;   /* a competition, league or award ("assist" isn't) */
 const HONOUREES = ["Lionel Messi", "Cristiano Ronaldo", "Neymar", "Luka Modrić", "Toni Kroos", "Karim Benzema", "Robert Lewandowski", "Mohamed Salah",
-  "Kevin De Bruyne", "Zlatan Ibrahimović", "Andrés Iniesta", "Xavi", "Sergio Ramos", "Thomas Müller", "Manuel Neuer", "Kylian Mbappé", "Gianluigi Buffon",
+  "Kevin De Bruyne", "Zlatan Ibrahimović", "Andrés Iniesta", "Xavi (footballer, born 1980)", "Sergio Ramos", "Thomas Müller", "Manuel Neuer", "Kylian Mbappé", "Gianluigi Buffon",
   "Thierry Henry", "David Beckham", "Wayne Rooney", "Ronaldinho", "Zinedine Zidane", "Paolo Maldini", "Andrea Pirlo", "Philipp Lahm", "Iker Casillas",
   "Ryan Giggs", "Didier Drogba", "Frank Lampard", "Steven Gerrard", "Sergio Busquets", "Dani Alves", "Marcelo (footballer, born 1988)", "Pelé", "Diego Maradona"];
 const honoursFun = p => ({ kind: "honours", things: true, q: `Name a trophy or individual award ${p.replace(/\s*\(.*\)$/, "")} has won`,
