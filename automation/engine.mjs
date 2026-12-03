@@ -288,12 +288,13 @@ export function rowsFromDb(row) {
 /* Olímpico candidates on a stored row, best first: the rarest tier, then the next one; most findable first within a tier.
    Only answers with no doubt flag on them: not added by Claude alone, not flagged by its review, and (when a second source
    was checked) confirmed by both sources. */
-export function starCandidates(row, max = 12) {
+export function starCandidates(row, max = 10) {
   const rs = rowsFromDb(row); tierRows(rs, (row.meta && (row.meta.model || row.meta.gamma)) || RARITY.people);
   const crossed = rs.some(r => r.c);
   const ok = rs.filter(r => r.v !== false && !r.aiFlag && r.c !== "ai" && (!crossed || r.c === "both"));
   const by = t => ok.filter(r => (r.star ? 4 : r.tier) === t).sort((a, b) => b.pv - a.pv);
-  return [...by(4), ...by(3)].slice(0, max).map(r => r.name);
+  /* up to 6 from the rarest tier, then the next tier: Claude is rightly unsure about many of the most obscure answers */
+  return [...by(4).slice(0, 6), ...by(3)].slice(0, max).map(r => r.name);
 }
 /* make `name` the only Olímpico on a stored row (null = none) */
 export function setStar(row, name) {

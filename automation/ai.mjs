@@ -112,8 +112,9 @@ For each one, check it against the prompt exactly as worded (every condition, cl
 
 ${names.map((n, i) => `${i + 1}. ${n}`).join("\n")}
 
-Reply with ONLY this JSON object, one entry per number, the verdict then the fact (a few words):
-{"1": ["yes", "AC Milan head coach 2001–2009"], "2": ["unsure", ""]}`, 200 + names.length * 40, "verify", { effort: "medium" });
+Do not write out your checking. Reply with ONLY this JSON object and nothing else: one entry per number, the verdict and
+the fact that makes it correct in at most 8 words (empty if not "yes"):
+{"1": ["yes", "AC Milan head coach 2001–2009"], "2": ["unsure", ""]}`, 150 + names.length * 45, "verify");
   if (!j) return null;
   const out = new Map();
   names.forEach((n, i) => { const v = j[String(i + 1)]; const verdict = String(Array.isArray(v) ? v[0] : v || "").toLowerCase(); out.set(n, verdict === "yes" ? "yes" : verdict === "no" ? "no" : "unsure"); });
