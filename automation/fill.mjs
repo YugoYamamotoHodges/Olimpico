@@ -11,10 +11,10 @@
    Env: SUPABASE_SECRET_KEY (required unless DRY_RUN), MODE=plan|night, DRY_RUN=1, DAYS_AHEAD=7, AUTO_APPROVE=true */
 import { readFileSync, writeFileSync, appendFileSync, existsSync, mkdirSync } from "node:fs";
 import { createClient } from "@supabase/supabase-js";
-import { toDbRow, pickOlimpico, BLOCKED } from "./engine.mjs";
+import { toDbRow, pickOlimpico, starCandidates, setStar, BLOCKED } from "./engine.mjs";
 import { buildIdea } from "./buildidea.mjs";
 import { allIdeas, pairIdea, honoursIdea, CLUB_NAMES } from "./catalog.mjs";
-import { ideas as aiIdeas, available as aiAvailable, spent as aiSpent } from "./ai.mjs";
+import { ideas as aiIdeas, available as aiAvailable, spent as aiSpent, verifyAnswers } from "./ai.mjs";
 import { writePrompts, recipeIdea } from "./recipes.mjs";
 import { maint, rework } from "./maint.mjs";
 import { describe, fillDay, addDays, etToday, ENT_GAP } from "./plan.mjs";
@@ -66,6 +66,29 @@ for (const k of Object.keys(skip)) if (skip[k].until < today) delete skip[k];
 mkdirSync(new URL("./state/", import.meta.url).pathname, { recursive: true });
 function saveSkip() { if (DRY) return; writeFileSync(SKIP_FILE, JSON.stringify(skip, null, 1)); }
 
+/* The Olímpico (the one starred answer every player sees as the day's best) must be correct beyond doubt:
+   only answers both sources agree on (when a second source was checked), with no doubt flags, that Claude is certain
+   fit the prompt exactly. The rarest such answer wins. Returns the starred name, or null if none could be confirmed
+   (then the prompt isn't scheduled). */
+async function confirmStar(row) {
+  const cur = (row.answers.find(a => a[1] === 5) || [])[0] || null;
+  if (cur && row.meta && row.meta.starCheck && row.meta.starCheck.name === cur) return cur;
+  let cands = starCandidates(row);
+  if (cur && cands.includes(cur)) cands = [cur, ...cands.filter(n => n !== cur)];
+  if (!cands.length) return null;
+  const v = await verifyAnswers(row.q, row.hint, cands);
+  let pick = null, by = "";
+  if (v) { pick = cands.find(n => v.get(n) === "yes") || null; by = "Claude + sources"; }
+  else {
+    /* Claude unavailable (no key or monthly budget used): only an answer two independent sources agree on */
+    const both = new Set(((row.meta && row.meta.rows) || []).filter(m => m.c === "both").map(m => m.n));
+    pick = cands.find(n => both.has(n)) || null; by = "two sources";
+  }
+  setStar(row, pick);
+  row.meta = { ...(row.meta || {}), starCheck: pick ? { name: pick, by, at: new Date().toISOString() } : null };
+  return pick;
+}
+
 /* Schedule planned drafts for days from..to: tidy them, star an Olímpico if none, keep their planned slot if free. */
 async function approvePlanned(from, to, title) {
   const { data, error } = await sb.from("prompts").select("id").eq("status", "draft").gte("meta->plan->>day", from).lte("meta->plan->>day", to);
@@ -82,7 +105,8 @@ async function approvePlanned(from, to, title) {
     if (row.template === "award" && row.answers.length < 15) { row.status = "cut"; row.updated_at = new Date().toISOString(); await write(row); say(`- cut (only ${row.answers.length} winners on Wikidata, real list is longer): ${row.q}`); continue; }
     let slot = row.meta.plan.slot; if (taken[day].has(slot)) { slot = 0; while (taken[day].has(slot)) slot++; }
     if (slot > 6) { say(`- ${day} is full, left as a draft: ${row.q}`); continue; }
-    const star = pickOlimpico(row);
+    const star = await confirmStar(row);
+    if (!star) { say(`- no Olímpico answer could be confirmed, left as a draft: ${row.q}`); continue; }
     row.status = "approved"; row.day = day; row.slot = slot; taken[day].add(slot);
     row.meta.auto = { ...(row.meta.auto || {}), scheduled: new Date().toISOString(), reviewed: false };
     row.updated_at = new Date().toISOString();
@@ -103,6 +127,20 @@ async function main() {
   const rows = await loadAll();
   const existing = new Set(rows.map(r => r.id));
   const last = last0;
+
+  /* already-scheduled prompts from tomorrow on: confirm (or replace) their Olímpico too */
+  const upcoming = rows.filter(r => r.status === "approved" && r.day && r.day >= tomorrow && r.day <= last);
+  const checkLines = [];
+  for (const r of upcoming) {
+    const row = await fullRow(r.id);
+    const before = (row.answers.find(a => a[1] === 5) || [])[0] || null;
+    if (before && row.meta && row.meta.starCheck && row.meta.starCheck.name === before) continue;
+    const after = await confirmStar(row);
+    row.updated_at = new Date().toISOString();
+    await write(row);
+    checkLines.push(`${row.day} ${row.q}: ${after === before ? `✓ ${after}` : after ? `${before || "none"} → ${after}` : `⚠️ no certain answer, Olímpico removed (was ${before})`}`);
+  }
+  if (checkLines.length) { say("\n## Olímpico answers checked on scheduled prompts"); for (const l of checkLines) say("- " + l); }
 
   /* what's already on each day: approved prompts plus planned drafts */
   const placed = [], slots = {};
@@ -160,14 +198,23 @@ async function main() {
   const BUDGET_MS = (+process.env.BUDGET_MIN || 50) * 60e3, started = Date.now();
   const ERROR_REST_DAYS = 3, famErrors = {};
   async function build(idea) {
-    if (idea.reuse) return { ok: true, reuse: idea.reuse, spec: { ents: idea.ents }, diff: { known: 99 } };
     if (Date.now() - started > BUDGET_MS) return { ok: false, reason: "out of time this run", quiet: true };
+    if (idea.reuse) {
+      const row = await fullRow(idea.reuse);
+      if (!(await confirmStar(row))) return { ok: false, reason: "no Olímpico answer could be confirmed" };
+      return { ok: true, reuse: idea.reuse, row, spec: { ents: idea.ents }, diff: { known: 99 } };
+    }
     if ((famErrors[idea.family] || 0) >= 2) return { ok: false, reason: `${idea.family} prompts erroring this run`, quiet: true };
     const s = idea.spec;
     try {
       const r = await buildIdea(s);
       if (!r.ok) { if (r.skipDays) { skip[idea.key] = { until: addDays(today, r.skipDays), why: r.reason }; saveSkip(); } return { ok: false, reason: r.reason }; }
-      return { ok: true, spec: s, answers: r.answers, diff: r.diff, secs: r.secs };
+      /* pick and confirm the Olímpico now, so a prompt without a certain one never takes a slot */
+      const tmp = toDbRow({ id: s.id, q: s.q, hint: s.hint, template: s.tpl, params: s.params, rows: r.answers, people: s.people !== false });
+      const star = await confirmStar(tmp);
+      if (!star) { skip[idea.key] = { until: addDays(today, 14), why: "no Olímpico answer could be confirmed" }; saveSkip(); return { ok: false, reason: "no Olímpico answer could be confirmed" }; }
+      for (const a of r.answers) a.star = a.name === star;
+      return { ok: true, spec: s, answers: r.answers, diff: r.diff, secs: r.secs, starCheck: tmp.meta.starCheck };
     } catch (e) {
       famErrors[idea.family] = (famErrors[idea.family] || 0) + 1;
       skip[idea.key] = { until: addDays(today, ERROR_REST_DAYS), why: "error: " + e.message }; saveSkip();
@@ -188,7 +235,7 @@ async function main() {
     for (const g of got) {
       const slot = free.shift(); take(day, slot);
       if (g.reuse) {
-        const row = await fullRow(g.reuse);
+        const row = g.row || await fullRow(g.reuse);
         row.meta = { ...(row.meta || {}), plan: { day, slot } };
         let star = "";
         if (AUTO_APPROVE) { star = pickOlimpico(row); row.status = "approved"; row.day = day; row.slot = slot; row.meta.auto = { ...(row.meta.auto || {}), scheduled: new Date().toISOString() }; }
@@ -197,7 +244,7 @@ async function main() {
       } else {
         const s = g.spec;
         const row = toDbRow({ id: s.id, q: s.q, hint: s.hint, template: s.tpl, params: s.params, rows: g.answers, people: s.people !== false,
-          extraMeta: { plan: { day, slot }, auto: { family: g.idea.family, kind: g.idea.kind || null, ents: s.ents, known: g.diff.known, total: g.diff.total, rating: s.rating || null, byClaude: !!g.idea.recipe, built: new Date().toISOString(), reviewed: false } } });
+          extraMeta: { plan: { day, slot }, starCheck: g.starCheck || null, auto: { family: g.idea.family, kind: g.idea.kind || null, ents: s.ents, known: g.diff.known, total: g.diff.total, rating: s.rating || null, byClaude: !!g.idea.recipe, built: new Date().toISOString(), reviewed: false } } });
         let star = "";
         if (AUTO_APPROVE) { star = pickOlimpico(row); row.status = "approved"; row.day = day; row.slot = slot; row.meta.auto.scheduled = new Date().toISOString(); }
         await write(row);

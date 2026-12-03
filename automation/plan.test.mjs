@@ -96,3 +96,26 @@ test("pickOlimpico stars the best-known answer in the rarest tier, and leaves an
   assert.equal(pickOlimpico(row), "Modrić", "second call keeps the existing star");
   assert.equal(row.answers.filter(a => a[1] === 5).length, 1);
 });
+
+import { starCandidates, setStar } from "./engine.mjs";
+test("Olímpico candidates skip doubtful answers, and setStar moves the star", () => {
+  const names = ["Messi", "Ronaldo", "Neymar", "Mbappé", "Kane", "Salah", "Modrić", "Wikidata Only", "AI Added", "Flagged"];
+  const pv = [9e6, 8e6, 3e6, 3e6, 2e6, 2e6, 1e6, 1.5e6, 1.4e6, 1.3e6];
+  const c = n => n === "Wikidata Only" ? "wd" : n === "AI Added" ? "ai" : "both";
+  const row = { answers: names.map(n => [n, 1]), meta: { gamma: 1, rows: names.map((n, i) => ({ n, pv: pv[i], v: true, c: c(n), f: n === "Flagged" ? 1 : null })) } };
+  const cands = starCandidates(row);
+  for (const bad of ["Wikidata Only", "AI Added", "Flagged"]) assert.ok(!cands.includes(bad), bad + " must never be the Olímpico");
+  assert.ok(cands.length > 0);
+  setStar(row, cands[0]);
+  assert.equal(row.answers.filter(a => a[1] === 5).length, 1);
+  setStar(row, cands[1]);
+  assert.deepEqual(row.answers.filter(a => a[1] === 5).map(a => a[0]), [cands[1]]);
+  setStar(row, null);
+  assert.equal(row.answers.filter(a => a[1] === 5).length, 0);
+});
+
+test("when club/nation/pair ideas run out, fun prompts fill the day to 7", async () => {
+  const fun = Array.from({ length: 12 }, (_, i) => ({ family: "fun", key: "f" + i, kind: "kind" + i, ents: [] }));
+  const got = await fillDay("2026-12-05", 7, [], { fun }, async () => ({ ok: true, spec: { ents: [] }, diff: { known: 10 } }), { rand: () => 0.3 });
+  assert.equal(got.length, 7);
+});

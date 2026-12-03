@@ -27,10 +27,10 @@ export function describe(row) {
 }
 
 /* Is this idea allowed on `day`, given everything already placed (approved or planned) nearby? */
-export function allowed(idea, day, placed) {
+export function allowed(idea, day, placed, cap = CAP) {
   const sameDay = placed.filter(x => x.day === day);
   const famCount = sameDay.filter(x => x.family === idea.family).length;
-  if (famCount >= (CAP[idea.family] ?? 2)) return false;
+  if (famCount >= (cap[idea.family] ?? 2)) return false;
   for (const x of placed) {
     const gap = Math.abs(daysBetween(x.day, day));
     if (idea.ents && idea.ents.some(e => x.ents.includes(e)) && gap < ENT_GAP) return false;
@@ -70,6 +70,17 @@ export async function fillDay(day, open, placed, pool, build, { rand = Math.rand
         const kind = kinds[Math.floor(rand() * kinds.length)];
         const pool2 = options.filter(i => (i.kind || "") === kind);
         picked = pool2[Math.floor(rand() * pool2.length)]; break;
+      }
+    }
+    if (!picked) {
+      /* the club / national-team / two-club ideas can run out: then fun prompts (there are hundreds) fill the rest of the day
+         rather than leaving it short, still never two of the same kind close together */
+      const more = (pool.fun || []).filter(i => !i.dead && allowed(i, day, placed, { ...CAP, fun: 7 }));
+      if (more.length) {
+        const kinds = [...new Set(more.map(i => i.kind || ""))];
+        const kind = kinds[Math.floor(rand() * kinds.length)];
+        const pool2 = more.filter(i => (i.kind || "") === kind);
+        picked = pool2[Math.floor(rand() * pool2.length)];
       }
     }
     if (!picked) break; /* nothing left that fits this day */

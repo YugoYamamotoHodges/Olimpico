@@ -285,6 +285,24 @@ export function rowsFromDb(row) {
   return (row.answers || []).map(([n, t, ...al]) => { const x = m[n] || {}; return { name: n, qid: x.q || null, pv: x.pv ?? Math.pow(10, 5 - Math.min(4, t)), sl: x.sl ?? (x.pv == null ? 30 - 5 * Math.min(4, t) : 0), article: x.a || "", al, star: t === 5 || !!x.s, manual: x.t != null, tier: x.t != null ? x.t : (t === 5 ? 4 : t), v: x.v !== false, apps: x.ap ?? null, c: x.c || null, l: x.l ?? null, aiFlag: !!x.f, assoc: x.as ?? null }; });
 }
 
+/* Olímpico candidates on a stored row, best first: the rarest tier, then the next one; most findable first within a tier.
+   Only answers with no doubt flag on them: not added by Claude alone, not flagged by its review, and (when a second source
+   was checked) confirmed by both sources. */
+export function starCandidates(row, max = 12) {
+  const rs = rowsFromDb(row); tierRows(rs, (row.meta && (row.meta.model || row.meta.gamma)) || RARITY.people);
+  const crossed = rs.some(r => r.c);
+  const ok = rs.filter(r => r.v !== false && !r.aiFlag && r.c !== "ai" && (!crossed || r.c === "both"));
+  const by = t => ok.filter(r => (r.star ? 4 : r.tier) === t).sort((a, b) => b.pv - a.pv);
+  return [...by(4), ...by(3)].slice(0, max).map(r => r.name);
+}
+/* make `name` the only Olímpico on a stored row (null = none) */
+export function setStar(row, name) {
+  const rs = rowsFromDb(row); tierRows(rs, (row.meta && (row.meta.model || row.meta.gamma)) || RARITY.people);
+  const tierOf = Object.fromEntries(rs.map(r => [r.name, r.manual ? r.tier : r.auto ?? r.tier]));
+  row.answers = row.answers.map(a => a[0] === name ? [a[0], 5, ...a.slice(2)] : a[1] === 5 ? [a[0], Math.min(4, tierOf[a[0]] ?? 4), ...a.slice(2)] : a);
+  if (row.meta && row.meta.rows) for (const m of row.meta.rows) m.s = m.n === name;
+}
+
 /* Star one Olímpico on a stored database row (the Studio's top suggestion), unless one is already starred.
    Returns the starred answer's name. */
 export function pickOlimpico(row) {
