@@ -28,18 +28,20 @@ export function norm(s) {
 export async function sparql(q) {
   const url = WDQS + "?format=json&query=" + encodeURIComponent(q);
   let last = "";
-  for (let attempt = 0; attempt < 4; attempt++) {
+  for (let attempt = 0; attempt < 3; attempt++) {
     try {
       const r = url.length > 6000
         ? await fetch(WDQS, { method: "POST", headers: { ...HEADERS, Accept: "application/sparql-results+json", "Content-Type": "application/x-www-form-urlencoded" }, body: "format=json&query=" + encodeURIComponent(q), signal: AbortSignal.timeout(70000) })
         : await fetch(url, { headers: { ...HEADERS, Accept: "application/sparql-results+json" }, signal: AbortSignal.timeout(70000) });
       if (r.ok) return (await r.json()).results.bindings;
       last = "HTTP " + r.status;
-      if (r.status === 429) { await sleep(+(r.headers.get("retry-after") || 10) * 1000); continue; }
+      /* 504 = the query hit Wikidata's 60-second limit: asking again just burns another minute, so give up on it straight away */
+      if (r.status === 504) throw new Error("Wikidata ran out of time on this query");
+      if (r.status === 429) { await sleep(Math.min(+(r.headers.get("retry-after") || 10), 30) * 1000); continue; }
       if (r.status >= 500) { await sleep(5000 * (attempt + 1)); continue; }
       throw new Error("Wikidata query failed (" + r.status + ")");
     } catch (e) {
-      if (/query failed/.test(e.message)) throw e;
+      if (/query failed|ran out of time/.test(e.message)) throw e;
       last = e.name === "TimeoutError" ? "timeout" : e.message;
       if (last === "timeout") throw new Error("Wikidata ran out of time on this query");
       await sleep(4000);
@@ -128,6 +130,23 @@ async function resolveSenior(cond) {
   }
   return cond;
 }
+/* English Wikipedia page titles -> Wikidata item ids, 50 at a time (titles with no item are dropped) */
+async function titlesToIds(titles) {
+  const ids = [];
+  for (let i = 0; i < titles.length; i += 50) {
+    const batch = titles.slice(i, i + 50);
+    let j = null;
+    for (let attempt = 0; attempt < 3 && !j; attempt++) {
+      try {
+        const r = await fetch(`${WDAPI}?action=wbgetentities&sites=enwiki&titles=${encodeURIComponent(batch.join("|"))}&props=info&format=json`, { headers: HEADERS, signal: AbortSignal.timeout(20000) });
+        if (r.ok) j = await r.json(); else await sleep(3000 * (attempt + 1));
+      } catch { await sleep(2000); }
+    }
+    if (!j) throw new Error("Wikidata id lookup failed");
+    for (const k of Object.keys(j.entities || {})) if (/^Q\d+$/.test(k)) ids.push(k);
+  }
+  return ids;
+}
 async function resolveManagers(cond) {
   const m = cond.match(/__MANAGERS_(Q\d+)__/); if (!m) return cond;
   const club = m[1];
@@ -142,12 +161,15 @@ async function resolveManagers(cond) {
         titles.push(...((r.query && r.query.categorymembers) || []).map(x => x.title).filter(x => !/^List of /.test(x)));
         cont = r.continue ? "&cmcontinue=" + encodeURIComponent(r.continue.cmcontinue) : "";
       } while (cont);
-    } catch { /* fall back to the club's Wikidata head coaches */ }
+      titles = await titlesToIds(titles);
+    } catch { titles = []; /* fall back to the club's Wikidata head coaches */ }
     mgrCache[club] = titles;
   }
-  const titles = mgrCache[club];
-  const sub = titles.length
-    ? `VALUES ?title { ${titles.map(x => JSON.stringify(x) + "@en").join(" ")} }\n  ?article schema:name ?title .`
+  const ids = mgrCache[club];
+  /* the managers are looked up by item id: matching hundreds of page titles inside the query (the old way) made
+     Wikidata time out on every manager prompt from Nov 2026, which stalled the whole autopilot */
+  const sub = ids.length
+    ? `VALUES ?item { ${ids.map(x => "wd:" + x).join(" ")} }`
     : `wd:${club} p:P286 ?stm . ?stm ps:P286 ?item . FILTER NOT EXISTS { ?stm wikibase:rank wikibase:DeprecatedRank }`;
   return cond.replace(m[0], sub);
 }

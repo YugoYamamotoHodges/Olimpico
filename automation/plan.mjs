@@ -75,7 +75,7 @@ export async function fillDay(day, open, placed, pool, build, { rand = Math.rand
     if (!picked) break; /* nothing left that fits this day */
     const res = await build(picked);
     picked.dead = true; /* used or failed: either way don't try it again this run */
-    if (!res.ok) { onSkip(picked, res.reason); continue; }
+    if (!res.ok) { onSkip(picked, res.reason, res); continue; }
     const item = { day, family: picked.family, ents: res.spec.ents || [], kind: picked.kind || null };
     placed.push(item); accepted.push({ ...res, idea: picked, item });
   }

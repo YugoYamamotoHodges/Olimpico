@@ -152,14 +152,27 @@ async function main() {
   }
 
   /* build = fetch the answers from Wikidata and check the prompt is fair */
+  /* Safety limits, so one broken kind of prompt can't eat the whole run (Nov–Dec 2026: every manager prompt timed out on
+     Wikidata, each run spent its full 90 minutes retrying them, nothing new got scheduled, and the Actions minutes ran out):
+     - an idea that errors is rested for a few days (remembered between runs) instead of being retried every run
+     - after 2 errors in one family this run, the rest of that family waits for the next run
+     - after BUDGET_MIN minutes no new builds start, so the run always finishes and saves what it has */
+  const BUDGET_MS = (+process.env.BUDGET_MIN || 50) * 60e3, started = Date.now();
+  const ERROR_REST_DAYS = 3, famErrors = {};
   async function build(idea) {
     if (idea.reuse) return { ok: true, reuse: idea.reuse, spec: { ents: idea.ents }, diff: { known: 99 } };
+    if (Date.now() - started > BUDGET_MS) return { ok: false, reason: "out of time this run", quiet: true };
+    if ((famErrors[idea.family] || 0) >= 2) return { ok: false, reason: `${idea.family} prompts erroring this run`, quiet: true };
     const s = idea.spec;
     try {
       const r = await buildIdea(s);
-      if (!r.ok) { if (r.skipDays) skip[idea.key] = { until: addDays(today, r.skipDays), why: r.reason }; return { ok: false, reason: r.reason }; }
+      if (!r.ok) { if (r.skipDays) { skip[idea.key] = { until: addDays(today, r.skipDays), why: r.reason }; saveSkip(); } return { ok: false, reason: r.reason }; }
       return { ok: true, spec: s, answers: r.answers, diff: r.diff, secs: r.secs };
-    } catch (e) { return { ok: false, reason: "error: " + e.message }; }
+    } catch (e) {
+      famErrors[idea.family] = (famErrors[idea.family] || 0) + 1;
+      skip[idea.key] = { until: addDays(today, ERROR_REST_DAYS), why: "error: " + e.message }; saveSkip();
+      return { ok: false, reason: "error: " + e.message };
+    }
   }
 
   /* ---------- 1. fill the week ---------- */
@@ -167,7 +180,7 @@ async function main() {
   for (let day = tomorrow; day <= last; day = addDays(day, 1)) {
     const open = 7 - (slots[day] ? slots[day].size : 0);
     if (open <= 0) { report.push([day, "full", []]); continue; }
-    const got = await fillDay(day, open, placed, pool, build, { onSkip: (i, why) => console.log(`  ${day} skip ${i.key}: ${why}`) });
+    const got = await fillDay(day, open, placed, pool, build, { onSkip: (i, why, res) => { if (!(res && res.quiet)) console.log(`  ${day} skip ${i.key}: ${why}`); } });
     /* easiest (most well-known answers) first in the day's running order */
     got.sort((a, b) => b.diff.known - a.diff.known);
     const free = [0, 1, 2, 3, 4, 5, 6].filter(s => !(slots[day] && slots[day].has(s)));
@@ -191,7 +204,9 @@ async function main() {
         lines.push(`${s.q} — ${g.diff.total} answers, ${g.diff.known} well known (e.g. ${g.diff.top5.slice(0, 3).join(", ")})${star ? ` · Olímpico: ${star}` : ""}`);
       }
     }
-    if (got.length < open) lines.push(`⚠️ Only found ${got.length} of ${open} fitting prompts: the idea catalog is running low (add more in automation/catalog.mjs).`);
+    if (got.length < open) lines.push(Date.now() - started > BUDGET_MS
+      ? `⚠️ Only found ${got.length} of ${open}: the run hit its ${BUDGET_MS / 60e3}-minute limit (the next run carries on).`
+      : `⚠️ Only found ${got.length} of ${open} fitting prompts: the idea catalog is running low (add more in automation/catalog.mjs).`);
     report.push([day, `${7 - open + got.length}/7`, lines]);
     saveSkip();
   }
