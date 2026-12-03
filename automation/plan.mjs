@@ -75,8 +75,8 @@ export async function fillDay(day, open, placed, pool, build, { rand = Math.rand
     if (!picked) {
       /* the club / national-team / two-club ideas can run out: then fun prompts (there are hundreds) fill the rest of the day
          rather than leaving it short, still never two of the same kind close together */
-      /* filling the gaps: the same club or kind of prompt may come back after 2 days instead of 3-4 */
-      const more = (pool.fun || []).filter(i => !i.dead && allowed(i, day, placed, { ...CAP, fun: 7 }, 2, 2));
+      /* filling the gaps: the same club may come back after 2 days, the same kind of prompt the next day (never the same day) */
+      const more = (pool.fun || []).filter(i => !i.dead && allowed(i, day, placed, { ...CAP, fun: 7 }, 2, 1));
       if (more.length) {
         const kinds = [...new Set(more.map(i => i.kind || ""))];
         const kind = kinds[Math.floor(rand() * kinds.length)];
