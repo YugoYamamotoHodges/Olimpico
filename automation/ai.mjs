@@ -100,6 +100,15 @@ Don't explain or go through the list in writing: reply with ONLY this JSON objec
    Returns Map(name -> "yes" | "no" | "unsure"), or null if Claude isn't available. */
 export async function verifyAnswers(question, hint, names) {
   if (!names.length) return new Map();
+  if (!KEY()) return null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const m = await verifyOnce(question, hint, names);
+    if (m) return m;
+  }
+  if (spend().usd > BUDGET - 0.05) return null;   /* budget used up: same as no Claude */
+  throw new Error("Claude's check of the Olímpico couldn't be read");
+}
+async function verifyOnce(question, hint, names) {
   const j = await ask(MODELS.review, `${AUDIENCE}
 
 Prompt: "${question}"${hint ? `\nHint shown to players: "${hint}"` : ""}
@@ -114,7 +123,7 @@ ${names.map((n, i) => `${i + 1}. ${n}`).join("\n")}
 
 Do not write out your checking. Reply with ONLY this JSON object and nothing else: one entry per number, the verdict and
 the fact that makes it correct in at most 8 words (empty if not "yes"):
-{"1": ["yes", "AC Milan head coach 2001–2009"], "2": ["unsure", ""]}`, 150 + names.length * 45, "verify");
+{"1": ["yes", "AC Milan head coach 2001–2009"], "2": ["unsure", ""]}`, 300 + names.length * 60, "verify");
   if (!j) return null;
   const out = new Map();
   names.forEach((n, i) => { const v = j[String(i + 1)]; const verdict = String(Array.isArray(v) ? v[0] : v || "").toLowerCase(); out.set(n, verdict === "yes" ? "yes" : verdict === "no" ? "no" : "unsure"); });

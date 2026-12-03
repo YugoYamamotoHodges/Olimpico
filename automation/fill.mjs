@@ -76,7 +76,7 @@ async function confirmStar(row) {
   let cands = starCandidates(row);
   if (cur && cands.includes(cur)) cands = [cur, ...cands.filter(n => n !== cur)];
   if (!cands.length) return null;
-  const v = await verifyAnswers(row.q, row.hint, cands);
+  const v = await verifyAnswers(row.q, row.hint, cands);   /* throws if Claude's reply can't be read: caller leaves the row as it was */
   let pick = null, by = "";
   if (v) { pick = cands.find(n => v.get(n) === "yes") || null; by = "Claude + sources"; }
   else {
@@ -105,7 +105,7 @@ async function approvePlanned(from, to, title) {
     if (row.template === "award" && row.answers.length < 15) { row.status = "cut"; row.updated_at = new Date().toISOString(); await write(row); say(`- cut (only ${row.answers.length} winners on Wikidata, real list is longer): ${row.q}`); continue; }
     let slot = row.meta.plan.slot; if (taken[day].has(slot)) { slot = 0; while (taken[day].has(slot)) slot++; }
     if (slot > 6) { say(`- ${day} is full, left as a draft: ${row.q}`); continue; }
-    const star = await confirmStar(row);
+    let star; try { star = await confirmStar(row); } catch (e) { say(`- not checked this run (${e.message}), left as a draft: ${row.q}`); continue; }
     if (!star) { say(`- no Olímpico answer could be confirmed, left as a draft: ${row.q}`); continue; }
     row.status = "approved"; row.day = day; row.slot = slot; taken[day].add(slot);
     row.meta.auto = { ...(row.meta.auto || {}), scheduled: new Date().toISOString(), reviewed: false };
@@ -135,7 +135,8 @@ async function main() {
     const row = await fullRow(r.id);
     const before = (row.answers.find(a => a[1] === 5) || [])[0] || null;
     if (before && row.meta && row.meta.starCheck && row.meta.starCheck.name === before) continue;
-    const after = await confirmStar(row);
+    let after;
+    try { after = await confirmStar(row); } catch (e) { checkLines.push(`${row.day} ${row.q}: not checked this run (${e.message}), unchanged`); continue; }
     row.updated_at = new Date().toISOString();
     await write(row);
     checkLines.push(`${row.day} ${row.q}: ${after === before ? `✓ ${after}` : after ? `${before || "none"} → ${after}` : `⚠️ no certain answer, Olímpico removed (was ${before})`}`);
@@ -201,7 +202,8 @@ async function main() {
     if (Date.now() - started > BUDGET_MS) return { ok: false, reason: "out of time this run", quiet: true };
     if (idea.reuse) {
       const row = await fullRow(idea.reuse);
-      if (!(await confirmStar(row))) return { ok: false, reason: "no Olímpico answer could be confirmed" };
+      let star; try { star = await confirmStar(row); } catch (e) { return { ok: false, reason: e.message }; }
+      if (!star) return { ok: false, reason: "no Olímpico answer could be confirmed" };
       return { ok: true, reuse: idea.reuse, row, spec: { ents: idea.ents }, diff: { known: 99 } };
     }
     if ((famErrors[idea.family] || 0) >= 2) return { ok: false, reason: `${idea.family} prompts erroring this run`, quiet: true };
@@ -211,7 +213,8 @@ async function main() {
       if (!r.ok) { if (r.skipDays) { skip[idea.key] = { until: addDays(today, r.skipDays), why: r.reason }; saveSkip(); } return { ok: false, reason: r.reason }; }
       /* pick and confirm the Olímpico now, so a prompt without a certain one never takes a slot */
       const tmp = toDbRow({ id: s.id, q: s.q, hint: s.hint, template: s.tpl, params: s.params, rows: r.answers, people: s.people !== false });
-      const star = await confirmStar(tmp);
+      let star;
+      try { star = await confirmStar(tmp); } catch (e) { return { ok: false, reason: e.message }; }
       if (!star) { skip[idea.key] = { until: addDays(today, 14), why: "no Olímpico answer could be confirmed" }; saveSkip(); return { ok: false, reason: "no Olímpico answer could be confirmed" }; }
       for (const a of r.answers) a.star = a.name === star;
       return { ok: true, spec: s, answers: r.answers, diff: r.diff, secs: r.secs, starCheck: tmp.meta.starCheck };
