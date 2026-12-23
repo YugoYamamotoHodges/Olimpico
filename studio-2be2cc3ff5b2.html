@@ -331,10 +331,13 @@ function query(cond, apps = [], withPos = false) {
   return `SELECT ?item ?label ?sl ?article (GROUP_CONCAT(DISTINCT ?alt; separator="|") AS ?alts) ${sel} WHERE {
   ${cond}
   ${opt}
-  ?item rdfs:label ?label . FILTER(LANG(?label) = "en")
+  OPTIONAL { ?item rdfs:label ?enLabel . FILTER(LANG(?enLabel) = "en") }
+  OPTIONAL { ?item rdfs:label ?mulLabel . FILTER(LANG(?mulLabel) = "mul") }
+  BIND(COALESCE(?enLabel, ?mulLabel) AS ?label)   # Wikidata now keeps many names only as "mul" (Messi, Agüero): English-only dropped them
+  FILTER(BOUND(?label))
   ?item wikibase:sitelinks ?sl .
   ?article schema:about ?item ; schema:isPartOf <https://en.wikipedia.org/> .
-  OPTIONAL { ?item skos:altLabel ?alt . FILTER(LANG(?alt) = "en") }
+  OPTIONAL { ?item skos:altLabel ?alt . FILTER(LANG(?alt) IN ("en", "mul")) }
 } GROUP BY ?item ?label ?sl ?article LIMIT 4000`;
 }
 function cleanLabel(s) { return s.replace(/\s*\(.*?\)\s*$/, "").replace(/\s+(A\.F\.C\.|F\.C\.|AFC|FC)$/, "").replace(/\s+(men's\s+)?national\s+(association\s+)?(football|soccer)\s+team$/i, "").trim(); }
@@ -548,7 +551,7 @@ const MEN = "FILTER NOT EXISTS { ?item wdt:P21 wd:Q6581072 }";
 const FOOTBALLER = "?item wdt:P106 wd:Q937857 .";
 const INTL = `?item wdt:P54 ?ntx . ?ntx wdt:P31 wd:Q135408445 . ${MEN}`; /* has played for a men's senior national team */
 const fame = n => `?item wikibase:sitelinks ?slx . FILTER(?slx >= ${n})`;
-const clubWord = w => `?item wdt:P31 wd:Q476028 ; wdt:P17 wd:Q145 ; rdfs:label ?cl . FILTER(LANG(?cl) = "en" && CONTAINS(?cl, "${w}") && !REGEX(?cl, "Women|Ladies|L\\\\.F\\\\.C|W\\\\.F\\\\.C|Reserves|U2[0-9]|U1[0-9]|Academy|Girls"))`;
+const clubWord = w => `?item wdt:P31 wd:Q476028 ; wdt:P17 wd:Q145 ; rdfs:label ?cl . FILTER(LANG(?cl) IN ("en", "mul") && CONTAINS(?cl, "${w}") && !REGEX(?cl, "Women|Ladies|L\\\\.F\\\\.C|W\\\\.F\\\\.C|Reserves|U2[0-9]|U1[0-9]|Academy|Girls"))`;
 /* each idea: core = a lean query that finds candidates; post = extra checks run on each batch of candidates (cheap there) */
 const FUN = {
   father:     { q: "Name an international footballer whose father also played professionally", hint: "Men's senior internationals whose dad was a pro too.", core: `${FOOTBALLER}\n  ?item wdt:P22 ?fa . ?fa wdt:P106 wd:Q937857 .`, post: INTL, min: 20 },

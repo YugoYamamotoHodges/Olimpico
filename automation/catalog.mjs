@@ -55,10 +55,10 @@ const MEN = "FILTER NOT EXISTS { ?item wdt:P21 wd:Q6581072 }";
 const FOOTBALLER = "?item p:P106/ps:P106 wd:Q937857 .";   /* any rank: Wikidata often ranks "manager" above "footballer" (Matthäus, Barnes) */
 const INTL = `?item p:P54/ps:P54 ?ntx . ?ntx wdt:P31 wd:Q135408445 . ${MEN}`;   /* p:/ps: reads old clubs too (wdt: hides them when a current club is marked preferred) */
 const fame = n => `?item wikibase:sitelinks ?slx . FILTER(?slx >= ${n})`;
-const ukClubWord = w => `?item wdt:P31 wd:Q476028 ; wdt:P17 wd:Q145 ; rdfs:label ?cl . FILTER(LANG(?cl) = "en" && CONTAINS(?cl, "${w}") && !REGEX(?cl, "Women|Ladies|L\\\\.F\\\\.C|W\\\\.F\\\\.C|Reserves|U2[0-9]|U1[0-9]|Academy|Girls"))`;
-const anyClubWord = (w, n) => `?item wdt:P31 wd:Q476028 ; rdfs:label ?cl . FILTER(LANG(?cl) = "en" && REGEX(?cl, "${w}") && !REGEX(?cl, "Women|Ladies|Femen|Reserves|U2[0-9]|U1[0-9]|U-?2[0-3]|Academy|Girls| B$| II$"))\n  ${fame(n)}`;
+const ukClubWord = w => `?item wdt:P31 wd:Q476028 ; wdt:P17 wd:Q145 ; rdfs:label ?cl . FILTER(LANG(?cl) IN ("en", "mul") && CONTAINS(?cl, "${w}") && !REGEX(?cl, "Women|Ladies|L\\\\.F\\\\.C|W\\\\.F\\\\.C|Reserves|U2[0-9]|U1[0-9]|Academy|Girls"))`;
+const anyClubWord = (w, n) => `?item wdt:P31 wd:Q476028 ; rdfs:label ?cl . FILTER(LANG(?cl) IN ("en", "mul") && REGEX(?cl, "${w}") && !REGEX(?cl, "Women|Ladies|Femen|Reserves|U2[0-9]|U1[0-9]|U-?2[0-3]|Academy|Girls| B$| II$"))\n  ${fame(n)}`;
 /* p:P115/ps:P115 reads every home-ground statement, so former grounds (White Hart Lane, Highbury) count too */
-const groundWord = w => `?tm p:P115/ps:P115 ?item ; wdt:P641 wd:Q2736 . ?item wdt:P17 wd:Q145 ; rdfs:label ?gl . FILTER(LANG(?gl) = "en" && CONTAINS(?gl, "${w}"))`;
+const groundWord = w => `?tm p:P115/ps:P115 ?item ; wdt:P641 wd:Q2736 . ?item wdt:P17 wd:Q145 ; rdfs:label ?gl . FILTER(LANG(?gl) IN ("en", "mul") && CONTAINS(?gl, "${w}"))`;
 const job = q => `${FOOTBALLER}\n  ?item wdt:P106 wd:${q} .`;
 const tall = (op, m) => `${FOOTBALLER}\n  ?item p:P2048/psn:P2048/wikibase:quantityAmount ?ht . FILTER(?ht ${op} ${m})`;
 
