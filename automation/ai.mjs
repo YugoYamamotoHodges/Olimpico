@@ -38,11 +38,15 @@ function firstObject(t) {
   }
   return null;
 }
-export const available = () => !!KEY();
+/* set when Anthropic rejects the key (401/403): every Claude step is then off for the rest of the run, the Olímpico
+   check falls back to the two-source rule, and the run's public summary says the key needs replacing */
+let keyBad = false;
+export const keyRejected = () => keyBad;
+export const available = () => !!KEY() && !keyBad;
 
 /* one call; returns the parsed JSON object, or null (no key, over budget, or error) */
 export async function ask(model, prompt, maxOut, why, { raw = false, effort = null } = {}) {
-  if (!KEY()) return null;
+  if (!KEY() || keyBad) return null;
   const [pi, po] = PRICE[model] || PRICE["claude-sonnet-5-5"];
   const worst = (prompt.length / 3.5 * pi + maxOut * po) / 1e6;
   if (spend().usd + worst > BUDGET) { console.log(`  AI ${why} skipped: monthly budget ($${BUDGET}) reached`); return null; }
@@ -52,6 +56,7 @@ export async function ask(model, prompt, maxOut, why, { raw = false, effort = nu
         headers: { "x-api-key": KEY(), "anthropic-version": "2023-06-01", "content-type": "application/json" },
         body: JSON.stringify({ model, max_tokens: maxOut, ...LIGHT[model], ...(effort ? { output_config: { effort } } : {}), messages: [{ role: "user", content: prompt }] }) });
       if (res.status === 429 || res.status >= 500) { await sleep(10000 * (attempt + 1)); continue; }
+      if (res.status === 401 || res.status === 403) { keyBad = true; console.log(`  AI ${why}: Anthropic rejected the API key (${res.status}); Claude steps are off for this run`); return null; }
       const j = await res.json();
       if (!res.ok) throw new Error(j.error ? j.error.message : "HTTP " + res.status);
       if (j.usage) record(model, j.usage);
@@ -100,10 +105,11 @@ Don't explain or go through the list in writing: reply with ONLY this JSON objec
    Returns Map(name -> "yes" | "no" | "unsure"), or null if Claude isn't available. */
 export async function verifyAnswers(question, hint, names) {
   if (!names.length) return new Map();
-  if (!KEY()) return null;
+  if (!KEY() || keyBad) return null;
   for (let attempt = 0; attempt < 2; attempt++) {
     const m = await verifyOnce(question, hint, names);
     if (m) return m;
+    if (keyBad) return null;   /* same as no Claude: the two-source rule decides */
   }
   if (spend().usd > BUDGET - 0.05) return null;   /* budget used up: same as no Claude */
   throw new Error("Claude's check of the Olímpico couldn't be read");

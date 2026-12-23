@@ -15,7 +15,7 @@ import { createClient } from "@supabase/supabase-js";
 import { toDbRow, pickOlimpico, starCandidates, setStar, BLOCKED } from "./engine.mjs";
 import { buildIdea } from "./buildidea.mjs";
 import { allIdeas, pairIdea, honoursIdea, CLUB_NAMES } from "./catalog.mjs";
-import { ideas as aiIdeas, available as aiAvailable, spent as aiSpent, verifyAnswers } from "./ai.mjs";
+import { ideas as aiIdeas, available as aiAvailable, spent as aiSpent, verifyAnswers, keyRejected } from "./ai.mjs";
 import { writePrompts, recipeIdea } from "./recipes.mjs";
 import { maint, rework } from "./maint.mjs";
 import { describe, fillDay, addDays, etToday, ENT_GAP } from "./plan.mjs";
@@ -284,6 +284,7 @@ async function main() {
     ...report.map(([day, status, lines]) => `${day} · ${status}` + (lines.some(l => l.startsWith("⚠️")) ? " · short (see the private report)" : "")),
     unused,
     `AI spend this month $${aiSpent().usd.toFixed(2)}`,
+    ...(keyRejected() ? ["⚠️ Anthropic rejected the API key: replace the ANTHROPIC_API_KEY repository secret. Until then only prompts whose Olímpico two sources agree on can be scheduled."] : []),
   ]);
 }
 
