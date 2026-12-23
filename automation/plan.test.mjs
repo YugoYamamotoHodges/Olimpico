@@ -71,10 +71,11 @@ test("runs out gracefully when nothing fits", async () => {
 });
 
 test("describe reads hand-made, Studio-made and autopilot prompts", () => {
-  assert.deepEqual(describe({ id: "ballon", template: "builtin" }), { family: "classic", ents: [], kind: null });
-  assert.deepEqual(describe({ id: "club-q18656", template: "club_players", params: { a: { id: "Q18656" } } }), { family: "club", ents: ["Q18656"], kind: null });
+  assert.deepEqual(describe({ id: "ballon", template: "builtin" }), { family: "classic", ents: [], kind: null, theme: null });
+  assert.deepEqual(describe({ id: "club-q18656", template: "club_players", params: { a: { id: "Q18656" } } }), { family: "club", ents: ["Q18656"], kind: null, theme: null });
   assert.equal(describe({ id: "fun-father", template: "fun", params: { a: { id: "bday-xmas" } } }).kind, "family");
-  assert.deepEqual(describe({ id: "x", template: "fun", auto: { family: "fun", kind: "born", ents: [] } }), { family: "fun", ents: [], kind: "born" });
+  assert.deepEqual(describe({ id: "x", template: "fun", auto: { family: "fun", kind: "born", ents: [] } }), { family: "fun", ents: [], kind: "born", theme: null });
+  assert.equal(describe({ id: "bank-x", template: "bank", auto: { family: "bank", theme: "kits", ents: [] } }).theme, "kits");
 });
 
 test("allowed() blocks a fourth fun prompt and a same-day entity", () => {
@@ -118,4 +119,17 @@ test("when club/nation/pair ideas run out, fun prompts fill the day to 7", async
   const fun = Array.from({ length: 12 }, (_, i) => ({ family: "fun", key: "f" + i, kind: "kind" + i, ents: [] }));
   const got = await fillDay("2026-12-05", 7, [], { fun }, async () => ({ ok: true, spec: { ents: [] }, diff: { known: 10 } }), { rand: () => 0.3 });
   assert.equal(got.length, 7);
+});
+
+test("approved bank prompts come first: 4–5 a day, never two of a theme on one day", async () => {
+  const themes = ["badges", "kits", "badges", "awards", "records", "kits", "usa", "names", "managers", "games"];
+  const bank = themes.map((t, i) => ({ family: "bank", key: "reuse:b" + i, theme: t, kind: null, ents: [] }));
+  const fun = Array.from({ length: 12 }, (_, i) => ({ family: "fun", key: "f" + i, kind: "kind" + i, ents: [] }));
+  const club = Array.from({ length: 4 }, (_, i) => ({ family: "club", key: "c" + i, ents: ["Q" + i] }));
+  const got = await fillDay("2026-12-31", 7, [], { bank, fun, club }, async i => ({ ok: true, spec: { ents: i.ents }, diff: { known: 10 } }), { rand: () => 0.3 });
+  const b = got.filter(g => g.idea.family === "bank");
+  assert.equal(got.length, 7);
+  assert.ok(b.length >= 4 && b.length <= 5, `bank prompts: ${b.length}`);
+  const ts = b.map(g => g.idea.theme);
+  assert.equal(new Set(ts).size, ts.length, "two bank prompts of one theme on a day");
 });

@@ -1,0 +1,62 @@
+# Prompt bank: builds the prompts in automation/bank.mjs into drafts for review in the Studio (see automation/bankbuild.mjs).
+# Runs daily so new recipes get built (and a build the monthly Claude budget stopped carries on); with nothing new it ends in seconds.
+# The repo is public, so this log shows only counts: answers go to the private report (Supabase Storage → reports).
+name: Prompt bank
+
+on:
+  schedule:
+    - cron: "40 11 * * *"
+  workflow_dispatch:
+    inputs:
+      only:
+        description: "Build only these recipe ids (comma-separated). Empty = every recipe not built yet"
+        default: ""
+      rebuild:
+        description: "Rebuild drafts that exist already (never ones you've approved into the schedule)"
+        type: boolean
+        default: false
+      dry_run:
+        description: "Dry run (build and report, save nothing)"
+        type: boolean
+        default: false
+
+concurrency:
+  group: autopilot
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        working-directory: automation
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --no-audit --no-fund
+      # the same cache as the autopilot, so both count this month's Claude spend together
+      - uses: actions/cache/restore@v4
+        with:
+          path: automation/state
+          key: autopilot-state-${{ github.run_id }}
+          restore-keys: autopilot-state-
+      - name: Build the bank
+        run: node bankbuild.mjs
+        env:
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          ONLY: ${{ inputs.only }}
+          REBUILD: ${{ inputs.rebuild && '1' || '' }}
+          DRY_RUN: ${{ inputs.dry_run && '1' || '' }}
+          PUBLIC_LOG: "1"
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: automation/state
+          key: autopilot-state-${{ github.run_id }}

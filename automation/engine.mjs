@@ -131,7 +131,7 @@ async function resolveSenior(cond) {
   return cond;
 }
 /* English Wikipedia page titles -> Wikidata item ids, 50 at a time (titles with no item are dropped) */
-async function titlesToIds(titles) {
+export async function titlesToIds(titles) {
   const ids = [];
   for (let i = 0; i < titles.length; i += 50) {
     const batch = titles.slice(i, i + 50);
