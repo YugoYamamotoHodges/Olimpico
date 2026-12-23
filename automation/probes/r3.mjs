@@ -1,4 +1,4 @@
-const UA = { 'User-Agent': 'OlimpicoProbe/1.0 (https://playolimpico.com; epicyugo@gmail.com)' };
+const UA = { 'User-Agent': 'OlimpicoProbe/1.0 (https://playolimpico.com)' };
 const W = 'https://en.wikipedia.org/w/api.php?format=json&formatversion=2&maxlag=5&';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 async function j(u) { for (let a = 0; a < 6; a++) { await sleep(400); const r = await fetch(u, { headers: UA }); if (r.status === 429 || r.status === 503) { await sleep(5000 * (a + 1)); continue; } if (!r.ok) return { _status: r.status }; return r.json(); } return { _status: 'gave up' }; }

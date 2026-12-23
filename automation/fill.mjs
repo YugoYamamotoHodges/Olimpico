@@ -9,6 +9,7 @@
    schedules tomorrow's leftovers so the game never repeats old prompts.
 
    Env: SUPABASE_SECRET_KEY (required unless DRY_RUN), MODE=plan|night, DRY_RUN=1, DAYS_AHEAD=7, AUTO_APPROVE=true */
+import { PUBLIC, pub, saveReport } from "./publiclog.mjs";   /* first: keeps upcoming prompts out of the public log */
 import { readFileSync, writeFileSync, appendFileSync, existsSync, mkdirSync } from "node:fs";
 import { createClient } from "@supabase/supabase-js";
 import { toDbRow, pickOlimpico, starCandidates, setStar, BLOCKED } from "./engine.mjs";
@@ -37,6 +38,17 @@ if (!KEY && !DRY) {
 const sb = createClient(SB_URL, KEY || PUBLIC_KEY, { auth: { persistSession: false } });
 const out = [];
 const say = s => { console.log(s); out.push(s); };
+
+/* End of a run: the public log and the Actions summary get only `publicLines` (status and counts); the full report,
+   with prompts and answers, goes to the private "reports" bucket. Without PUBLIC_LOG the full report is shown as before. */
+async function finish(publicLines) {
+  if (!PUBLIC) { if (SUMMARY) appendFileSync(SUMMARY, out.join("\n") + "\n"); return; }
+  for (const l of publicLines) pub(l);
+  const path = DRY || !KEY ? null : await saveReport(sb, MODE);
+  const where = path ? `Full report (private): Supabase → Storage → reports → ${path}` : "Full report not saved (dry run or no key).";
+  pub(where);
+  if (SUMMARY) appendFileSync(SUMMARY, [...publicLines, where].join("\n\n") + "\n");
+}
 
 /* ---------- database ---------- */
 async function loadAll() {
@@ -117,9 +129,9 @@ async function approvePlanned(from, to, title) {
 
 async function main() {
   say(`Olímpico autopilot · ${MODE}${AUTO_APPROVE ? " · schedules directly" : " · drafts for review"}${DRY ? " · DRY RUN (nothing saved)" : ""} · today ${today} (Eastern)`);
-  if (MODE === "calibrate") { await import("./calibrate.mjs"); return; }
-  if (MODE === "rework") { await rework(sb, { DRY, say }); if (SUMMARY) appendFileSync(SUMMARY, out.join("\n") + "\n"); return; }
-  if (MODE === "maint") { await maint(sb, { DRY, say }); if (SUMMARY) appendFileSync(SUMMARY, out.join("\n") + "\n"); return; }
+  if (MODE === "calibrate") { await import("./calibrate.mjs"); await finish([`Olímpico autopilot · calibrate · ${today} · done`]); return; }
+  if (MODE === "rework") { await rework(sb, { DRY, say }); await finish([`Olímpico autopilot · rework · ${today} · done`]); return; }
+  if (MODE === "maint") { await maint(sb, { DRY, say }); await finish([`Olímpico autopilot · maint · ${today} · done`]); return; }
   const last0 = addDays(today, DAYS_AHEAD);
   /* 1. planned drafts → schedule (all of them when auto-approving; at night, tomorrow's leftovers otherwise) */
   if (AUTO_APPROVE) await approvePlanned(tomorrow, last0, "Scheduled earlier drafts");
@@ -264,9 +276,20 @@ async function main() {
   say("\n## Planned");
   for (const [day, status, lines] of report) { say(`**${day}** · ${status}`); for (const l of lines) say(`- ${l}`); }
 
-  say(`\nIdeas still unused: ${left.map(([f, n]) => `${f} ${n}`).join(", ")} (about ${Math.floor(left.reduce((a, [, n]) => a + n, 0) / 7)} days' worth before checks)`);
+  const unused = `Ideas still unused: ${left.map(([f, n]) => `${f} ${n}`).join(", ")} (about ${Math.floor(left.reduce((a, [, n]) => a + n, 0) / 7)} days' worth before checks)`;
+  say("\n" + unused);
 
-  if (SUMMARY) appendFileSync(SUMMARY, out.join("\n") + "\n");
+  await finish([
+    `Olímpico autopilot · ${MODE}${DRY ? " · DRY RUN (nothing saved)" : ""} · today ${today} (Eastern)`,
+    ...report.map(([day, status, lines]) => `${day} · ${status}` + (lines.some(l => l.startsWith("⚠️")) ? " · short (see the private report)" : "")),
+    unused,
+    `AI spend this month $${aiSpent().usd.toFixed(2)}`,
+  ]);
 }
 
-main().catch(e => { console.error(e); if (SUMMARY) appendFileSync(SUMMARY, `\n**Failed:** ${e.message}\n`); process.exit(1); });
+main().catch(async e => {
+  console.error(e);
+  if (PUBLIC) { pub("Failed. Details are in the private report."); await saveReport(sb, MODE + "-failed"); }
+  if (SUMMARY) appendFileSync(SUMMARY, PUBLIC ? "\n**Failed.** Details are in the private report.\n" : `\n**Failed:** ${e.message}\n`);
+  process.exit(1);
+});

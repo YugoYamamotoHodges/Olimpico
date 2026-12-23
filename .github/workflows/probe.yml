@@ -1,5 +1,7 @@
-# Research runs: executes a script from a branch with full internet access and
-# saves its output as a downloadable artifact. Touches nothing on the site or database.
+# Research runs: executes a script from a branch with full internet access.
+# The repo is public, so by default the output is NOT shown in this log: it goes to the private
+# Supabase Storage bucket "reports" (probe-<run id>.txt). Tick "public_output" only for output with
+# no upcoming prompts or answers in it.
 name: Probe
 
 on:
@@ -11,9 +13,13 @@ on:
       script:
         description: "Script under automation/probes/ to run"
         default: probe.mjs
+      public_output:
+        description: "Show the output in this public log (only if it holds no upcoming prompts or answers)"
+        type: boolean
+        default: false
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   probe:
@@ -31,18 +37,12 @@ jobs:
         run: |
           mkdir -p probes/out
           npm ci --no-audit --no-fund >/dev/null 2>&1 || true
-          node "probes/${{ inputs.script }}" 2>&1 | tee probes/out/log.txt
+          if [ "${{ inputs.public_output }}" = "true" ]; then
+            node "probes/${{ inputs.script }}" 2>&1 | tee probes/out/log.txt
+          else
+            node "probes/${{ inputs.script }}" > probes/out/log.txt 2>&1 || echo "probe exited with an error (details in the private output)"
+            node refstore.mjs report probes/out/log.txt "probe-${{ github.run_id }}.txt"
+          fi
         env:
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-      # results go to the probe-out branch (only files under automation/, so no site deploy)
-      - name: Save output
-        if: always()
-        working-directory: automation
-        run: |
-          cp -r probes/out /tmp/out
-          git config user.name "probe-bot"; git config user.email "probe-bot@users.noreply.github.com"
-          git checkout --orphan probe-out-tmp
-          git rm -rfq . ; mkdir -p probes ; cp -r /tmp/out probes/out
-          git add probes/out && git commit -qm "probe ${{ github.run_id }}"
-          git push -qf origin HEAD:probe-out
