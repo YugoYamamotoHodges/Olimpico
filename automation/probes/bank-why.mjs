@@ -15,5 +15,6 @@ for (const l of text.split("\n")) {
   const d = l.match(/^\s+dropped (\d+): (.*)$/);
   if (d) { const parts = d[2].split("; "); const why = {}; for (const p of parts) { const w = (p.match(/\(([^)]*)\)$/) || [, "?"])[1]; why[w] = (why[w] || 0) + 1; } console.log("  dropped", d[1], JSON.stringify(why)); continue; }
   const s = l.match(/^\s+strict check removed (\d+):/); if (s) console.log("  strict check removed", s[1]);
+  const ai = l.match(/^\s+AI (.*)$/); if (ai) console.log("  AI " + ai[1].replace(/"[^"]*"/g, '"…"').replace(/: [^:]*$/, m => m.length > 140 ? m.slice(0, 140) + "…" : m));
   if (/reference page (missing|failed)/.test(l)) console.log("  " + l.trim());
 }
