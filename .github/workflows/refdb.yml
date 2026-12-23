@@ -1,5 +1,6 @@
 # Rebuilds the reference database (who played for which club / national team, from several sources, cleaned)
-# every Monday and publishes it to the refdb-data branch, where the autopilot reads it. See automation/refdb/README.md.
+# every Monday and uploads it to private Supabase Storage (bucket "refdb"), where the autopilot reads it.
+# It holds every answer the autopilot can use, so it is kept out of this public repo. See automation/refdb/README.md.
 name: Reference database
 
 on:
@@ -8,7 +9,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: refdb
@@ -29,12 +30,15 @@ jobs:
         run: python automation/refdb/build.py --out /tmp/refdb/out
         env:
           FOOTBALL_DATA_KEY: ${{ secrets.FOOTBALL_DATA_KEY }}
-      - name: Publish to the refdb-data branch (replaces the previous build; touches nothing the site serves)
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Upload to private storage (replaces the previous build)
+        working-directory: automation
         run: |
-          cd /tmp/refdb/out
-          git init -q -b refdb-data && git config user.name "refdb-bot" && git config user.email "refdb-bot@users.noreply.github.com"
-          cp report.md README.md
-          git add answers.json refdb.sqlite README.md && git commit -qm "Reference database $(date -u +%F)"
-          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" refdb-data
+          npm ci --no-audit --no-fund
+          node refstore.mjs upload /tmp/refdb/out
+        env:
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
       - if: always()
         run: cat /tmp/refdb/out/report.md >> "$GITHUB_STEP_SUMMARY" || true

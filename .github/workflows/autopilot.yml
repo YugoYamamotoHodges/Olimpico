@@ -1,4 +1,5 @@
-# Olímpico prompt autopilot: keeps the next 7 days of prompts planned as drafts for review.
+# Olímpico prompt autopilot: keeps the next 7 days of prompts scheduled.
+# The repo is public, so this log never shows prompts or answers: the full report goes to private Supabase Storage (reports bucket).
 # Morning run plans; night run also approves tomorrow's unreviewed drafts so the game never repeats.
 # Run it by hand any time: Actions tab → Prompt autopilot → Run workflow.
 name: Prompt autopilot
@@ -51,9 +52,12 @@ jobs:
           path: automation/state
           key: autopilot-state-${{ github.run_id }}
           restore-keys: autopilot-state-
-      # the weekly reference database (automation/refdb): cleaned, multi-source club and national-team lists
+      # the weekly reference database (automation/refdb): cleaned, multi-source club and national-team lists,
+      # kept in private Supabase Storage (not in this public repo)
       - name: Fetch the reference database
-        run: mkdir -p state && (git fetch -q --depth 1 origin refdb-data && git show FETCH_HEAD:answers.json > state/refdb.json || echo "no reference database yet")
+        run: mkdir -p state && node refstore.mjs download state/refdb.json
+        env:
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
       - name: Fill the schedule
         run: node fill.mjs
         env:
@@ -63,6 +67,8 @@ jobs:
           DAYS_AHEAD: ${{ inputs.days_ahead || '7' }}
           AUTO_APPROVE: ${{ vars.AUTO_APPROVE || 'true' }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          # this repo is public: the log shows only counts; prompts and answers go to a private report
+          PUBLIC_LOG: "1"
       # calibrate mode: save the fitted weights (automation/ only, so no site deploy)
       - name: Save fitted rarity weights
         if: ${{ inputs.mode == 'calibrate' }}
