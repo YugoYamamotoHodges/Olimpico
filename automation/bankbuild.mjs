@@ -17,7 +17,7 @@ import { PUBLIC, pub, saveReport } from "./publiclog.mjs";
 import { createClient } from "@supabase/supabase-js";
 import { BANK } from "./bank.mjs";
 import { buildRows, fetchViews, titleNames, titlesToIds, norm, cleanLabel, toDbRow, tierRows, RARITY, sparql } from "./engine.mjs";
-import { wikitext, links, canonicalTitles, wikipediaSays, titleOf } from "./wiki.mjs";
+import { wp, wikitext, links, canonicalTitles, wikipediaSays, titleOf } from "./wiki.mjs";
 import { ask, AUDIENCE, MODELS, verifyAnswers, recall, available as aiAvailable, spent, keyRejected } from "./ai.mjs";
 import { confirmStar } from "./star.mjs";
 
@@ -79,8 +79,19 @@ Reply with ONLY this JSON object: {"answers": [["${plain ? "Throw-in" : "Kaká"}
 /* step 2: Wikipedia articles, as answer rows. r.typeOk says whether Wikidata has it as the right kind of thing; ones that
    aren't are kept only if a reference page names them (Wikidata's occupation data has gaps: two Golden Boy winners lacked it). */
 const tkey = t => norm(String(t).normalize("NFC"));
+/* a name with no article of its own ("Anderson") → the article Wikipedia's search finds for it as this kind of thing
+   ("Anderson (footballer, born 1988)"), if that article's title starts with the name */
+const SEARCH_WORD = { player: "footballer", club: "football club", nation: "national football team", stadium: "stadium", city: "city", person: "football", school: "university", game: "video game", work: "football film", any: "" };
+async function searchTitle(name, type) {
+  try {
+    const j = await wp(`action=query&list=search&srlimit=3&srsearch=${encodeURIComponent(`${name} ${SEARCH_WORD[type] || ""}`.trim())}`);
+    const hit = ((j.query && j.query.search) || []).find(h => norm(h.title).startsWith(norm(name)));
+    return hit ? hit.title : null;
+  } catch { return null; }
+}
 async function resolve(b, items) {
   const canon = await canonicalTitles(items.map(i => i.title));
+  for (const i of items) if (!canon.has(i.title)) { const t = await searchTitle(i.title, b.type); if (t) canon.set(i.title, t); }
   const byTitle = new Map();
   for (const i of items) { const t = canon.get(i.title); if (t && !byTitle.has(tkey(t))) byTitle.set(tkey(t), i); }
   const missing = items.filter(i => !canon.has(i.title)).map(i => i.title);
