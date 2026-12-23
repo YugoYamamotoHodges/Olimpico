@@ -76,32 +76,35 @@ Reply with ONLY this JSON object: {"answers": [["${plain ? "Throw-in" : "Kaká"}
   return out.slice(0, b.max);
 }
 
-/* step 2: Wikipedia articles of the right type, as answer rows */
+/* step 2: Wikipedia articles, as answer rows. r.typeOk says whether Wikidata has it as the right kind of thing; ones that
+   aren't are kept only if a reference page names them (Wikidata's occupation data has gaps: two Golden Boy winners lacked it). */
+const tkey = t => norm(String(t).normalize("NFC"));
 async function resolve(b, items) {
   const canon = await canonicalTitles(items.map(i => i.title));
   const byTitle = new Map();
-  for (const i of items) { const t = canon.get(i.title); if (t && !byTitle.has(t)) byTitle.set(t, i); }
+  for (const i of items) { const t = canon.get(i.title); if (t && !byTitle.has(tkey(t))) byTitle.set(tkey(t), i); }
   const missing = items.filter(i => !canon.has(i.title)).map(i => i.title);
   if (!byTitle.size) return { rows: [], missing };
-  const ids = await titlesToIds([...byTitle.keys()]);
-  let rows = [];
+  const ids = await titlesToIds([...new Set(items.map(i => canon.get(i.title)).filter(Boolean))]);
+  const rows = [], typeOk = new Set();
   for (let i = 0; i < ids.length; i += 200) {
     const vals = ids.slice(i, i + 200).map(q => "wd:" + q).join(" ");
-    rows.push(...await buildRows(`__CORE__VALUES ?item { ${vals} }\n  ${TYPE[b.type] || ""}__POST__`, [], { views: false }));
+    rows.push(...await buildRows(`__CORE__VALUES ?item { ${vals} }__POST__`, [], { views: false }));
+    if (TYPE[b.type]) for (const x of await sparql(`SELECT DISTINCT ?item WHERE { VALUES ?item { ${vals} } ${TYPE[b.type]} }`)) typeOk.add(x.item.value.split("/").pop());
   }
   titleNames(rows);
   /* "Pontiac, Michigan" is typed "Pontiac" */
   if (b.type === "city") for (const r of rows) if (/,/.test(r.name)) { r.al.unshift(r.name); r.name = r.name.replace(/,.*$/, "").trim(); }
-  const got = new Set();
   for (const r of rows) {
-    const t = titleOf(r.article); got.add(t);
-    const src = byTitle.get(t); if (!src) continue;
+    r.typeOk = !TYPE[b.type] || typeOk.has(r.qid);
+    const src = byTitle.get(tkey(titleOf(r.article))); if (!src) continue;
     const have = new Set([norm(r.name), ...r.al.map(norm)]);
     for (const a of src.aka) { const k = norm(cleanLabel(a)); if (k.length >= 3 && !have.has(k)) { r.al.push(cleanLabel(a)); have.add(k); } }
     r.al = r.al.slice(0, 10);
   }
-  const wrongType = [...byTitle.keys()].filter(t => !got.has(t));
-  return { rows, missing, wrongType };
+  const got = new Set(rows.map(r => tkey(titleOf(r.article))));
+  const noItem = [...byTitle.keys()].filter(t => !got.has(t)).map(t => byTitle.get(t).title);
+  return { rows, missing: [...missing, ...noItem] };
 }
 
 /* step 3: second sources. Marks r.c = "both" where one confirms. Returns whether the recipe has a second source at all. */
@@ -114,8 +117,11 @@ async function secondSource(b, rows, pages) {
       for (const r of rows) if ([r.name, ...r.al].some(n => n.length >= 3 && text.includes(n.toLowerCase()))) r.c = "both";
     } else {
       const linked = await canonicalTitles([...new Set(pages.flatMap(p => links(p.text)))]);
-      const set = new Set(linked.values());
-      for (const r of rows) if (set.has(titleOf(r.article))) r.c = "both";
+      const set = new Set([...linked.values()].map(tkey));
+      /* the page's text too, with template pipes read as spaces: {{sortname|Rafael|van der Vaart}} names Rafael van der Vaart */
+      const text = " " + norm(pages.map(p => p.text.replace(/[|{}\[\]=]/g, " ")).join(" ")) + " ";
+      const said = n => { const k = norm(n); return k.length >= 4 && text.includes(" " + k + " "); };
+      for (const r of rows) if (set.has(tkey(titleOf(r.article))) || said(cleanLabel(titleOf(r.article))) || said(r.name)) r.c = "both";
     }
   }
   if (b.rule) { has = true; for (const r of rows) if (b.rule(titleOf(r.article) || r.name) || b.rule(r.name)) r.c = "both"; }
@@ -148,15 +154,17 @@ async function buildOne(b) {
   log(`  Claude listed ${items.length}`);
 
   let rows, dropped = [];
-  if (b.type === "plain") rows = items.map(i => ({ name: i.title, qid: null, pv: 1, sl: 0, article: "", al: i.aka, v: true }));
+  if (b.type === "plain") rows = items.map(i => ({ name: i.title, qid: null, pv: 1, sl: 0, article: "", al: i.aka, v: true, typeOk: true }));
   else {
     const r = await resolve(b, items);
     rows = r.rows;
-    dropped = [...r.missing.map(t => `${t} (no Wikipedia article)`), ...(r.wrongType || []).map(t => `${t} (not a ${b.type})`)];
+    dropped = r.missing.map(t => `${t} (no Wikipedia article)`);
     if (dropped.length) log(`  dropped ${dropped.length}: ${dropped.slice(0, 30).join("; ")}`);
   }
 
   const has = await secondSource(b, rows, pages);
+  const wrongType = rows.filter(r => !r.typeOk && r.c !== "both");
+  if (wrongType.length) { log(`  dropped ${wrongType.length} that Wikidata doesn't have as a ${b.type}: ${wrongType.map(r => r.name).join("; ")}`); rows = rows.filter(r => !wrongType.includes(r)); dropped.push(...wrongType.map(r => `${r.name} (not a ${b.type})`)); }
   const both = rows.filter(r => r.c === "both").length;
   const checked = await strictCheck(b, rows);
   if (!checked) return { ok: false, why: "Claude unavailable for the strict check" };

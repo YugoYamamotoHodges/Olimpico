@@ -9,6 +9,7 @@ let cur = null;
 for (const l of text.split("\n")) {
   const h = l.match(/^## (bank-[a-z0-9-]+):/); if (h) { cur = h[1]; console.log("\n" + cur); continue; }
   if (!cur) continue;
+  const dw = l.match(/^\s+dropped (\d+) that Wikidata/); if (dw) { console.log("  dropped " + dw[1] + " (not the right type on Wikidata)"); continue; }
   const m = l.match(/^\s+(Claude listed \d+|\d+ answers · .*|Olímpico: .*|no Olímpico.*)$/);
   if (m) { console.log("  " + m[1].replace(/Olímpico: [^·]+·/, "Olímpico: (hidden) ·")); continue; }
   const d = l.match(/^\s+dropped (\d+): (.*)$/);
