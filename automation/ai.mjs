@@ -40,8 +40,9 @@ function firstObject(t) {
 }
 /* set when Anthropic rejects the key (401/403): every Claude step is then off for the rest of the run, the Olímpico
    check falls back to the two-source rule, and the run's public summary says the key needs replacing */
-let keyBad = false;
+let keyBad = false, offWhy = "";
 export const keyRejected = () => keyBad;
+export const claudeOffReason = () => offWhy;
 export const available = () => !!KEY() && !keyBad;
 
 /* one call; returns the parsed JSON object, or null (no key, over budget, or error) */
@@ -56,8 +57,10 @@ export async function ask(model, prompt, maxOut, why, { raw = false, effort = nu
         headers: { "x-api-key": KEY(), "anthropic-version": "2023-06-01", "content-type": "application/json" },
         body: JSON.stringify({ model, max_tokens: maxOut, ...LIGHT[model], ...(effort ? { output_config: { effort } } : {}), messages: [{ role: "user", content: prompt }] }) });
       if (res.status === 429 || res.status >= 500) { await sleep(10000 * (attempt + 1)); continue; }
-      if (res.status === 401 || res.status === 403) { keyBad = true; console.log(`  AI ${why}: Anthropic rejected the API key (${res.status}); Claude steps are off for this run`); return null; }
+      if (res.status === 401 || res.status === 403) { keyBad = true; offWhy = "Anthropic rejected the API key: replace the ANTHROPIC_API_KEY repository secret"; console.log(`  AI ${why}: Anthropic rejected the API key (${res.status}); Claude steps are off for this run`); return null; }
       const j = await res.json();
+      /* out of credits: retrying can't help, so Claude is off for the run (the same fallback as a rejected key) */
+      if (!res.ok && /credit balance/i.test((j.error && j.error.message) || "")) { keyBad = true; offWhy = "the Anthropic account is out of credits: add credits at console.anthropic.com (Plans & Billing)"; console.log(`  AI ${why}: ${offWhy}; Claude steps are off for this run`); return null; }
       if (!res.ok) throw new Error(j.error ? j.error.message : "HTTP " + res.status);
       if (j.usage) record(model, j.usage);
       const text = (j.content || []).filter(c => c.type === "text").map(c => c.text || "").join("");

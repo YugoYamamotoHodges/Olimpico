@@ -18,7 +18,7 @@ import { createClient } from "@supabase/supabase-js";
 import { BANK } from "./bank.mjs";
 import { buildRows, fetchViews, titleNames, titlesToIds, norm, cleanLabel, toDbRow, tierRows, RARITY, sparql } from "./engine.mjs";
 import { wp, wikitext, links, canonicalTitles, wikipediaSays, titleOf } from "./wiki.mjs";
-import { ask, AUDIENCE, MODELS, verifyAnswers, recall, available as aiAvailable, spent, keyRejected } from "./ai.mjs";
+import { ask, AUDIENCE, MODELS, verifyAnswers, recall, available as aiAvailable, spent, keyRejected, claudeOffReason } from "./ai.mjs";
 import { confirmStar } from "./star.mjs";
 
 const KEY = process.env.SUPABASE_SECRET_KEY, DRY = !!process.env.DRY_RUN;
@@ -224,9 +224,10 @@ async function main() {
   const results = [];
   for (const b of todo) {
     if (spent().usd > BUDGET - LEAVE) { pub(`Stopped: Claude spend this month $${spent().usd.toFixed(2)}, leaving $${LEAVE} for the autopilot. The next run carries on.`); break; }
-    if (keyRejected()) { pub("Stopped: Anthropic rejected the API key."); break; }
+    if (keyRejected()) { pub(`Stopped: ${claudeOffReason()}. The next run carries on.`); break; }
     let res;
     try { res = await buildOne(b); } catch (e) { res = { ok: false, why: "error: " + e.message }; }
+    if (keyRejected() && !res.ok) { pub(`Stopped: ${claudeOffReason()}. The next run carries on.`); break; }
     results.push([b, res]);
     pub(`${b.id} · ${res.ok ? `built, ${res.n} answers${res.star ? "" : ", no Olímpico yet"}` : "not built: " + res.why}`);
   }
