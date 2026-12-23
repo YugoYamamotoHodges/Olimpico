@@ -15,7 +15,9 @@ import { createClient } from "@supabase/supabase-js";
 import { toDbRow, pickOlimpico, starCandidates, setStar, BLOCKED } from "./engine.mjs";
 import { buildIdea } from "./buildidea.mjs";
 import { allIdeas, pairIdea, honoursIdea, CLUB_NAMES } from "./catalog.mjs";
-import { ideas as aiIdeas, available as aiAvailable, spent as aiSpent, verifyAnswers, keyRejected } from "./ai.mjs";
+import { ideas as aiIdeas, available as aiAvailable, spent as aiSpent, keyRejected } from "./ai.mjs";
+import { confirmStar } from "./star.mjs";
+import { REPLACED } from "./bank.mjs";
 import { writePrompts, recipeIdea } from "./recipes.mjs";
 import { maint, rework } from "./maint.mjs";
 import { describe, fillDay, addDays, etToday, ENT_GAP } from "./plan.mjs";
@@ -78,28 +80,6 @@ for (const k of Object.keys(skip)) if (skip[k].until < today) delete skip[k];
 mkdirSync(new URL("./state/", import.meta.url).pathname, { recursive: true });
 function saveSkip() { if (DRY) return; writeFileSync(SKIP_FILE, JSON.stringify(skip, null, 1)); }
 
-/* The Olímpico (the one starred answer every player sees as the day's best) must be correct beyond doubt:
-   only answers both sources agree on (when a second source was checked), with no doubt flags, that Claude is certain
-   fit the prompt exactly. The rarest such answer wins. Returns the starred name, or null if none could be confirmed
-   (then the prompt isn't scheduled). */
-async function confirmStar(row) {
-  const cur = (row.answers.find(a => a[1] === 5) || [])[0] || null;
-  if (cur && row.meta && row.meta.starCheck && row.meta.starCheck.name === cur) return cur;
-  let cands = starCandidates(row);
-  if (cur && cands.includes(cur)) cands = [cur, ...cands.filter(n => n !== cur)];
-  if (!cands.length) return null;
-  const v = await verifyAnswers(row.q, row.hint, cands);   /* throws if Claude's reply can't be read: caller leaves the row as it was */
-  let pick = null, by = "";
-  if (v) { pick = cands.find(n => v.get(n) === "yes") || null; by = "Claude + sources"; }
-  else {
-    /* Claude unavailable (no key or monthly budget used): only an answer two independent sources agree on */
-    const both = new Set(((row.meta && row.meta.rows) || []).filter(m => m.c === "both").map(m => m.n));
-    pick = cands.find(n => both.has(n)) || null; by = "two sources";
-  }
-  setStar(row, pick);
-  row.meta = { ...(row.meta || {}), starCheck: pick ? { name: pick, by, at: new Date().toISOString() } : null };
-  return pick;
-}
 
 /* Schedule planned drafts for days from..to: tidy them, star an Olímpico if none, keep their planned slot if free. */
 async function approvePlanned(from, to, title) {
@@ -166,12 +146,14 @@ async function main() {
     if (bad) { if (r.auto) reusable.push(r); continue; } /* stale or bumped by a manual approval: plan it again */
     placed.push({ day, ...describe(r) }); take(day, slot);
   }
-  for (const r of rows.filter(r => r.status === "draft" && r.auto && !r.plan)) reusable.push(r);
+  /* bank drafts only once Yugo has approved them in the Studio */
+  const bankOk = r => !(r.auto && r.auto.family === "bank") || (r.auto.bank && r.auto.bank.approved);
+  for (const r of rows.filter(r => r.status === "draft" && r.auto && !r.plan && bankOk(r))) reusable.push(r);
 
   /* idea pool: every catalog idea that isn't already in the database or resting after a failed check */
   const pool = {};
   for (const r of reusable) (pool[describe(r).family] ||= []).push({ ...describe(r), reuse: r.id, key: "reuse:" + r.id });
-  const ideas = allIdeas().filter(i => !skip[i.key]);
+  const ideas = allIdeas().filter(i => !skip[i.key] && !REPLACED.has(i.key));   /* the bank asks those itself */
   let resolveFails = 0;
   for (let i = 0; i < ideas.length; i += 6) await Promise.all(ideas.slice(i, i + 6).map(async idea => {
     try { idea.spec = await idea.make(); idea.ents = idea.spec.ents; } catch (e) { idea.dead = true; resolveFails++; console.log(`  can't resolve ${idea.key}: ${e.message}`); }

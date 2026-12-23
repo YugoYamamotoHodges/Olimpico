@@ -75,10 +75,13 @@ function query(cond, apps = [], withPos = false) {
   ${cond}
   ${opt}
   OPTIONAL { ?item wdt:P569 ?dob0 }
-  ?item rdfs:label ?label . FILTER(LANG(?label) = "en")
+  OPTIONAL { ?item rdfs:label ?enLabel . FILTER(LANG(?enLabel) = "en") }
+  OPTIONAL { ?item rdfs:label ?mulLabel . FILTER(LANG(?mulLabel) = "mul") }
+  BIND(COALESCE(?enLabel, ?mulLabel) AS ?label)   # Wikidata now keeps many names only as "mul" (Messi, Agüero): English-only dropped them
+  FILTER(BOUND(?label))
   ?item wikibase:sitelinks ?sl .
   ?article schema:about ?item ; schema:isPartOf <https://en.wikipedia.org/> .
-  OPTIONAL { ?item skos:altLabel ?alt . FILTER(LANG(?alt) = "en") }
+  OPTIONAL { ?item skos:altLabel ?alt . FILTER(LANG(?alt) IN ("en", "mul")) }
 } GROUP BY ?item ?label ?sl ?article LIMIT 4000`;
 }
 export function cleanLabel(s) { return s.replace(/\s*\(.*?\)\s*$/, "").replace(/\s+(A\.F\.C\.|F\.C\.|AFC|FC)$/, "").replace(/\s+(men's\s+)?national\s+(association\s+)?(football|soccer)\s+team$/i, "").trim(); }
@@ -131,7 +134,7 @@ async function resolveSenior(cond) {
   return cond;
 }
 /* English Wikipedia page titles -> Wikidata item ids, 50 at a time (titles with no item are dropped) */
-async function titlesToIds(titles) {
+export async function titlesToIds(titles) {
   const ids = [];
   for (let i = 0; i < titles.length; i += 50) {
     const batch = titles.slice(i, i + 50);

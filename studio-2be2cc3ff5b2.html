@@ -331,10 +331,13 @@ function query(cond, apps = [], withPos = false) {
   return `SELECT ?item ?label ?sl ?article (GROUP_CONCAT(DISTINCT ?alt; separator="|") AS ?alts) ${sel} WHERE {
   ${cond}
   ${opt}
-  ?item rdfs:label ?label . FILTER(LANG(?label) = "en")
+  OPTIONAL { ?item rdfs:label ?enLabel . FILTER(LANG(?enLabel) = "en") }
+  OPTIONAL { ?item rdfs:label ?mulLabel . FILTER(LANG(?mulLabel) = "mul") }
+  BIND(COALESCE(?enLabel, ?mulLabel) AS ?label)   # Wikidata now keeps many names only as "mul" (Messi, Agüero): English-only dropped them
+  FILTER(BOUND(?label))
   ?item wikibase:sitelinks ?sl .
   ?article schema:about ?item ; schema:isPartOf <https://en.wikipedia.org/> .
-  OPTIONAL { ?item skos:altLabel ?alt . FILTER(LANG(?alt) = "en") }
+  OPTIONAL { ?item skos:altLabel ?alt . FILTER(LANG(?alt) IN ("en", "mul")) }
 } GROUP BY ?item ?label ?sl ?article LIMIT 4000`;
 }
 function cleanLabel(s) { return s.replace(/\s*\(.*?\)\s*$/, "").replace(/\s+(A\.F\.C\.|F\.C\.|AFC|FC)$/, "").replace(/\s+(men's\s+)?national\s+(association\s+)?(football|soccer)\s+team$/i, "").trim(); }
@@ -548,7 +551,7 @@ const MEN = "FILTER NOT EXISTS { ?item wdt:P21 wd:Q6581072 }";
 const FOOTBALLER = "?item wdt:P106 wd:Q937857 .";
 const INTL = `?item wdt:P54 ?ntx . ?ntx wdt:P31 wd:Q135408445 . ${MEN}`; /* has played for a men's senior national team */
 const fame = n => `?item wikibase:sitelinks ?slx . FILTER(?slx >= ${n})`;
-const clubWord = w => `?item wdt:P31 wd:Q476028 ; wdt:P17 wd:Q145 ; rdfs:label ?cl . FILTER(LANG(?cl) = "en" && CONTAINS(?cl, "${w}") && !REGEX(?cl, "Women|Ladies|L\\\\.F\\\\.C|W\\\\.F\\\\.C|Reserves|U2[0-9]|U1[0-9]|Academy|Girls"))`;
+const clubWord = w => `?item wdt:P31 wd:Q476028 ; wdt:P17 wd:Q145 ; rdfs:label ?cl . FILTER(LANG(?cl) IN ("en", "mul") && CONTAINS(?cl, "${w}") && !REGEX(?cl, "Women|Ladies|L\\\\.F\\\\.C|W\\\\.F\\\\.C|Reserves|U2[0-9]|U1[0-9]|Academy|Girls"))`;
 /* each idea: core = a lean query that finds candidates; post = extra checks run on each batch of candidates (cheap there) */
 const FUN = {
   father:     { q: "Name an international footballer whose father also played professionally", hint: "Men's senior internationals whose dad was a pro too.", core: `${FOOTBALLER}\n  ?item wdt:P22 ?fa . ?fa wdt:P106 wd:Q937857 .`, post: INTL, min: 20 },
@@ -684,7 +687,7 @@ async function nextInQueue(afterId) {
 }
 async function loadDrafts() {
   const list = $("draftList"); list.innerHTML = "<p class='dim'>Loading…</p>";
-  const { data, error } = await sb.from("prompts").select("id,q,status,answers,day,updated_at,plan:meta->plan,known:meta->auto->known").eq("status", "draft").order("updated_at", { ascending: false });
+  const { data, error } = await sb.from("prompts").select("id,q,status,answers,day,updated_at,plan:meta->plan,known:meta->auto->known,fam:meta->auto->family,bank:meta->auto->bank").eq("status", "draft").order("updated_at", { ascending: false });
   list.innerHTML = "";
   if (error) { list.append(el("p", "status err", error.message)); return; }
   if (!data.length) { list.append(el("p", "dim", "No drafts. The autopilot adds the next week's drafts every morning, or generate some on the Generate tab.")); return; }
@@ -700,7 +703,8 @@ async function loadDrafts() {
   const item = r => {
     const it = el("div", "item"); const left = el("div");
     const stars = (r.answers || []).filter(a => a[1] === 5).length;
-    left.append(el("div", "q", r.q), el("div", "meta", `${(r.answers || []).length} answers${r.known != null ? ` · ${r.known} well known` : ""} · ${stars ? stars + " Olímpico picked" : "no Olímpico yet"}`));
+    const bankTag = r.fam === "bank" ? (r.bank && r.bank.approved ? " · ✓ in the bank" : " · prompt bank: needs your review") : "";
+    left.append(el("div", "q", r.q), el("div", "meta", `${(r.answers || []).length} answers${r.known != null ? ` · ${r.known} well known` : ""} · ${stars ? stars + " Olímpico picked" : "no Olímpico yet"}${bankTag}`));
     const b = el("button", "primary", "Review"); b.type = "button";
     b.addEventListener("click", () => openDraft(r.id));
     it.append(left, b); return it;
@@ -719,6 +723,8 @@ let filterText = "", showAll = false, onlyUnk = false;
 function editorMode() {
   const live = editing && editing.status === "approved";
   $("approveBtn").classList.toggle("hidden", live);
+  const isBank = editing && editing.auto && editing.auto.family === "bank";
+  $("approveBtn").textContent = isBank ? (editing.auto.bank && editing.auto.bank.approved ? "Save (in the bank)" : "Add to the bank") : "Approve & schedule";
   $("saveBtn").textContent = live ? "Save changes (live)" : "Save draft";
   $("cutBtn").textContent = live ? "Remove from schedule" : "Cut";
   $("backBtn").textContent = live ? "← Back to schedule" : "← Back to drafts";
@@ -845,6 +851,14 @@ $("approveBtn").addEventListener("click", async () => {
   if (stars < 1 || stars > 2) return setStatus("editStatus", "Pick 1 or 2 Olímpico answers (★) first.", "err");
   if (!d.q.trim()) return setStatus("editStatus", "The prompt needs text.", "err");
   const keys = new Map(); for (const r of d.rows) for (const n of [r.name, ...r.al]) { const k = norm(n); if (keys.has(k) && keys.get(k) !== r) return setStatus("editStatus", `"${n}" points to two answers. Remove it from one of them.`, "err"); keys.set(k, r); }
+  if (d.auto && d.auto.family === "bank") {   /* a prompt-bank draft: approving adds it to the bank; the autopilot schedules it */
+    $("approveBtn").disabled = true;
+    const before = d.auto;
+    d.auto = { ...d.auto, reviewed: true, bank: { ...(d.auto.bank || {}), approved: true, approvedAt: new Date().toISOString() } };
+    try { await saveDraft(d); setStatus("editStatus", "Added to the bank. The autopilot puts 4–5 bank prompts on each new day.", "ok"); setTimeout(() => nextInQueue(d.id), 900); }
+    catch (e) { d.auto = before; setStatus("editStatus", e.message, "err"); }
+    $("approveBtn").disabled = false; return;
+  }
   $("approveBtn").disabled = true; setStatus("editStatus", "Scheduling…");
   try {
     const { day, slot } = await plannedSlot(d) || await nextSlot();
