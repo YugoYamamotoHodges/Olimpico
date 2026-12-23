@@ -3,7 +3,7 @@
    data (Wikidata / Wikipedia / reference database) → names tidied → reference-database check → era (1990 at the earliest)
    chosen so the list has at most CAP answers → Claude's review (wrong / missing answers) → Claude's share estimates → difficulty check.
    Returns { ok, answers, diff } or { ok: false, reason, skipDays }. */
-import { assocFactor, buildRows, fetchViews, difficulty, crossCheck, titleNames, clubNames, reconcile, refdbTeam, eraFilter, CAP, ERAS, refdb, activeSince } from "./engine.mjs";
+import { norm, cleanLabel, assocFactor, buildRows, fetchViews, difficulty, crossCheck, titleNames, clubNames, reconcile, refdbTeam, eraFilter, CAP, ERAS, refdb, activeSince } from "./engine.mjs";
 import { review, recall, findItems } from "./ai.mjs";
 import { wikipediaSays, titleOf } from "./wiki.mjs";
 
@@ -24,6 +24,13 @@ export async function buildIdea(s, log = console.log) {
   /* page views are fetched once, for the final list only (a club can have 1,500 players before the era cut) */
   let answers = await buildRows(s.cond, s.apps || [], { views: false });
   if (s.nameFromTitle) titleNames(answers);
+  else if (!s.clubNames && s.people !== false) {
+    /* names as English Wikipedia has them (Wikidata labels can be vandalised, e.g. "Marc Hagit Cucurella"); the old label
+       stays as an accepted spelling. Skipped where two answers would end up with the same name. */
+    const count = new Map();
+    for (const r of answers) { const k = norm(cleanLabel(titleOf(r.article) || r.name)); count.set(k, (count.get(k) || 0) + 1); }
+    titleNames(answers.filter(r => r.article && count.get(norm(cleanLabel(titleOf(r.article)))) === 1));
+  }
   if (s.clubNames) clubNames(answers);
   if (s.keep) answers = answers.filter(s.keep);
   if (s.annotate) { s.annotate(answers); for (const r of answers) if (r.apps > 0) r.assoc = assocFactor(r.apps); }

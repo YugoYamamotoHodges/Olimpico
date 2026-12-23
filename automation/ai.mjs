@@ -29,10 +29,19 @@ function record(model, usage) {
   fs.mkdirSync(new URL("./state/", import.meta.url).pathname, { recursive: true }); fs.writeFileSync(SPEND, JSON.stringify(s));
 }
 export function spent() { return spend(); }
+function firstObject(t) {
+  let depth = 0, inStr = false, esc = false;
+  for (let i = 0; i < t.length; i++) {
+    const c = t[i];
+    if (inStr) { if (esc) esc = false; else if (c === "\\") esc = true; else if (c === '"') inStr = false; continue; }
+    if (c === '"') inStr = true; else if (c === "{") depth++; else if (c === "}" && --depth === 0) return t.slice(0, i + 1);
+  }
+  return null;
+}
 export const available = () => !!KEY();
 
 /* one call; returns the parsed JSON object, or null (no key, over budget, or error) */
-export async function ask(model, prompt, maxOut, why, { raw = false } = {}) {
+export async function ask(model, prompt, maxOut, why, { raw = false, effort = null } = {}) {
   if (!KEY()) return null;
   const [pi, po] = PRICE[model] || PRICE["claude-sonnet-5-5"];
   const worst = (prompt.length / 3.5 * pi + maxOut * po) / 1e6;
@@ -41,7 +50,7 @@ export async function ask(model, prompt, maxOut, why, { raw = false } = {}) {
     try {
       const res = await fetch("https://api.anthropic.com/v1/messages", { method: "POST", signal: AbortSignal.timeout(180000),
         headers: { "x-api-key": KEY(), "anthropic-version": "2023-06-01", "content-type": "application/json" },
-        body: JSON.stringify({ model, max_tokens: maxOut, ...LIGHT[model], messages: [{ role: "user", content: prompt }] }) });
+        body: JSON.stringify({ model, max_tokens: maxOut, ...LIGHT[model], ...(effort ? { output_config: { effort } } : {}), messages: [{ role: "user", content: prompt }] }) });
       if (res.status === 429 || res.status >= 500) { await sleep(10000 * (attempt + 1)); continue; }
       const j = await res.json();
       if (!res.ok) throw new Error(j.error ? j.error.message : "HTTP " + res.status);
@@ -51,7 +60,12 @@ export async function ask(model, prompt, maxOut, why, { raw = false } = {}) {
       if (raw) return text;
       const a = text.indexOf("{"), b = text.lastIndexOf("}");
       if (a < 0 || b <= a) { console.log(`  AI ${why}: no JSON in the reply (${j.stop_reason}): ${text.slice(0, 120)}`); return null; }   /* paid for: don't retry */
-      try { return JSON.parse(text.slice(a, b + 1)); } catch (e) { console.log(`  AI ${why}: unreadable JSON: ${e.message}`); return null; }
+      try { return JSON.parse(text.slice(a, b + 1)); } catch (e) {
+        /* the model sometimes adds a second object or a note after the JSON: read just the first complete object */
+        const first = firstObject(text.slice(a));
+        if (first) { try { return JSON.parse(first); } catch { /* fall through */ } }
+        console.log(`  AI ${why}: unreadable JSON: ${e.message}`); return null;
+      }
     } catch (e) { if (attempt === 2) { console.log(`  AI ${why} failed: ${e.message}`); return null; } await sleep(4000); }
   }
   return null;
@@ -80,6 +94,40 @@ Don't explain or go through the list in writing: reply with ONLY this JSON objec
   if (!j) return null;
   return { wrong: (j.wrong || []).map(n => rows[+n - 1]).filter(Boolean), missing: (j.missing || []).filter(x => typeof x === "string" && x.length > 2).slice(0, 20),
     difficulty: Number.isFinite(+j.difficulty) ? +j.difficulty : null, fun: Number.isFinite(+j.fun) ? +j.fun : null };
+}
+
+/* 1b. the Olímpico answer must be beyond doubt: Claude checks each candidate against the exact prompt and must be certain.
+   Returns Map(name -> "yes" | "no" | "unsure"), or null if Claude isn't available. */
+export async function verifyAnswers(question, hint, names) {
+  if (!names.length) return new Map();
+  if (!KEY()) return null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const m = await verifyOnce(question, hint, names);
+    if (m) return m;
+  }
+  if (spend().usd > BUDGET - 0.05) return null;   /* budget used up: same as no Claude */
+  throw new Error("Claude's check of the Olímpico couldn't be read");
+}
+async function verifyOnce(question, hint, names) {
+  const j = await ask(MODELS.review, `${AUDIENCE}
+
+Prompt: "${question}"${hint ? `\nHint shown to players: "${hint}"` : ""}
+
+One of these answers will be shown to every player as the day's top answer, so it must be correct beyond any doubt.
+For each one, check it against the prompt exactly as worded (every condition, club, country, position and year limit in it).
+- "yes": you are certain it is a correct answer, and you can state the fact that makes it correct.
+- "no": it is wrong, or the name is garbled or not how this person or thing is known.
+- "unsure": anything less than certain.
+
+${names.map((n, i) => `${i + 1}. ${n}`).join("\n")}
+
+Do not write out your checking. Reply with ONLY this JSON object and nothing else: one entry per number, the verdict and
+the fact that makes it correct in at most 8 words (empty if not "yes"):
+{"1": ["yes", "AC Milan head coach 2001–2009"], "2": ["unsure", ""]}`, 300 + names.length * 60, "verify");
+  if (!j) return null;
+  const out = new Map();
+  names.forEach((n, i) => { const v = j[String(i + 1)]; const verdict = String(Array.isArray(v) ? v[0] : v || "").toLowerCase(); out.set(n, verdict === "yes" ? "yes" : verdict === "no" ? "no" : "unsure"); });
+  return out;
 }
 
 /* 2. share estimates (r.l, %) for every answer */

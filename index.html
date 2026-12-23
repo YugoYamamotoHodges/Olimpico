@@ -607,10 +607,14 @@ const ORDER = [
 const REMOTE_DAYS = {};
 function builtinFor(key) { const s = (puzzleNo(key) - 1) * 7, out = []; for (let k = 0; k < 7; k++) { const i = s + k; if (i >= 0 && i < ORDER.length) out.push(ORDER[i]); } return out; }
 function dayPicks(key) {
-  const ids = (REMOTE_DAYS[key] || []).slice();
-  for (const id of builtinFor(key)) if (ids.length < 7 && !ids.includes(id)) ids.push(id);
+  /* only count prompts that actually loaded: a fallback id missing from the database left 1 Dec 2026 at 6/7, which locked the game */
+  const have = id => POOL.some(p => p.id === id);
+  const ids = (REMOTE_DAYS[key] || []).filter(have);
+  for (const id of builtinFor(key)) if (ids.length < 7 && !ids.includes(id) && have(id)) ids.push(id);
   const start = (puzzleNo(key) - 1) * 7;
-  for (let w = 0; ids.length < 7 && w < ORDER.length * 2; w++) { const id = ORDER[(((start + 7 + w) % ORDER.length) + ORDER.length) % ORDER.length]; if (!ids.includes(id)) ids.push(id); }
+  for (let w = 0; ids.length < 7 && w < ORDER.length * 2; w++) { const id = ORDER[(((start + 7 + w) % ORDER.length) + ORDER.length) % ORDER.length]; if (!ids.includes(id) && have(id)) ids.push(id); }
+  /* still short (e.g. a thin schedule): top up from any earlier day's prompts so the game always opens */
+  for (const day of Object.keys(REMOTE_DAYS).sort().reverse()) { if (ids.length >= 7) break; if (day < key) for (const id of REMOTE_DAYS[day]) if (ids.length < 7 && !ids.includes(id) && have(id)) ids.push(id); }
   return ids.slice(0, 7).map(id => POOL.findIndex(p => p.id === id)).filter(i => i >= 0);
 }
 /* Practice only uses prompts from days that have already been played, so it never spoils an upcoming day. */

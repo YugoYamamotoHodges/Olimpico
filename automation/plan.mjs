@@ -27,14 +27,14 @@ export function describe(row) {
 }
 
 /* Is this idea allowed on `day`, given everything already placed (approved or planned) nearby? */
-export function allowed(idea, day, placed) {
+export function allowed(idea, day, placed, cap = CAP, entGap = ENT_GAP, kindGap = KIND_GAP) {
   const sameDay = placed.filter(x => x.day === day);
   const famCount = sameDay.filter(x => x.family === idea.family).length;
-  if (famCount >= (CAP[idea.family] ?? 2)) return false;
+  if (famCount >= (cap[idea.family] ?? 2)) return false;
   for (const x of placed) {
     const gap = Math.abs(daysBetween(x.day, day));
-    if (idea.ents && idea.ents.some(e => x.ents.includes(e)) && gap < ENT_GAP) return false;
-    if (idea.kind && x.kind === idea.kind && gap < KIND_GAP) return false;
+    if (idea.ents && idea.ents.some(e => x.ents.includes(e)) && gap < entGap) return false;
+    if (idea.kind && x.kind === idea.kind && gap < kindGap) return false;
   }
   return true;
 }
@@ -72,10 +72,22 @@ export async function fillDay(day, open, placed, pool, build, { rand = Math.rand
         picked = pool2[Math.floor(rand() * pool2.length)]; break;
       }
     }
+    if (!picked) {
+      /* the club / national-team / two-club ideas can run out: then fun prompts (there are hundreds) fill the rest of the day
+         rather than leaving it short, still never two of the same kind close together */
+      /* filling the gaps: the same club may come back after 2 days, the same kind of prompt the next day (never the same day) */
+      const more = (pool.fun || []).filter(i => !i.dead && allowed(i, day, placed, { ...CAP, fun: 7 }, 2, 1));
+      if (more.length) {
+        const kinds = [...new Set(more.map(i => i.kind || ""))];
+        const kind = kinds[Math.floor(rand() * kinds.length)];
+        const pool2 = more.filter(i => (i.kind || "") === kind);
+        picked = pool2[Math.floor(rand() * pool2.length)];
+      }
+    }
     if (!picked) break; /* nothing left that fits this day */
     const res = await build(picked);
     picked.dead = true; /* used or failed: either way don't try it again this run */
-    if (!res.ok) { onSkip(picked, res.reason); continue; }
+    if (!res.ok) { onSkip(picked, res.reason, res); continue; }
     const item = { day, family: picked.family, ents: res.spec.ents || [], kind: picked.kind || null };
     placed.push(item); accepted.push({ ...res, idea: picked, item });
   }
