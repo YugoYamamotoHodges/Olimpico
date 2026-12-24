@@ -4,7 +4,8 @@
    Claude drafts the answers (reading the reference Wikipedia pages when there are any), every answer must exist on Wikipedia
    as the right kind of thing, a second source confirms it (the reference page, a fixed rule, or the answer's own article)
    or Claude checks it again and has to be certain, and the Olímpico gets the usual strict check. Yugo then reviews each
-   draft in the Studio; only the ones he approves join the bank, and the autopilot puts 4 or 5 of them on each new day.
+   draft in the Studio; he says yes to prompts in chat, so a built prompt with a certain Olímpico joins the bank without a
+   Studio step (he can still edit or remove it there), and the autopilot puts 4 or 5 of them on each new day.
 
    Fields
      id       stable database id ("bank-…")          q, hint  what players see
@@ -15,7 +16,10 @@
      ref      English Wikipedia pages to read and check against (optional)
      rule     a fixed second-source test on the answer's name (optional)
      says     a fact the answer's own Wikipedia article must state, by FAMILY_RX key in wiki.mjs (optional)
-     replaces catalog ideas that ask the same thing, so the two never both run */
+     replaces catalog ideas that ask the same thing, so the two never both run
+     on       for an event prompt: the date it runs ("2026-12-25"), and only then; it takes a slot even on a full day
+     review   true to hold it for Yugo's review in the Studio (by default a prompt he said yes to in chat goes straight in,
+              once it has a certain Olímpico) */
 
 const hasDigit = name => /\d/.test(name);
 const saintWord = name => /\b(Saint|St\.?|San)\b|^(Saint|St)[- ]/.test(name);
@@ -72,7 +76,7 @@ export const BANK = [
   { id: "bank-player-ucl-final-scorer", q: "Name a player who has scored in a Champions League final", hint: "Since 1993. Shoot-out penalties don't count.", theme: "champions league", type: "player", max: 120,
     ref: ["List of European Cup and UEFA Champions League finals"], ask: "Every player who scored in a Champions League final from 1993 to the latest, in normal or extra time (not shoot-outs, not own goals). Use each final's own page if you know it." },
   { id: "bank-player-ucl-two-clubs", q: "Name a player who has won the Champions League with two different clubs", hint: "Since 1993.", theme: "champions league", type: "player", max: 80,
-    ref: ["List of European Cup and UEFA Champions League winning players"], ask: "Players who won the Champions League (1993 on) with at least two different clubs, counting only titles won in the Champions League era." },
+    ref: ["European Cup and UEFA Champions League records and statistics"], ask: "Players who won the Champions League (1993 on) with at least two different clubs, counting only titles won in the Champions League era." },
   { id: "bank-player-wc-and-ucl", q: "Name a player who has won both the World Cup and the Champions League", hint: "Since 1990.", theme: "world cup", type: "player", max: 150,
     ask: "Men's players who won the World Cup (1990 on) and also the Champions League (1993 on), as part of the winning squad." },
   { id: "bank-player-pl-two-clubs", q: "Name a player who has won the Premier League with two different clubs", theme: "premier league", type: "player", max: 40, min: 6,
@@ -120,7 +124,7 @@ export const BANK = [
   { id: "bank-nation-euros-host", q: "Name a country that has hosted the Euros", hint: "Co-hosts count.", theme: "euros", type: "any", max: 30, min: 8,
     ref: ["UEFA European Championship"], ask: "Every country that hosted or co-hosted a men's European Championship, to the latest awarded tournament that has been played (Euro 2020's host countries count)." },
   { id: "bank-nation-animal-nickname", q: "Name a national team nicknamed after an animal", hint: "Like the Super Eagles.", theme: "nicknames", type: "nation", max: 60,
-    ref: ["List of national association football team nicknames"], ask: "Men's national teams whose common nickname is an animal (Super Eagles, Socceroos, Indomitable Lions…). Give the team, with the nickname among the other names players might type." },
+    ref: ["List of UEFA national association football teams by nickname", "List of CAF national association football teams by nickname", "List of CONMEBOL national association football teams by nickname", "List of CONCACAF national association football teams by nickname", "List of AFC national association football teams by nickname", "List of OFC national association football teams by nickname"], ask: "Men's national teams whose common nickname is an animal (Super Eagles, Socceroos, Indomitable Lions…). Give the team, with the nickname among the other names players might type." },
   { id: "bank-school-ncaa", q: "Name a school that has won the NCAA D1 men's soccer title", theme: "usa", type: "school", max: 30, min: 10,
     ref: ["NCAA Division I men's soccer tournament"], ask: "Every school that has won the NCAA Division I men's soccer championship (shared titles count), to the latest." },
 

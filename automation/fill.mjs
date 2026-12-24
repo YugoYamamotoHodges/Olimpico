@@ -15,7 +15,7 @@ import { createClient } from "@supabase/supabase-js";
 import { toDbRow, pickOlimpico, starCandidates, setStar, BLOCKED } from "./engine.mjs";
 import { buildIdea } from "./buildidea.mjs";
 import { allIdeas, pairIdea, honoursIdea, CLUB_NAMES } from "./catalog.mjs";
-import { ideas as aiIdeas, available as aiAvailable, spent as aiSpent, keyRejected } from "./ai.mjs";
+import { ideas as aiIdeas, available as aiAvailable, spent as aiSpent, keyRejected, claudeOffReason } from "./ai.mjs";
 import { confirmStar } from "./star.mjs";
 import { REPLACED } from "./bank.mjs";
 import { writePrompts, recipeIdea } from "./recipes.mjs";
@@ -146,7 +146,26 @@ async function main() {
     if (bad) { if (r.auto) reusable.push(r); continue; } /* stale or bumped by a manual approval: plan it again */
     placed.push({ day, ...describe(r) }); take(day, slot);
   }
-  /* bank drafts only once Yugo has approved them in the Studio */
+  /* an event prompt (bank.on) whose day is already full takes the place of one of that day's autopilot prompts
+     (never one Yugo reviewed, never a bank prompt); that prompt goes back to the drafts, so the autopilot can use it later */
+  const pinned = rows.filter(r => r.status === "draft" && r.auto && r.auto.family === "bank" && r.auto.bank && r.auto.bank.approved && r.auto.bank.on && r.auto.bank.on >= tomorrow && r.auto.bank.on <= last);
+  for (const p of pinned) {
+    const day = p.auto.bank.on;
+    if (!slots[day] || slots[day].size < 7) continue;
+    const victim = rows.filter(r => r.status === "approved" && r.day === day && r.auto && !r.auto.reviewed && r.auto.family !== "bank").sort((a, b) => b.slot - a.slot)[0];
+    if (!victim) { say(`- ${day}: full of reviewed or bank prompts, so the event prompt can't go in: ${p.q}`); continue; }
+    say(`- ${day}: making room for the event prompt "${p.q}": "${victim.q}" goes back to the drafts`);
+    if (!DRY) {
+      const v = await fullRow(victim.id);
+      v.status = "draft"; v.day = null; v.slot = null; v.updated_at = new Date().toISOString();
+      await write(v);
+    }
+    slots[day].delete(victim.slot);
+    const at = placed.findIndex(x => x.day === day && x.family === describe(victim).family);
+    if (at >= 0) placed.splice(at, 1);
+  }
+
+  /* bank drafts only once approved: automatically when Yugo said yes to them in chat, or by hand in the Studio */
   const bankOk = r => !(r.auto && r.auto.family === "bank") || (r.auto.bank && r.auto.bank.approved);
   for (const r of rows.filter(r => r.status === "draft" && r.auto && !r.plan && bankOk(r))) reusable.push(r);
 
@@ -266,7 +285,7 @@ async function main() {
     ...report.map(([day, status, lines]) => `${day} · ${status}` + (lines.some(l => l.startsWith("⚠️")) ? " · short (see the private report)" : "")),
     unused,
     `AI spend this month $${aiSpent().usd.toFixed(2)}`,
-    ...(keyRejected() ? ["⚠️ Anthropic rejected the API key: replace the ANTHROPIC_API_KEY repository secret. Until then only prompts whose Olímpico two sources agree on can be scheduled."] : []),
+    ...(keyRejected() ? [`⚠️ Claude is off: ${claudeOffReason()}. Until then only prompts whose Olímpico two sources agree on can be scheduled.`] : []),
   ]);
 }
 
