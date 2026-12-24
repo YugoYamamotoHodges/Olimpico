@@ -8,8 +8,9 @@
         "certain" survives; without one, only what it calls wrong is dropped, and "not sure" stays, shown in orange
         in the Studio for review and never the Olímpico.
      4. Rarity from Wikipedia fame (or Claude's share estimates for plain-word answers), then the usual Olímpico check.
-     5. Saved as a draft (meta.auto.family "bank"). Approving it in the Studio adds it to the bank; the autopilot then
-        schedules 4–5 bank prompts a day.
+     5. Saved as a draft (meta.auto.family "bank"). Yugo said yes to these prompts in chat, so one with a certain Olímpico goes
+        straight into the bank; one without waits in the Studio for him to pick it. The autopilot schedules 4–5 bank
+        prompts a day, and an event prompt (on: a date) on its own day.
 
    The repo is public: run with PUBLIC_LOG=1 and everything but counts goes to the private report.
    Env: SUPABASE_SECRET_KEY, ANTHROPIC_API_KEY, ONLY=<id,id> to build just those, REBUILD=1 to rebuild existing drafts,
@@ -211,12 +212,15 @@ async function buildOne(b) {
   rows.sort((x, y) => (y.pv * (y.sl + 1)) - (x.pv * (x.sl + 1)));
 
   const row = toDbRow({ id: b.id, q: b.q, hint: b.hint || "", template: "bank", params: { bank: b.id }, rows, people: PEOPLE.has(b.type),
-    extraMeta: { auto: { family: "bank", theme: b.theme, ents: [], kind: null, bank: { approved: false, built: today, type: b.type, confirmed: both, unsure: rows.filter(r => r.c === "unsure").length, strict: rows.filter(r => r.c !== "both" && r.c !== "unsure").length, dropped: dropped.length + removed.length }, known: rows.filter(r => r.pv >= 250000).length } } });
+    extraMeta: { auto: { family: "bank", theme: b.theme, ents: [], kind: null, bank: { approved: false, on: b.on || null, built: today, type: b.type, confirmed: both, unsure: rows.filter(r => r.c === "unsure").length, strict: rows.filter(r => r.c !== "both" && r.c !== "unsure").length, dropped: dropped.length + removed.length }, known: rows.filter(r => r.pv >= 250000).length } } });
   if (b.type === "plain") { tierRows(rows, model); row.answers = rows.map(r => [r.name, r.tier, ...r.al]); row.meta.model = model; }
 
   let star;
   try { star = await confirmStar(row); } catch (e) { return { ok: false, why: e.message }; }
   if (!star) log("  no Olímpico answer could be confirmed: saved without one (pick it in the Studio)");
+  /* Yugo said yes to the bank's prompts in chat, so a prompt with a certain Olímpico goes straight into the bank.
+     One without (or a recipe marked review: true) waits in the Studio for him. */
+  row.meta.auto.bank.approved = !!star && !b.review;
   log(`  Olímpico: ${star || "none"} · tiers ${[1, 2, 3, 4, 5].map(t => row.answers.filter(a => a[1] === t).length).join("/")}`);
   if (!DRY) { const { error } = await sb.from("prompts").upsert(row); if (error) return { ok: false, why: "save failed: " + error.message }; }
   return { ok: true, n: rows.length, star: !!star };
@@ -229,6 +233,19 @@ async function main() {
   const { data: have, error } = await sb.from("prompts").select("id,status").like("id", "bank-%");
   if (error && !DRY) throw error;
   const exists = new Map((have || []).map(r => [r.id, r.status]));
+  /* drafts built before automatic approval: into the bank now if they have their Olímpico (and keep each one's event date in step) */
+  const rebuilding = new Set(BANK.filter(b => process.env.REBUILD && (!only || only.has(b.id))).map(b => b.id));
+  let approvedNow = 0;
+  for (const b of BANK) {
+    if (exists.get(b.id) !== "draft" || rebuilding.has(b.id)) continue;
+    const { data: row } = await sb.from("prompts").select("id,answers,meta").eq("id", b.id).single();
+    const auto = (row && row.meta && row.meta.auto) || {}, bank = auto.bank || {};
+    const want = { approved: bank.approved || (!b.review && row.answers.some(a => a[1] === 5)), on: b.on || null };
+    if (want.approved === !!bank.approved && want.on === (bank.on || null)) continue;
+    if (want.approved && !bank.approved) approvedNow++;
+    if (!DRY) await sb.from("prompts").update({ meta: { ...row.meta, auto: { ...auto, bank: { ...bank, ...want } } } }).eq("id", b.id);
+  }
+  if (approvedNow) pub(`Added ${approvedNow} built drafts to the bank`);
   const todo = BANK.filter(b => (!only || only.has(b.id)) && (process.env.REBUILD ? exists.get(b.id) !== "approved" : !exists.has(b.id)));
   pub(`Prompt bank · ${BANK.length} recipes · ${exists.size} already built · building ${todo.length}${DRY ? " · DRY RUN" : ""}`);
   const results = [];

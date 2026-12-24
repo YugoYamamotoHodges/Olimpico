@@ -25,11 +25,12 @@ export function describe(row) {
   const family = auto.family || ({ club_players: "club", two_clubs: "pair", nation_position: "nation", managers: "manager", award: "award", fun: "fun", builtin: "classic" })[t] || "custom";
   const ents = auto.ents || [p.a && p.a.id, p.b && p.b.id].filter(x => x && /^Q\d+$/.test(x));
   const kind = family === "fun" ? (auto.kind || FUN_KINDS[row.id] || row.id) : null;
-  return { family, ents, kind, theme: auto.theme || null };
+  return { family, ents, kind, theme: auto.theme || null, on: (auto.bank && auto.bank.on) || null };
 }
 
 /* Is this idea allowed on `day`, given everything already placed (approved or planned) nearby? */
 export function allowed(idea, day, placed, cap = CAP, entGap = ENT_GAP, kindGap = KIND_GAP) {
+  if (idea.on && idea.on !== day) return false;   /* an event prompt (Christmas, a final…) only on its own day */
   const sameDay = placed.filter(x => x.day === day);
   const famCount = sameDay.filter(x => x.family === idea.family).length;
   if (famCount >= (cap[idea.family] ?? 2)) return false;
@@ -64,8 +65,9 @@ export async function fillDay(day, open, placed, pool, build, { rand = Math.rand
   const accepted = [];
   let guard = 0;
   while (accepted.length < open && guard++ < 60) {
-    let picked = null;
-    for (const fam of familyOrder(day, placed, rand)) {
+    /* the day's event prompts first */
+    let picked = (pool.bank || []).find(i => !i.dead && i.on === day && allowed(i, day, placed)) || null;
+    if (!picked) for (const fam of familyOrder(day, placed, rand)) {
       const options = (pool[fam] || []).filter(i => !i.dead && allowed(i, day, placed));
       if (options.length) {
         /* Claude's picks first; otherwise pick a kind first, then an idea, so big kinds (hundreds of letter or decade ideas) don't crowd out the rest */

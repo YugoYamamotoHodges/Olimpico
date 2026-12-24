@@ -71,10 +71,10 @@ test("runs out gracefully when nothing fits", async () => {
 });
 
 test("describe reads hand-made, Studio-made and autopilot prompts", () => {
-  assert.deepEqual(describe({ id: "ballon", template: "builtin" }), { family: "classic", ents: [], kind: null, theme: null });
-  assert.deepEqual(describe({ id: "club-q18656", template: "club_players", params: { a: { id: "Q18656" } } }), { family: "club", ents: ["Q18656"], kind: null, theme: null });
+  assert.deepEqual(describe({ id: "ballon", template: "builtin" }), { family: "classic", ents: [], kind: null, theme: null, on: null });
+  assert.deepEqual(describe({ id: "club-q18656", template: "club_players", params: { a: { id: "Q18656" } } }), { family: "club", ents: ["Q18656"], kind: null, theme: null, on: null });
   assert.equal(describe({ id: "fun-father", template: "fun", params: { a: { id: "bday-xmas" } } }).kind, "family");
-  assert.deepEqual(describe({ id: "x", template: "fun", auto: { family: "fun", kind: "born", ents: [] } }), { family: "fun", ents: [], kind: "born", theme: null });
+  assert.deepEqual(describe({ id: "x", template: "fun", auto: { family: "fun", kind: "born", ents: [] } }), { family: "fun", ents: [], kind: "born", theme: null, on: null });
   assert.equal(describe({ id: "bank-x", template: "bank", auto: { family: "bank", theme: "kits", ents: [] } }).theme, "kits");
 });
 
@@ -141,4 +141,15 @@ test("a 'not sure' answer is accepted but never the Olímpico, and doesn't count
   const cands = starCandidates(row);
   assert.ok(cands.length > 0, "the certain answers still give Olímpico candidates");
   assert.ok(!cands.some(n => /Unsure|Doubtful/.test(n)), "a not-sure answer must never be the Olímpico");
+});
+
+test("an event prompt runs on its own day only, and first", async () => {
+  const xmas = { family: "bank", key: "reuse:xmas", theme: "holiday", on: "2026-12-25", ents: [] };
+  const other = Array.from({ length: 8 }, (_, i) => ({ family: "bank", key: "reuse:b" + i, theme: "t" + i, ents: [] }));
+  const fun = Array.from({ length: 6 }, (_, i) => ({ family: "fun", key: "f" + i, kind: "k" + i, ents: [] }));
+  const build = async i => ({ ok: true, spec: { ents: i.ents }, diff: { known: 10 } });
+  const eve = await fillDay("2026-12-24", 7, [], { bank: [xmas, ...other], fun }, build, { rand: () => 0.3 });
+  assert.ok(!eve.some(g => g.idea.key === "reuse:xmas"), "not the day before");
+  const day = await fillDay("2026-12-25", 7, [], { bank: [xmas, ...other], fun }, build, { rand: () => 0.3 });
+  assert.equal(day[0].idea.key, "reuse:xmas");
 });
