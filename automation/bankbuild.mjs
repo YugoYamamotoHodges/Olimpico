@@ -246,6 +246,19 @@ async function main() {
     if (!DRY) await sb.from("prompts").update({ meta: { ...row.meta, auto: { ...auto, bank: { ...bank, ...want } } } }).eq("id", b.id);
   }
   if (approvedNow) pub(`Added ${approvedNow} built drafts to the bank`);
+  /* a bank prompt already scheduled ahead whose recipe now has an event date: back to the drafts, so it waits for its day
+     (the autopilot refills the day it leaves) */
+  let held = 0;
+  for (const b of BANK) {
+    if (!b.on || exists.get(b.id) !== "approved") continue;
+    const { data: row } = await sb.from("prompts").select("*").eq("id", b.id).single();
+    if (!row || !row.day || row.day <= today || row.day === b.on) continue;
+    const auto = (row.meta && row.meta.auto) || {}, bank = auto.bank || {};
+    if (!DRY) await sb.from("prompts").update({ status: "draft", day: null, slot: null, updated_at: new Date().toISOString(),
+      meta: { ...row.meta, auto: { ...auto, bank: { ...bank, on: b.on } } } }).eq("id", b.id);
+    exists.set(b.id, "draft"); held++;
+  }
+  if (held) pub(`Held ${held} scheduled prompt${held > 1 ? "s" : ""} back for ${held > 1 ? "their" : "its"} event day`);
   const todo = BANK.filter(b => (!only || only.has(b.id)) && (process.env.REBUILD ? exists.get(b.id) !== "approved" : !exists.has(b.id)));
   pub(`Prompt bank · ${BANK.length} recipes · ${exists.size} already built · building ${todo.length}${DRY ? " · DRY RUN" : ""}`);
   const results = [];
