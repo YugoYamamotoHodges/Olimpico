@@ -146,6 +146,20 @@ async function main() {
     if (bad) { if (r.auto) reusable.push(r); continue; } /* stale or bumped by a manual approval: plan it again */
     placed.push({ day, ...describe(r) }); take(day, slot);
   }
+  /* take a scheduled prompt off its day and back into the drafts, keeping everything else about it */
+  async function unschedule(r) {
+    const day = r.day, slot = r.slot;
+    if (!DRY) {
+      const v = await fullRow(r.id);
+      v.status = "draft"; v.day = null; v.slot = null; v.updated_at = new Date().toISOString();
+      await write(v);
+    }
+    Object.assign(r, { status: "draft", day: null, slot: null, plan: null });
+    if (slots[day]) slots[day].delete(slot);
+    const at = placed.findIndex(x => x.day === day && x.family === describe(r).family);
+    if (at >= 0) placed.splice(at, 1);
+  }
+
   /* an event prompt (bank.on) whose day is already full takes the place of one of that day's autopilot prompts
      (never one Yugo reviewed, never a bank prompt); that prompt goes back to the drafts, so the autopilot can use it later */
   const pinned = rows.filter(r => r.status === "draft" && r.auto && r.auto.family === "bank" && r.auto.bank && r.auto.bank.approved && r.auto.bank.on && r.auto.bank.on >= tomorrow && r.auto.bank.on <= last);
@@ -155,15 +169,25 @@ async function main() {
     const victim = rows.filter(r => r.status === "approved" && r.day === day && r.auto && !r.auto.reviewed && r.auto.family !== "bank").sort((a, b) => b.slot - a.slot)[0];
     if (!victim) { say(`- ${day}: full of reviewed or bank prompts, so the event prompt can't go in: ${p.q}`); continue; }
     say(`- ${day}: making room for the event prompt "${p.q}": "${victim.q}" goes back to the drafts`);
-    if (!DRY) {
-      const v = await fullRow(victim.id);
-      v.status = "draft"; v.day = null; v.slot = null; v.updated_at = new Date().toISOString();
-      await write(v);
-    }
-    slots[day].delete(victim.slot);
-    const at = placed.findIndex(x => x.day === day && x.family === describe(victim).family);
-    if (at >= 0) placed.splice(at, 1);
+    await unschedule(victim);
   }
+
+  /* the bank's 4–5 a day applies to days that are already scheduled too: from tomorrow on, as far as approved bank prompts
+     go, a day with fewer than 4 sends some of its autopilot template prompts (never reviewed ones) back to the drafts.
+     Those are kept and reused on later days, so the Claude spend on them isn't lost. */
+  let supply = rows.filter(r => r.status === "draft" && r.auto && r.auto.family === "bank" && r.auto.bank && r.auto.bank.approved && !r.auto.bank.on).length;
+  let madeRoom = 0;
+  for (let d = tomorrow; d <= last && supply > 0; d = addDays(d, 1)) {
+    const onDay = rows.filter(r => r.status === "approved" && r.day === d);
+    const want = Math.min(4 - onDay.filter(r => r.auto && r.auto.family === "bank").length, supply);
+    if (want <= 0) continue;
+    const free = 7 - ((slots[d] && slots[d].size) || 0);
+    const victims = onDay.filter(r => r.auto && !r.auto.reviewed && r.auto.family !== "bank").sort((a, b) => b.slot - a.slot).slice(0, Math.max(0, want - free));
+    for (const v of victims) await unschedule(v);
+    madeRoom += victims.length;
+    supply -= want;
+  }
+  if (madeRoom) say(`- made room for bank prompts: ${madeRoom} template prompts moved back to the drafts (kept for later days)`);
 
   /* bank drafts only once approved: automatically when Yugo said yes to them in chat, or by hand in the Studio */
   const bankOk = r => !(r.auto && r.auto.family === "bank") || (r.auto.bank && r.auto.bank.approved);
