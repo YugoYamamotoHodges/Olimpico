@@ -448,8 +448,8 @@ function tierRows(rows, model, spread = 1) {
   for (const r of rows) if (!r.manual) r.tier = r.auto;
 }
 function suggestions(rows) {
-  const crossed = rows.some(r => r.c); /* Wikipedia checked too: only answers both sources agree on */
-  const four = rows.filter(r => r.auto === 4 && !r.star && r.v !== false && (!crossed || r.c === "both")).sort((a, b) => b.pv - a.pv);
+  const crossed = rows.some(r => r.c && r.c !== "unsure"); /* Wikipedia checked too: only answers both sources agree on */
+  const four = rows.filter(r => r.auto === 4 && !r.star && r.v !== false && r.c !== "unsure" && (!crossed || r.c === "both")).sort((a, b) => b.pv - a.pv);
   return four.slice(0, 8);
 }
 
@@ -752,6 +752,7 @@ function renderEditor() {
     const nm = el("input"); nm.type = "text"; nm.value = r.name; nm.addEventListener("change", () => { r.name = nm.value.trim() || r.name; });
     if (r.c === "wd") { nm.style.borderColor = "var(--warn)"; nm.title = "Wikidata lists this answer but English Wikipedia's category doesn't. Kept as correct; never suggested as the Olímpico. Check it."; }
     else if (r.c === "wp") nm.title = "Added from English Wikipedia (Wikidata missed it).";
+    else if (r.c === "unsure") { nm.style.borderColor = "var(--warn)"; nm.title = "Claude listed this but its second check wasn't certain. Kept as a correct answer (no second source exists for this prompt); never suggested as the Olímpico. Check it, and remove it with ✕ if it's wrong."; }
     const al = el("input"); al.type = "text"; al.value = r.al.join(", "); al.placeholder = "nicknames, spellings"; al.addEventListener("change", () => { r.al = al.value.split(",").map(s => s.trim()).filter(Boolean); });
     const sh = el("div", "share"); const t = r.star ? 5 : r.tier; sh.style.setProperty("--c", TIERS[t][1]);
     const bar = el("i"); bar.style.width = Math.max(1, r.share / maxShare * 100) + "%"; sh.append(bar, el("span", "", (r.share * 100 < 0.1 ? "<0.1" : (r.share * 100).toFixed(1)) + "%"));

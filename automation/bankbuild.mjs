@@ -4,8 +4,9 @@
      1. Claude drafts the answers, reading the recipe's reference Wikipedia pages if it has any (so recent winners count).
      2. Every answer that should be on Wikipedia must be, as the right kind of thing (a club, a player…), else it's dropped.
      3. Second source: the answer is linked from a reference page, passes the recipe's fixed rule, or its own article
-        states the fact. Answers no second source confirms must pass Claude's strict check ("certain", in a separate call),
-        or they're dropped.
+        states the fact. Claude checks the rest again in a separate call: with a second source for the recipe, only
+        "certain" survives; without one, only what it calls wrong is dropped, and "not sure" stays, shown in orange
+        in the Studio for review and never the Olímpico.
      4. Rarity from Wikipedia fame (or Claude's share estimates for plain-word answers), then the usual Olímpico check.
      5. Saved as a draft (meta.auto.family "bank"). Approving it in the Studio adds it to the bank; the autopilot then
         schedules 4–5 bank prompts a day.
@@ -144,15 +145,23 @@ async function secondSource(b, rows, pages) {
   return has;
 }
 
-/* step 3b: Claude's strict second look at everything no second source confirmed. Drops what it isn't certain of. */
-async function strictCheck(b, rows) {
+/* step 3b: Claude's separate second look at everything no second source confirmed.
+   With a second source for the recipe, only "certain" survives (the source already had its chance to confirm).
+   Without one (badges, kits, nicknames…), only what Claude says is wrong is dropped: "not sure" stays as an accepted answer,
+   marked c = "unsure" so the Studio shows it in orange for Yugo to check, and it is never the Olímpico. A wrong extra answer
+   costs a player nothing; a missing right one marks a correct guess wrong. */
+async function strictCheck(b, rows, has) {
   const todo = rows.filter(r => r.c !== "both");
   const keep = new Set(rows.filter(r => r.c === "both"));
   for (let i = 0; i < todo.length; i += 40) {
     const chunk = todo.slice(i, i + 40);
     const v = await verifyAnswers(b.q, b.hint, chunk.map(r => r.name));
     if (!v) return null;   /* no Claude: can't check, so the recipe waits */
-    for (const r of chunk) if (v.get(r.name) === "yes") keep.add(r);
+    for (const r of chunk) {
+      const verdict = v.get(r.name);
+      if (verdict === "yes") keep.add(r);
+      else if (!has && verdict === "unsure") { r.c = "unsure"; keep.add(r); }
+    }
   }
   return rows.filter(r => keep.has(r));
 }
@@ -177,15 +186,16 @@ async function buildOne(b) {
   const wrongType = rows.filter(r => !r.typeOk && r.c !== "both");
   if (wrongType.length) { log(`  dropped ${wrongType.length} that Wikidata doesn't have as a ${b.type}: ${wrongType.map(r => r.name).join("; ")}`); rows = rows.filter(r => !wrongType.includes(r)); dropped.push(...wrongType.map(r => `${r.name} (not a ${b.type})`)); }
   const both = rows.filter(r => r.c === "both").length;
-  const checked = await strictCheck(b, rows);
+  const checked = await strictCheck(b, rows, has);
   if (!checked) return { ok: false, why: "Claude unavailable for the strict check" };
   const removed = rows.filter(r => !checked.includes(r)).map(r => r.name);
   if (removed.length) log(`  strict check removed ${removed.length}: ${removed.join("; ")}`);
   rows = checked;
   /* "wd" = one source plus Claude's strict check: fine as an answer, never the Olímpico. Without any second source for the
      recipe, every answer is in the same position, so none is marked (the Olímpico check still has to be certain). */
-  for (const r of rows) if (r.c !== "both") r.c = has ? "wd" : null;
-  log(`  ${rows.length} answers · ${both} confirmed by a second source · ${rows.length - both} by Claude's strict check`);
+  for (const r of rows) if (r.c !== "both" && r.c !== "unsure") r.c = has ? "wd" : null;
+  const unsure = rows.filter(r => r.c === "unsure").length;
+  log(`  ${rows.length} answers · ${both} confirmed by a second source · ${rows.length - both - unsure} by Claude's strict check · ${unsure} kept as not sure (orange in the Studio)`);
   if (rows.length < (b.min ?? 8)) return { ok: false, why: `only ${rows.length} answers (needs ${b.min ?? 8})` };
 
   /* rarity */
@@ -201,7 +211,7 @@ async function buildOne(b) {
   rows.sort((x, y) => (y.pv * (y.sl + 1)) - (x.pv * (x.sl + 1)));
 
   const row = toDbRow({ id: b.id, q: b.q, hint: b.hint || "", template: "bank", params: { bank: b.id }, rows, people: PEOPLE.has(b.type),
-    extraMeta: { auto: { family: "bank", theme: b.theme, ents: [], kind: null, bank: { approved: false, built: today, type: b.type, confirmed: both, strict: rows.length - both, dropped: dropped.length + removed.length }, known: rows.filter(r => r.pv >= 250000).length } } });
+    extraMeta: { auto: { family: "bank", theme: b.theme, ents: [], kind: null, bank: { approved: false, built: today, type: b.type, confirmed: both, unsure: rows.filter(r => r.c === "unsure").length, strict: rows.filter(r => r.c !== "both" && r.c !== "unsure").length, dropped: dropped.length + removed.length }, known: rows.filter(r => r.pv >= 250000).length } } });
   if (b.type === "plain") { tierRows(rows, model); row.answers = rows.map(r => [r.name, r.tier, ...r.al]); row.meta.model = model; }
 
   let star;

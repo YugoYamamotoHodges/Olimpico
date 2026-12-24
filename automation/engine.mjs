@@ -258,9 +258,10 @@ export function tierRows(rows, model = RARITY.people) {
 /* the Studio's "Suggested Olímpico picks": rare-tier answers that are still the best known of the rare ones */
 export function suggestions(rows) {
   /* when Wikipedia was checked too, only answers both sources agree on can be the Olímpico */
-  const crossed = rows.some(r => r.c);
+  /* "unsure" (Claude wasn't certain, kept for review) is a doubt mark, not a second-source check */
+  const crossed = rows.some(r => r.c && r.c !== "unsure");
   /* the most findable of the rare answers: the most-read page within Scorpion (current players people still know) */
-  return rows.filter(r => r.auto === 4 && !r.star && !r.aiFlag && r.c !== "ai" && r.v !== false && (!crossed || r.c === "both")).sort((a, b) => b.pv - a.pv).slice(0, 8);
+  return rows.filter(r => r.auto === 4 && !r.star && !r.aiFlag && r.c !== "ai" && r.c !== "unsure" && r.v !== false && (!crossed || r.c === "both")).sort((a, b) => b.pv - a.pv).slice(0, 8);
 }
 
 /* ---------- difficulty ---------- */
@@ -293,8 +294,8 @@ export function rowsFromDb(row) {
    was checked) confirmed by both sources. */
 export function starCandidates(row, max = 10) {
   const rs = rowsFromDb(row); tierRows(rs, (row.meta && (row.meta.model || row.meta.gamma)) || RARITY.people);
-  const crossed = rs.some(r => r.c);
-  const ok = rs.filter(r => r.v !== false && !r.aiFlag && r.c !== "ai" && (!crossed || r.c === "both"));
+  const crossed = rs.some(r => r.c && r.c !== "unsure");
+  const ok = rs.filter(r => r.v !== false && !r.aiFlag && r.c !== "ai" && r.c !== "unsure" && (!crossed || r.c === "both"));
   const by = t => ok.filter(r => (r.star ? 4 : r.tier) === t).sort((a, b) => b.pv - a.pv);
   /* up to 6 from the rarest tier, then the next tier: Claude is rightly unsure about many of the most obscure answers */
   return [...by(4).slice(0, 6), ...by(3)].slice(0, max).map(r => r.name);

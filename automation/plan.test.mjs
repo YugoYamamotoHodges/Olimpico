@@ -133,3 +133,12 @@ test("approved bank prompts come first: 4–5 a day, never two of a theme on one
   const ts = b.map(g => g.idea.theme);
   assert.equal(new Set(ts).size, ts.length, "two bank prompts of one theme on a day");
 });
+
+test("a 'not sure' answer is accepted but never the Olímpico, and doesn't count as a second-source check", () => {
+  const names = ["Arsenal", "Chelsea", "Wolves", "Leicester", "Norwich", "Hull", "Bradford", "Sheffield Wednesday", "Unsure Town", "Doubtful Rovers"];
+  const pv = [9e6, 8e6, 3e6, 3e6, 2e6, 2e6, 1e6, 1.5e6, 1.4e6, 1.3e6];
+  const row = { answers: names.map(n => [n, 1]), meta: { gamma: 1, rows: names.map((n, i) => ({ n, pv: pv[i], v: true, c: /Unsure|Doubtful/.test(n) ? "unsure" : null })) } };
+  const cands = starCandidates(row);
+  assert.ok(cands.length > 0, "the certain answers still give Olímpico candidates");
+  assert.ok(!cands.some(n => /Unsure|Doubtful/.test(n)), "a not-sure answer must never be the Olímpico");
+});
