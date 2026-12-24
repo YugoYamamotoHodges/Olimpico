@@ -60,7 +60,10 @@ export async function ask(model, prompt, maxOut, why, { raw = false, effort = nu
       if (res.status === 401 || res.status === 403) { keyBad = true; offWhy = "Anthropic rejected the API key: replace the ANTHROPIC_API_KEY repository secret"; console.log(`  AI ${why}: Anthropic rejected the API key (${res.status}); Claude steps are off for this run`); return null; }
       const j = await res.json();
       /* out of credits: retrying can't help, so Claude is off for the run (the same fallback as a rejected key) */
-      if (!res.ok && /credit balance/i.test((j.error && j.error.message) || "")) { keyBad = true; offWhy = "the Anthropic account is out of credits: add credits at console.anthropic.com (Plans & Billing)"; console.log(`  AI ${why}: ${offWhy}; Claude steps are off for this run`); return null; }
+      const em = (j.error && j.error.message) || "";
+      if (!res.ok && /credit balance/i.test(em)) { keyBad = true; offWhy = "the Anthropic account is out of credits: add credits at console.anthropic.com (Plans & Billing)"; console.log(`  AI ${why}: ${offWhy}; Claude steps are off for this run`); return null; }
+      /* the account's own monthly spend limit (console.anthropic.com → Settings → Limits) */
+      if (!res.ok && /usage limit/i.test(em)) { keyBad = true; offWhy = "the Anthropic account reached its monthly spend limit: raise it at console.anthropic.com (Settings → Limits), or it resets on the 1st"; console.log(`  AI ${why}: ${offWhy}; Claude steps are off for this run`); return null; }
       if (!res.ok) throw new Error(j.error ? j.error.message : "HTTP " + res.status);
       if (j.usage) record(model, j.usage);
       const text = (j.content || []).filter(c => c.type === "text").map(c => c.text || "").join("");
