@@ -10,8 +10,8 @@
                                 names), won in a season starting in `from` or later, with at least `clubs` different clubs
        plus: true               also ask Claude for answers the categories miss (those are checked as usual)
      }
-   Answers come back as { title, aka: [], sure }. sure = false when the article has no readable Honours section: those go
-   through Claude's check like any other answer. */
+   Answers come back as { title, aka: [], sure: true }. An article with no Honours section to read is left out: those are players
+   nobody would name (781 of the 5,184 Premier League players, 39 of the 962 European champions). */
 import { categoryTitles, playedCollege, wp } from "./wiki.mjs";
 
 const clean = s => s.replace(/<!--[\s\S]*?-->/g, "").replace(/<ref[^>]*\/>/g, "").replace(/<ref[\s\S]*?<\/ref>/g, "");
@@ -86,12 +86,10 @@ export async function factList(f) {
   let titles = [...(set || [])].filter(t => !/^(List of|Category:|Template:)/.test(t));
   if (f.name) titles = titles.filter(t => f.name(t.replace(/\s*\(.*\)$/, "")));
   if (!f.honours) return titles.map(title => ({ title, aka: [], sure: true }));
-  const text = await wikitexts(titles), out = [];
-  for (const title of titles) {
-    const ok = text.has(title) ? meetsHonours(text.get(title), f.honours) : null;
-    if (ok !== false) out.push({ title, aka: [], sure: ok === true });
-  }
-  return out;
+  const text = await wikitexts(titles);
+  const got = titles.filter(t => text.has(t));
+  if (got.length < titles.length * 0.98) throw new Error(`only ${got.length} of ${titles.length} articles could be read`);
+  return got.filter(t => meetsHonours(text.get(t), f.honours) === true).map(title => ({ title, aka: [], sure: true }));
 }
 
 /* Other names an article goes by, from its redirects ("Highbury", "Upton Park"): for clubs, stadiums and other things,

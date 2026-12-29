@@ -245,11 +245,12 @@ export async function buildOne(b, { onRow = null } = {}) {
   }
   if (!b.facts || b.facts.plus) {
     const items = await draft(b, pages);
-    if (!items) return { ok: false, why: "Claude's draft list didn't come back" };
-    log(`  Claude listed ${items.length}`);
-    if (!await add(items)) return { ok: false, why: "Claude unavailable for the check" };
-    const more = await missingFrom(b, rows, context(pages));
-    if (more.length) { log(`  Claude found ${more.length} more: ${more.map(i => i.title).join("; ")}`); if (!await add(more)) return { ok: false, why: "Claude unavailable for the check" }; }
+    /* a recipe with its own records can do without Claude's extras; one without can't */
+    if (!items && !b.facts) return { ok: false, why: "Claude's draft list didn't come back" };
+    log(`  Claude listed ${items ? items.length : "nothing (unavailable)"}`);
+    if (items && !await add(items) && !b.facts) return { ok: false, why: "Claude unavailable for the check" };
+    const more = !items ? [] : await missingFrom(b, rows, context(pages));
+    if (more.length) { log(`  Claude found ${more.length} more: ${more.map(i => i.title).join("; ")}`); if (!await add(more) && !b.facts) return { ok: false, why: "Claude unavailable for the check" }; }
   }
   if (dropped.length) log(`  dropped ${dropped.length}: ${dropped.slice(0, 30).join("; ")}`);
   if (["club", "stadium", "game", "work", "school"].includes(b.type)) {
@@ -294,7 +295,7 @@ export async function buildOne(b, { onRow = null } = {}) {
 
 async function main() {
   if (!KEY && !DRY) { pub("SUPABASE_SECRET_KEY isn't set."); process.exit(1); }
-  if (!aiAvailable()) { pub("ANTHROPIC_API_KEY isn't set: the bank needs Claude."); process.exit(1); }
+  if (!aiAvailable()) pub("ANTHROPIC_API_KEY isn't set: only prompts built from Wikipedia's records can be made.");
   const only = process.env.ONLY ? new Set(process.env.ONLY.split(",").map(s => s.trim())) : null;
   const { data: have, error } = await sb.from("prompts").select("id,status").like("id", "bank-%");
   if (error && !DRY) throw error;
@@ -327,13 +328,13 @@ async function main() {
   if (held) pub(`Held ${held} scheduled prompt${held > 1 ? "s" : ""} back for ${held > 1 ? "their" : "its"} event day`);
   const todo = BANK.filter(b => (!only || only.has(b.id)) && (process.env.REBUILD ? exists.get(b.id) !== "approved" : !exists.has(b.id)));
   pub(`Prompt bank · ${BANK.length} recipes · ${exists.size} already built · building ${todo.length}${DRY ? " · DRY RUN" : ""}`);
-  const results = [];
+  const results = []; let toldOff = false;
   for (const b of todo) {
     if (spent().usd > BUDGET - LEAVE) { pub(`Stopped: Claude spend this month $${spent().usd.toFixed(2)}, leaving $${LEAVE} for the autopilot. The next run carries on.`); break; }
-    if (keyRejected()) { pub(`Stopped: ${claudeOffReason()}. The next run carries on.`); break; }
+    if (keyRejected() && !b.facts) { if (!toldOff) pub(`Claude is off: ${claudeOffReason()}. Only prompts built from Wikipedia's records are made this run.`); toldOff = true; continue; }
     let res;
     try { res = await buildOne(b); } catch (e) { res = { ok: false, why: "error: " + e.message }; }
-    if (keyRejected() && !res.ok) { pub(`Stopped: ${claudeOffReason()}. The next run carries on.`); break; }
+    if (keyRejected() && !res.ok) continue;
     results.push([b, res]);
     pub(`${b.id} · ${res.ok ? `built, ${res.n} answers${res.star ? "" : ", no Olímpico yet"}` : "not built: " + res.why}`);
   }

@@ -44,6 +44,8 @@ export async function confirmStar(row, { textOf = articleText } = {}) {
   const sure = n => (metaOf.get(n) || {}).c === "both" && (!bank || !!bank.exact);
   const v = await verifyAnswers(row.q, row.hint, cands);   /* throws if Claude's reply can't be read: caller leaves the row as it was */
   let pick = null, by = "";
+  /* Claude is off and an earlier check passed this one: leave it, to be checked again when Claude is back */
+  if (!v && cur && check && check.name === cur) return cur;
   if (v) {
     let tried = 0;
     for (const n of cands.filter(n => v.get(n) === "yes")) {
@@ -53,6 +55,7 @@ export async function confirmStar(row, { textOf = articleText } = {}) {
       if (tried++ >= MAX_PROOFS) break;
       const text = await textOf(titleOf(art)); if (!text) continue;
       const ok = await provedBy(row.q, row.hint, n, proofText(text, row.q));
+      if (ok === null && cur && check && check.name === cur) return cur;   /* Claude went off half-way */
       if (ok) { pick = n; by = "Claude + article"; break; }
     }
   } else {

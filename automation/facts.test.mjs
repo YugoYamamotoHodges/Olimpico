@@ -64,5 +64,6 @@ test("an Olímpico from the old check is checked again; one Yugo reviewed stands
   assert.equal(await confirmStar(reviewed), "A B");
   const old = { q: "x", hint: "", answers: [["A B", 5]], meta: { rows: [{ n: "A B", c: "unsure", pv: 1, sl: 1, s: true }], starCheck: { name: "A B" }, auto: { family: "bank", bank: { approved: true } } } };
   delete process.env.ANTHROPIC_API_KEY;
-  assert.equal(await confirmStar(old), null);
+  assert.equal(await confirmStar(old), "A B", "Claude is off: unchanged until it can be checked");
+  assert.equal(await confirmStar({ ...old, meta: { ...old.meta, starCheck: null } }), null, "never checked: not certain");
 });
