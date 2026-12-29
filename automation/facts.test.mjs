@@ -37,6 +37,10 @@ test("one club isn't two, a runner-up season isn't a win, and the year limit cou
   assert.equal(meetsHonours(`==Honours==\n'''A'''\n* [[UEFA Champions League]]: 1989–90\n'''B'''\n* [[UEFA Champions League]]: 1994–95`, two), false);
   assert.equal(meetsHonours("nothing to read", two), null);
 });
+test("the season can be part of the link", () => {
+  const w = `==Honours==\n'''Arsenal'''\n*[[Premier League]]: [[2003–04 FA Premier League|2003–04]]\n'''Manchester City'''\n*[[2011–12 Premier League|Premier League: 2011–12]]\n'''Celtic'''\n*[[Scottish Premiership]]: 2016–17`;
+  assert.deepEqual([...honourClubs(w, PL, 1992)], [["Arsenal", [2003]], ["Manchester City", [2011]]]);
+});
 test("another country's Premier League isn't the Premier League", () => {
   const w = `==Honours==\n'''Hapoel'''\n* [[Israeli Premier League|Premier League]]: 2009–10\n'''Maccabi'''\n* [[Israeli Premier League|Premier League]]: 2012–13`;
   assert.equal(meetsHonours(w, [{ comp: PL, from: 1992, clubs: 2 }]), false);

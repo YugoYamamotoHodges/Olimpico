@@ -41,9 +41,9 @@ export function honourClubs(wikitext, comps, from = 0) {
     /* "* [[UEFA Champions League]]: 2004–05; runner-up: 2006–07" → only what comes before the runner-up part */
     const won = line.split(/runners?[- ]?up/i)[0];
     const label = won.replace(/^[\s*]+/, "").split(/:(?![^[]*\]\])/)[0];
-    const link = label.match(/^\s*'*\[\[([^\]|#]+)/), what = (link ? link[1] : plain(label)).trim().replace(/_/g, " ").toLowerCase();
+    const link = label.match(/^\s*'*\[\[([^\]|#]+)/), what = (link ? link[1] : plain(label)).trim().replace(/_/g, " ").replace(/^\d{4}([–-]\d{2,4})?\s+/, "").toLowerCase();   /* "[[2011–12 Premier League|Premier League: 2011–12]]" too */
     if (!names.includes(what)) continue;
-    const text = plain(won.slice(won.indexOf(label) + label.length)).replace(/\b((?:19|20)\d\d)[–-](?:\d{4}|\d\d)\b/g, "$1");
+    const text = plain(won).replace(/\b((?:19|20)\d\d)[–-](?:\d{4}|\d\d)\b/g, "$1");
     const years = [...text.matchAll(/\b((?:19|20)\d\d)\b/g)].map(m => +m[1]).filter(y => y >= from);
     if (years.length) out.set(club, [...new Set([...(out.get(club) || []), ...years])]);
   }

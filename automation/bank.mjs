@@ -28,7 +28,7 @@ const hasDigit = name => /\d/.test(name);
 const saintWord = name => /\b(Saint|St\.?|San)\b|^(Saint|St)[- ]/.test(name);
 const oneWord = name => !/\s/.test(name.trim());
 const COLOURS = /\b(White|Black|Brown|Green|Gray|Grey|Blue|Gold|Golding|Pink|Scarlett|Silver|Redd?|Amber|Rose|Violet|Ivory)$/;
-const surnameColour = name => COLOURS.test(name.trim());
+const surnameColour = name => COLOURS.test(name.trim()) && !/-\w+$/.test(name.trim());   /* not Gibbs-White */
 
 /* the names a competition goes by in an Honours section */
 const UCL = ["UEFA Champions League", "European Cup", "European Cup and UEFA Champions League", "UEFA Champions League/European Cup"], PL = ["Premier League", "FA Premier League"];

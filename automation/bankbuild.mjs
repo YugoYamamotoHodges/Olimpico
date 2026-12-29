@@ -211,7 +211,7 @@ export function addRedirects(rows, names) {
   }
 }
 
-export async function buildOne(b, { onRow = null } = {}) {
+export async function buildOne(b, { onRow = null, keep = null } = {}) {
   log(`\n## ${b.id}: ${b.q}`);
   const pages = await refPages(b.ref);
   let rows = [], dropped = [], removed = [], has = !!b.facts;
@@ -289,6 +289,12 @@ export async function buildOne(b, { onRow = null } = {}) {
   row.meta.auto.bank.approved = !!star && !b.review;
   log(`  Olímpico: ${star || "none"} · tiers ${[1, 2, 3, 4, 5].map(t => row.answers.filter(a => a[1] === t).length).join("/")}`);
   if (onRow) onRow(row);
+  /* FIX: the prompt keeps its day and place; one taken off the schedule goes back to the bank */
+  if (keep && keep.status === "approved") {
+    if (!star) return { ok: false, why: "no certain Olímpico, so the live prompt was left as it is" };
+    row.status = "approved"; row.day = keep.day; row.slot = keep.slot;
+    row.meta.auto = { ...keep.auto, ...row.meta.auto, bank: { ...row.meta.auto.bank, approved: true } };
+  }
   if (!DRY) { const { error } = await sb.from("prompts").upsert(row); if (error) return { ok: false, why: "save failed: " + error.message }; }
   return { ok: true, n: rows.length, star: !!star };
 }
@@ -297,7 +303,7 @@ async function main() {
   if (!KEY && !DRY) { pub("SUPABASE_SECRET_KEY isn't set."); process.exit(1); }
   if (!aiAvailable()) pub("ANTHROPIC_API_KEY isn't set: only prompts built from Wikipedia's records can be made.");
   const only = process.env.ONLY ? new Set(process.env.ONLY.split(",").map(s => s.trim())) : null;
-  const { data: have, error } = await sb.from("prompts").select("id,status").like("id", "bank-%");
+  const { data: have, error } = await sb.from("prompts").select("id,status,day,slot,auto:meta->auto").like("id", "bank-%");
   if (error && !DRY) throw error;
   const exists = new Map((have || []).map(r => [r.id, r.status]));
   /* drafts built before automatic approval: into the bank now if they have their Olímpico (and keep each one's event date in step) */
@@ -326,14 +332,16 @@ async function main() {
     exists.set(b.id, "draft"); held++;
   }
   if (held) pub(`Held ${held} scheduled prompt${held > 1 ? "s" : ""} back for ${held > 1 ? "their" : "its"} event day`);
-  const todo = BANK.filter(b => (!only || only.has(b.id)) && (process.env.REBUILD ? exists.get(b.id) !== "approved" : !exists.has(b.id)));
+  /* FIX=1 with ONLY: rebuild prompts in place, scheduled and played ones too (never one Yugo reviewed), to correct their answers */
+  const FIX = !!process.env.FIX && !!only, rowOf = new Map((have || []).map(r => [r.id, r]));
+  const todo = FIX ? BANK.filter(b => only.has(b.id) && !((rowOf.get(b.id) || {}).auto || {}).reviewed) : BANK.filter(b => (!only || only.has(b.id)) && (process.env.REBUILD ? exists.get(b.id) !== "approved" : !exists.has(b.id)));
   pub(`Prompt bank · ${BANK.length} recipes · ${exists.size} already built · building ${todo.length}${DRY ? " · DRY RUN" : ""}`);
   const results = []; let toldOff = false;
   for (const b of todo) {
     if (spent().usd > BUDGET - LEAVE) { pub(`Stopped: Claude spend this month $${spent().usd.toFixed(2)}, leaving $${LEAVE} for the autopilot. The next run carries on.`); break; }
     if (keyRejected() && !b.facts) { if (!toldOff) pub(`Claude is off: ${claudeOffReason()}. Only prompts built from Wikipedia's records are made this run.`); toldOff = true; continue; }
     let res;
-    try { res = await buildOne(b); } catch (e) { res = { ok: false, why: "error: " + e.message }; }
+    try { res = await buildOne(b, { keep: FIX ? rowOf.get(b.id) : null }); } catch (e) { res = { ok: false, why: "error: " + e.message }; }
     if (keyRejected() && !res.ok) continue;
     results.push([b, res]);
     pub(`${b.id} · ${res.ok ? `built, ${res.n} answers${res.star ? "" : ", no Olímpico yet"}` : "not built: " + res.why}`);
