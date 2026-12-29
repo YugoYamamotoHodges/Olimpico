@@ -18,10 +18,11 @@
 import { PUBLIC, pub, saveReport } from "./publiclog.mjs";
 import { createClient } from "@supabase/supabase-js";
 import { BANK } from "./bank.mjs";
-import { buildRows, fetchViews, titleNames, titlesToIds, norm, cleanLabel, toDbRow, tierRows, RARITY, sparql } from "./engine.mjs";
+import { buildRows, fetchViews, titleNames, titlesToIds, norm, cleanLabel, toDbRow, tierRows, RARITY, sparql, CAP } from "./engine.mjs";
 import { wp, wikitext, links, canonicalTitles, wikipediaSays, titleOf } from "./wiki.mjs";
 import { ask, AUDIENCE, MODELS, verifyAnswers, recall, available as aiAvailable, spent, keyRejected, claudeOffReason } from "./ai.mjs";
 import { confirmStar } from "./star.mjs";
+import { factList, redirectNames, usefulRedirect } from "./facts.mjs";
 
 const KEY = process.env.SUPABASE_SECRET_KEY, DRY = !!process.env.DRY_RUN;
 const sb = createClient("https://qoizyuoqcjldpcxpkzdg.supabase.co", KEY || "none", { auth: { persistSession: false } });
@@ -67,7 +68,7 @@ ${ctx ? `\nUse these reference pages (they are newer than your training data: tr
 List every correct answer you are sure of, the best known first, at most ${b.max}. ${plain ? "Give each as the short name players would type." : "Give each as its exact English Wikipedia article title."}
 For each, add up to 3 other names players might type (short names, nicknames, other spellings); none is fine.
 Only include answers you are certain are correct. No explanations.
-Reply with ONLY this JSON object: {"answers": [["${plain ? "Throw-in" : "Kaká"}", ["${plain ? "throw" : "Kaka"}"]], ["…", []]]}`, Math.min(16000, 400 + b.max * 28), "bank draft");
+Reply with ONLY this JSON object: {"answers": [["${plain ? "Throw-in" : "Kaká"}", ["${plain ? "throw" : "Kaka"}"]], ["…", []]]}`, Math.min(20000, 6000 + b.max * 28), "bank draft", { think: true });
   if (!j || !Array.isArray(j.answers)) return null;
   const seen = new Set(), out = [];
   for (const a of j.answers) {
@@ -76,6 +77,24 @@ Reply with ONLY this JSON object: {"answers": [["${plain ? "Throw-in" : "Kaká"}
     out.push({ title, aka: (Array.isArray(a) && Array.isArray(a[1]) ? a[1] : []).map(String).filter(x => x.trim()).slice(0, 3) });
   }
   return out.slice(0, b.max);
+}
+/* step 3c: what's still missing? A right answer that isn't on the list marks a correct guess wrong (Kanté, Highbury, Ben White),
+   so Claude looks at the finished list once more. Its additions go through the same checks. Returns [{ title, aka }] */
+async function missingFrom(b, rows, context) {
+  const j = await ask(MODELS.review, `${AUDIENCE}
+
+Prompt: "${b.q}"${b.hint ? `\nHint shown to players: "${b.hint}"` : ""}
+What counts: ${b.ask}
+${context ? `\nReference pages:\n\n${context}\n` : ""}
+Accepted answers so far:
+${rows.map(r => r.name).join("; ")}
+
+Which correct answers are missing? Think first about what players would actually type, the most famous ones above all, then go
+through it systematically (season by season, club by club, or country by country, whichever fits). List up to 40, best known first,
+only ones you're certain of, each as its exact ${b.type === "plain" ? "short name" : "English Wikipedia article title"} with up to 3 other names players might type.
+Reply with ONLY this JSON object (an empty list if nothing is missing): {"answers": [["Ben White (footballer)", ["White"]]]}`, 8000, "bank missing", { think: true });
+  const have = new Set(rows.flatMap(r => [r.name, titleOf(r.article), ...r.al]).filter(Boolean).map(norm));
+  return ((j && j.answers) || []).map(a => ({ title: String(Array.isArray(a) ? a[0] : a).trim(), aka: Array.isArray(a) && Array.isArray(a[1]) ? a[1].map(String).slice(0, 3) : [] })).filter(i => i.title && !have.has(norm(i.title)));
 }
 
 /* step 2: Wikipedia articles, as answer rows. r.typeOk says whether Wikidata has it as the right kind of thing; ones that
@@ -91,7 +110,7 @@ async function searchTitle(name, type) {
     return hit ? hit.title : null;
   } catch { return null; }
 }
-async function resolve(b, items) {
+async function resolve(b, items, retry = false) {
   const canon = await canonicalTitles(items.map(i => i.title));
   for (const i of items) if (!canon.has(i.title)) { const t = await searchTitle(i.title, b.type); if (t) canon.set(i.title, t); }
   const byTitle = new Map();
@@ -115,26 +134,38 @@ async function resolve(b, items) {
     for (const a of src.aka) { const k = norm(cleanLabel(a)); if (k.length >= 3 && !have.has(k)) { r.al.push(cleanLabel(a)); have.add(k); } }
     r.al = r.al.slice(0, 10);
   }
+  /* a famous namesake (Chris Brown the singer, Saint Lucia the island): look for the one that is this kind of thing */
+  if (!retry) {
+    const wrong = rows.filter(r => !r.typeOk), again = [];
+    for (const r of wrong) {
+      const src = byTitle.get(tkey(titleOf(r.article))), name = cleanLabel(titleOf(r.article));
+      const t = await searchTitle(name, b.type);
+      if (t && !byTitle.has(tkey(t))) { byTitle.set(tkey(t), null); again.push({ title: t, aka: (src && src.aka) || [] }); }
+    }
+    if (again.length) { const r2 = await resolve(b, again, true); rows.push(...r2.rows.filter(r => r.typeOk && !rows.some(x => x.qid === r.qid))); }
+  }
   const got = new Set(rows.map(r => tkey(titleOf(r.article))));
-  const noItem = [...byTitle.keys()].filter(t => !got.has(t)).map(t => byTitle.get(t).title);
+  const noItem = [...byTitle.keys()].filter(t => !got.has(t) && byTitle.get(t)).map(t => byTitle.get(t).title);
   return { rows, missing: [...missing, ...noItem] };
 }
 
-/* step 3: second sources. Marks r.c = "both" where one confirms. Returns whether the recipe has a second source at all. */
+/* step 3: second sources. Returns whether the recipe has one at all.
+   A fixed rule or the answer's own article confirms it (r.c = "both"). A reference page that only names it doesn't: the Champions
+   League records page names Buffon, who never won it. So that sets r.named, and Claude then checks the answer against the page. */
 async function secondSource(b, rows, pages) {
   let has = false;
   if (pages.length) {
     has = true;
     if (b.type === "plain") {
       const text = pages.map(p => p.text).join("\n").toLowerCase();
-      for (const r of rows) if ([r.name, ...r.al].some(n => n.length >= 3 && text.includes(n.toLowerCase()))) r.c = "both";
+      for (const r of rows) if ([r.name, ...r.al].some(n => n.length >= 3 && text.includes(n.toLowerCase()))) r.named = true;
     } else {
       const linked = await canonicalTitles([...new Set(pages.flatMap(p => links(p.text)))]);
       const set = new Set([...linked.values()].map(tkey));
       /* the page's text too, with template pipes read as spaces: {{sortname|Rafael|van der Vaart}} names Rafael van der Vaart */
       const text = " " + norm(pages.map(p => p.text.replace(/[|{}\[\]=]/g, " ")).join(" ")) + " ";
       const said = n => { const k = norm(n); return k.length >= 4 && text.includes(" " + k + " "); };
-      for (const r of rows) if (set.has(tkey(titleOf(r.article))) || said(cleanLabel(titleOf(r.article))) || said(r.name)) r.c = "both";
+      for (const r of rows) if (set.has(tkey(titleOf(r.article))) || said(cleanLabel(titleOf(r.article))) || said(r.name)) r.named = true;
     }
   }
   if (b.rule) { has = true; for (const r of rows) if (b.rule(titleOf(r.article) || r.name) || b.rule(r.name)) r.c = "both"; }
@@ -146,57 +177,88 @@ async function secondSource(b, rows, pages) {
   return has;
 }
 
-/* step 3b: Claude's separate second look at everything no second source confirmed.
-   With a second source for the recipe, only "certain" survives (the source already had its chance to confirm).
-   Without one (badges, kits, nicknames…), only what Claude says is wrong is dropped: "not sure" stays as an accepted answer,
-   marked c = "unsure" so the Studio shows it in orange for Yugo to check, and it is never the Olímpico. A wrong extra answer
-   costs a player nothing; a missing right one marks a correct guess wrong. */
-async function strictCheck(b, rows, has) {
-  const todo = rows.filter(r => r.c !== "both");
-  const keep = new Set(rows.filter(r => r.c === "both"));
+const context = pages => pages.map(p => `--- Wikipedia: ${p.title} (wikitext, may be cut) ---\n${p.text.slice(0, 45000 / Math.max(1, pages.length))}`).join("\n\n");
+
+/* step 3b: Claude checks every answer no fixed source confirmed, facts first, with the reference pages in front of it.
+   "no" is always dropped. "yes" on an answer the reference page names = confirmed ("both"). "Not sure" is kept as an accepted
+   answer if a reference page names it, or if the recipe has no second source (badges, kits, nicknames…): marked c = "unsure" so the
+   Studio shows it in orange, and never the Olímpico. A wrong extra answer costs a player nothing; a missing right one does.
+   Recipes marked strict: true (claims with a clear record) keep only "yes". */
+async function strictCheck(b, rows, has, pages) {
+  const todo = rows.filter(r => r.c !== "both"), keep = new Set(rows.filter(r => r.c === "both"));
   for (let i = 0; i < todo.length; i += 40) {
     const chunk = todo.slice(i, i + 40);
-    const v = await verifyAnswers(b.q, b.hint, chunk.map(r => r.name));
+    /* the article title tells two players of the same name apart */
+    const label = r => { const t = titleOf(r.article); return t && /\(/.test(t) ? t : r.name; };
+    const v = await verifyAnswers(b.q, [b.hint, b.ask].filter(Boolean).join(" "), chunk.map(label), { context: context(pages) });
     if (!v) return null;   /* no Claude: can't check, so the recipe waits */
     for (const r of chunk) {
-      const verdict = v.get(r.name);
-      if (verdict === "yes") keep.add(r);
-      else if (!has && verdict === "unsure") { r.c = "unsure"; keep.add(r); }
+      const verdict = v.get(label(r));
+      if (verdict === "yes") { r.c = r.named ? "both" : has ? "wd" : null; keep.add(r); }
+      else if (verdict === "unsure" && !b.strict && (!has || r.named)) { r.c = "unsure"; keep.add(r); }
     }
   }
   return rows.filter(r => keep.has(r));
 }
 
-async function buildOne(b) {
+/* accept the short names an article is also known by, unless the name already belongs to another answer */
+export function addRedirects(rows, names) {
+  const taken = new Map(); for (const r of rows) for (const n of [r.name, ...r.al]) taken.set(norm(n), r);
+  for (const r of rows) for (const t of (names.get(titleOf(r.article)) || []).filter(usefulRedirect)) {
+    if (r.al.length >= 16) break;
+    const k = norm(t); if (k.length < 3 || taken.has(k)) continue;
+    r.al.push(t); taken.set(k, r);
+  }
+}
+
+export async function buildOne(b, { onRow = null } = {}) {
   log(`\n## ${b.id}: ${b.q}`);
   const pages = await refPages(b.ref);
-  const items = await draft(b, pages);
-  if (!items) return { ok: false, why: "Claude's draft list didn't come back" };
-  log(`  Claude listed ${items.length}`);
-
-  let rows, dropped = [];
-  if (b.type === "plain") rows = items.map(i => ({ name: i.title, qid: null, pv: 1, sl: 0, article: "", al: i.aka, v: true, typeOk: true }));
-  else {
-    const r = await resolve(b, items);
-    rows = r.rows;
-    dropped = r.missing.map(t => `${t} (no Wikipedia article)`);
-    if (dropped.length) log(`  dropped ${dropped.length}: ${dropped.slice(0, 30).join("; ")}`);
+  let rows = [], dropped = [], removed = [], has = !!b.facts;
+  /* turn a list of names into checked answers and add them to rows. Returns false when Claude can't check. */
+  async function add(items, exact = false) {
+    let fresh;
+    if (b.type === "plain") fresh = items.map(i => ({ name: i.title, qid: null, pv: 1, sl: 0, article: "", al: i.aka, v: true, typeOk: true }));
+    else {
+      const r = await resolve(b, items);
+      fresh = r.rows; dropped.push(...r.missing.map(t => `${t} (no Wikipedia article)`));
+    }
+    const had = new Set(rows.map(r => r.qid || norm(r.name)));
+    fresh = fresh.filter(r => !had.has(r.qid || norm(r.name)));
+    if (exact) { const sure = new Set(items.filter(i => i.sure).map(i => tkey(i.title))); for (const r of fresh) if (sure.has(tkey(titleOf(r.article)))) r.c = "both"; }
+    has = await secondSource(b, fresh.filter(r => r.c !== "both"), pages) || has;
+    /* Wikidata's occupation data has gaps, so an answer a reference page or category lists stays; a rule about the name can't vouch for
+       what the thing is (Saint Lucia passed the "Saint" rule for clubs) */
+    const wrongType = fresh.filter(r => !r.typeOk && !r.named && !(exact && r.c === "both"));
+    if (wrongType.length) { log(`  dropped ${wrongType.length} that Wikidata doesn't have as a ${b.type}: ${wrongType.map(r => r.name).join("; ")}`); fresh = fresh.filter(r => !wrongType.includes(r)); dropped.push(...wrongType.map(r => `${r.name} (not a ${b.type})`)); }
+    const checked = await strictCheck(b, fresh, has, pages);
+    if (!checked) return false;
+    const out = fresh.filter(r => !checked.includes(r)).map(r => r.name);
+    if (out.length) log(`  check removed ${out.length}: ${out.join("; ")}`);
+    removed.push(...out); rows.push(...checked);
+    return true;
   }
-
-  const has = await secondSource(b, rows, pages);
-  const wrongType = rows.filter(r => !r.typeOk && r.c !== "both");
-  if (wrongType.length) { log(`  dropped ${wrongType.length} that Wikidata doesn't have as a ${b.type}: ${wrongType.map(r => r.name).join("; ")}`); rows = rows.filter(r => !wrongType.includes(r)); dropped.push(...wrongType.map(r => `${r.name} (not a ${b.type})`)); }
+  if (b.facts) {
+    const list = await factList(b.facts);
+    log(`  Wikipedia's records list ${list.length}`);
+    if (!await add(list, true)) return { ok: false, why: "Claude unavailable for the check" };
+  }
+  if (!b.facts || b.facts.plus) {
+    const items = await draft(b, pages);
+    if (!items) return { ok: false, why: "Claude's draft list didn't come back" };
+    log(`  Claude listed ${items.length}`);
+    if (!await add(items)) return { ok: false, why: "Claude unavailable for the check" };
+    const more = await missingFrom(b, rows, context(pages));
+    if (more.length) { log(`  Claude found ${more.length} more: ${more.map(i => i.title).join("; ")}`); if (!await add(more)) return { ok: false, why: "Claude unavailable for the check" }; }
+  }
+  if (dropped.length) log(`  dropped ${dropped.length}: ${dropped.slice(0, 30).join("; ")}`);
+  if (["club", "stadium", "game", "work", "school"].includes(b.type)) {
+    const names = await redirectNames(rows.map(r => titleOf(r.article)).filter(Boolean));
+    addRedirects(rows, names);
+  }
   const both = rows.filter(r => r.c === "both").length;
-  const checked = await strictCheck(b, rows, has);
-  if (!checked) return { ok: false, why: "Claude unavailable for the strict check" };
-  const removed = rows.filter(r => !checked.includes(r)).map(r => r.name);
-  if (removed.length) log(`  strict check removed ${removed.length}: ${removed.join("; ")}`);
-  rows = checked;
-  /* "wd" = one source plus Claude's strict check: fine as an answer, never the Olímpico. Without any second source for the
-     recipe, every answer is in the same position, so none is marked (the Olímpico check still has to be certain). */
-  for (const r of rows) if (r.c !== "both" && r.c !== "unsure") r.c = has ? "wd" : null;
   const unsure = rows.filter(r => r.c === "unsure").length;
-  log(`  ${rows.length} answers · ${both} confirmed by a second source · ${rows.length - both - unsure} by Claude's strict check · ${unsure} kept as not sure (orange in the Studio)`);
+  log(`  ${rows.length} answers · ${both} confirmed · ${rows.length - both - unsure} by Claude's check · ${unsure} kept as not sure (orange in the Studio)`);
   if (rows.length < (b.min ?? 8)) return { ok: false, why: `only ${rows.length} answers (needs ${b.min ?? 8})` };
 
   /* rarity */
@@ -206,13 +268,16 @@ async function buildOne(b) {
     if (!rc.used) for (const r of rows) r.l = 1;
     model = PLAIN_MODEL;
   } else {
+    /* a list from records can run to thousands (college players): only the most widely covered get a page-view lookup */
+    if (rows.length > CAP * 2) rows = rows.sort((x, y) => y.sl - x.sl).slice(0, CAP * 2);
     await fetchViews(rows);
     for (const r of rows) if (r.pv == null) r.pv = 30 * r.sl * r.sl;
   }
   rows.sort((x, y) => (y.pv * (y.sl + 1)) - (x.pv * (x.sl + 1)));
+  if (rows.length > CAP) { log(`  kept the best known ${CAP} of ${rows.length}`); rows = rows.slice(0, CAP); }
 
   const row = toDbRow({ id: b.id, q: b.q, hint: b.hint || "", template: "bank", params: { bank: b.id }, rows, people: PEOPLE.has(b.type),
-    extraMeta: { auto: { family: "bank", theme: b.theme, ents: [], kind: null, bank: { approved: false, on: b.on || null, built: today, type: b.type, confirmed: both, unsure: rows.filter(r => r.c === "unsure").length, strict: rows.filter(r => r.c !== "both" && r.c !== "unsure").length, dropped: dropped.length + removed.length }, known: rows.filter(r => r.pv >= 250000).length } } });
+    extraMeta: { auto: { family: "bank", theme: b.theme, ents: [], kind: null, bank: { approved: false, exact: !!(b.facts && !b.facts.plus) || !!b.rule || !!b.byName, on: b.on || null, built: today, type: b.type, confirmed: both, unsure: rows.filter(r => r.c === "unsure").length, strict: rows.filter(r => r.c !== "both" && r.c !== "unsure").length, dropped: dropped.length + removed.length }, known: rows.filter(r => r.pv >= 250000).length } } });
   if (b.type === "plain") { tierRows(rows, model); row.answers = rows.map(r => [r.name, r.tier, ...r.al]); row.meta.model = model; }
 
   let star;
@@ -222,6 +287,7 @@ async function buildOne(b) {
      One without (or a recipe marked review: true) waits in the Studio for him. */
   row.meta.auto.bank.approved = !!star && !b.review;
   log(`  Olímpico: ${star || "none"} · tiers ${[1, 2, 3, 4, 5].map(t => row.answers.filter(a => a[1] === t).length).join("/")}`);
+  if (onRow) onRow(row);
   if (!DRY) { const { error } = await sb.from("prompts").upsert(row); if (error) return { ok: false, why: "save failed: " + error.message }; }
   return { ok: true, n: rows.length, star: !!star };
 }
@@ -275,4 +341,4 @@ async function main() {
   if (PUBLIC) { const p = DRY ? null : await saveReport(sb, "bank"); pub(p ? `Full report (private): Supabase → Storage → reports → ${p}` : "Full report not saved."); }
 }
 
-main().catch(async e => { console.error(e); pub("Failed. Details are in the private report."); if (PUBLIC && !DRY) await saveReport(sb, "bank-failed"); process.exit(1); });
+if (process.argv[1] && import.meta.url === new URL("file://" + process.argv[1]).href) main().catch(async e => { console.error(e); pub("Failed. Details are in the private report."); if (PUBLIC && !DRY) await saveReport(sb, "bank-failed"); process.exit(1); });

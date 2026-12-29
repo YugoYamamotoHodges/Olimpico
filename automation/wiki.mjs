@@ -51,6 +51,12 @@ export async function wikitext(title) {
   const p = j.query && j.query.pages && j.query.pages[0];
   return p && p.revisions ? p.revisions[0].slots.main.content : null;
 }
+/* an article as plain text, section headings included */
+export async function articleText(title) {
+  const j = await wp(`action=query&prop=extracts&explaintext=1&redirects=1&titles=${encodeURIComponent(title)}`);
+  const p = j.query && j.query.pages && j.query.pages[0];
+  return (p && p.extract) || null;
+}
 /* follow redirects so hand-written names land on the real article title */
 export async function canonicalTitles(titles) {
   const out = new Map();

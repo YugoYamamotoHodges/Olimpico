@@ -46,7 +46,7 @@ export const claudeOffReason = () => offWhy;
 export const available = () => !!KEY() && !keyBad;
 
 /* one call; returns the parsed JSON object, or null (no key, over budget, or error) */
-export async function ask(model, prompt, maxOut, why, { raw = false, effort = null } = {}) {
+export async function ask(model, prompt, maxOut, why, { raw = false, effort = null, think = false } = {}) {
   if (!KEY() || keyBad) return null;
   const [pi, po] = PRICE[model] || PRICE["claude-sonnet-5-5"];
   const worst = (prompt.length / 3.5 * pi + maxOut * po) / 1e6;
@@ -55,7 +55,8 @@ export async function ask(model, prompt, maxOut, why, { raw = false, effort = nu
     try {
       const res = await fetch("https://api.anthropic.com/v1/messages", { method: "POST", signal: AbortSignal.timeout(180000),
         headers: { "x-api-key": KEY(), "anthropic-version": "2023-06-01", "content-type": "application/json" },
-        body: JSON.stringify({ model, max_tokens: maxOut, ...LIGHT[model], ...(effort ? { output_config: { effort } } : {}), messages: [{ role: "user", content: prompt }] }) });
+        /* think: for recalling facts, where answering straight away is what let wrong answers through */
+        body: JSON.stringify({ model, max_tokens: maxOut, ...(think ? { output_config: { effort: effort || "medium" } } : LIGHT[model]), ...(effort && !think ? { output_config: { effort } } : {}), messages: [{ role: "user", content: prompt }] }) });
       if (res.status === 429 || res.status >= 500) { await sleep(10000 * (attempt + 1)); continue; }
       if (res.status === 401 || res.status === 403) { keyBad = true; offWhy = "Anthropic rejected the API key: replace the ANTHROPIC_API_KEY repository secret"; console.log(`  AI ${why}: Anthropic rejected the API key (${res.status}); Claude steps are off for this run`); return null; }
       const j = await res.json();
@@ -108,38 +109,67 @@ Don't explain or go through the list in writing: reply with ONLY this JSON objec
 }
 
 /* 1b. the Olímpico answer must be beyond doubt: Claude checks each candidate against the exact prompt and must be certain.
+   The facts come before the verdict: asked for the verdict first, it said "yes" to Ziyech and Matić and only then looked for a
+   reason (Dec 2026). context: reference text to go by (optional).
    Returns Map(name -> "yes" | "no" | "unsure"), or null if Claude isn't available. */
-export async function verifyAnswers(question, hint, names) {
+export async function verifyAnswers(question, hint, names, { context = "" } = {}) {
   if (!names.length) return new Map();
   if (!KEY() || keyBad) return null;
   for (let attempt = 0; attempt < 2; attempt++) {
-    const m = await verifyOnce(question, hint, names);
+    const m = await verifyOnce(question, hint, names, context);
     if (m) return m;
     if (keyBad) return null;   /* same as no Claude: the two-source rule decides */
   }
   if (spend().usd > BUDGET - 0.05) return null;   /* budget used up: same as no Claude */
   throw new Error("Claude's check of the Olímpico couldn't be read");
 }
-async function verifyOnce(question, hint, names) {
+async function verifyOnce(question, hint, names, context) {
   const j = await ask(MODELS.review, `${AUDIENCE}
 
 Prompt: "${question}"${hint ? `\nHint shown to players: "${hint}"` : ""}
 
-One of these answers will be shown to every player as the day's top answer, so it must be correct beyond any doubt.
-For each one, check it against the prompt exactly as worded (every condition, club, country, position and year limit in it).
-- "yes": you are certain it is a correct answer, and you can state the fact that makes it correct.
-- "no": it is wrong, or the name is garbled or not how this person or thing is known.
-- "unsure": anything less than certain.
+Check each answer below against the prompt exactly as worded: every condition, club, country, position and year limit in it.
+Each must be correct beyond any doubt, because one of them is shown to every player as the day's top answer.
+${context ? `\nReference text (newer than your training data; being mentioned in it is not enough, it has to say the answer fits):\n${context}\n` : ""}
+For each one, first write the facts that decide it, one for every condition: if the prompt needs two of something (two clubs, two
+trophies), name both with their years. Then the verdict, which must follow from those facts:
+- "yes": the facts you wrote meet every condition and you are certain of them.
+- "no": a condition isn't met (you can only name one of the two clubs, it was a runner-up season, he had left by then), or this is a
+  different person or thing, or the name is garbled.
+- "unsure": you can't recall the facts with certainty.
 
 ${names.map((n, i) => `${i + 1}. ${n}`).join("\n")}
 
-Do not write out your checking. Reply with ONLY this JSON object and nothing else: one entry per number, the verdict and
-the fact that makes it correct in at most 8 words (empty if not "yes"):
-{"1": ["yes", "AC Milan head coach 2001–2009"], "2": ["unsure", ""]}`, 300 + names.length * 60, "verify");
+Reply with ONLY this JSON object: one entry per number, the facts in at most 18 words, then the verdict:
+{"1": ["AC Milan 2003 and 2007, Real Madrid 1998", "yes"], "2": ["Chelsea 2021 only, no second club", "no"]}`, 400 + names.length * 90, "verify");
   if (!j) return null;
   const out = new Map();
-  names.forEach((n, i) => { const v = j[String(i + 1)]; const verdict = String(Array.isArray(v) ? v[0] : v || "").toLowerCase(); out.set(n, verdict === "yes" ? "yes" : verdict === "no" ? "no" : "unsure"); });
+  names.forEach((n, i) => { const v = j[String(i + 1)]; const verdict = String(Array.isArray(v) ? v[v.length - 1] : v || "").toLowerCase(); out.set(n, verdict === "yes" ? "yes" : verdict === "no" ? "no" : "unsure"); });
   return out;
+}
+
+/* 1c. proof from the answer's own article: Claude must quote the words that show it fits, and the quotes must really be there
+   (checked here, not taken on trust). Returns true or false, or null if Claude isn't available. */
+export const squash = t => norm(String(t)).replace(/\s+/g, " ");
+export function quotesHold(quotes, text) {
+  const T = squash(text), q = (quotes || []).map(squash).filter(Boolean);
+  return q.length > 0 && q.every(x => x.length >= 8 && T.includes(x));
+}
+export async function provedBy(question, hint, name, text) {
+  const j = await ask(MODELS.review, `${AUDIENCE}
+
+Prompt: "${question}"${hint ? `\nHint shown to players: "${hint}"` : ""}
+Answer to prove: ${name}
+
+Text from this answer's own Wikipedia article:
+${text}
+
+Does this text prove that the answer fits every condition of the prompt? Go by the text alone, not by what you remember.
+Copy the exact words that prove each condition (one short quote per condition, letter for letter from the text; for two clubs or two
+trophies, one quote for each). If any condition isn't shown in the text, "proved" is false.
+Reply with ONLY this JSON object: {"quotes": ["…", "…"], "proved": true}`, 500, "proof");
+  if (!j) return null;
+  return j.proved === true && quotesHold(j.quotes, text);
 }
 
 /* 2. share estimates (r.l, %) for every answer */

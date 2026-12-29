@@ -16,7 +16,7 @@ import { toDbRow, pickOlimpico, starCandidates, setStar, BLOCKED } from "./engin
 import { buildIdea } from "./buildidea.mjs";
 import { allIdeas, pairIdea, honoursIdea, CLUB_NAMES } from "./catalog.mjs";
 import { ideas as aiIdeas, available as aiAvailable, spent as aiSpent, keyRejected, claudeOffReason } from "./ai.mjs";
-import { confirmStar } from "./star.mjs";
+import { confirmStar, STAR_CHECK } from "./star.mjs";
 import { REPLACED } from "./bank.mjs";
 import { writePrompts, recipeIdea } from "./recipes.mjs";
 import { maint, rework } from "./maint.mjs";
@@ -126,7 +126,7 @@ async function main() {
   for (const r of upcoming) {
     const row = await fullRow(r.id);
     const before = (row.answers.find(a => a[1] === 5) || [])[0] || null;
-    if (before && row.meta && row.meta.starCheck && row.meta.starCheck.name === before) continue;
+    if (before && row.meta && row.meta.starCheck && row.meta.starCheck.name === before && (row.meta.starCheck.v || 1) >= STAR_CHECK) continue;
     let after;
     try { after = await confirmStar(row); } catch (e) { checkLines.push(`${row.day} ${row.q}: not checked this run (${e.message}), unchanged`); continue; }
     row.updated_at = new Date().toISOString();
