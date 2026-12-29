@@ -220,12 +220,12 @@ export async function buildOne(b, { onRow = null } = {}) {
     let fresh;
     if (b.type === "plain") fresh = items.map(i => ({ name: i.title, qid: null, pv: 1, sl: 0, article: "", al: i.aka, v: true, typeOk: true }));
     else {
-      const r = await resolve(b, items);
+      const r = await resolve(b, items, exact);   /* exact titles need no search for a namesake */
       fresh = r.rows; dropped.push(...r.missing.map(t => `${t} (no Wikipedia article)`));
     }
     const had = new Set(rows.map(r => r.qid || norm(r.name)));
     fresh = fresh.filter(r => !had.has(r.qid || norm(r.name)));
-    if (exact) { const sure = new Set(items.filter(i => i.sure).map(i => tkey(i.title))); for (const r of fresh) if (sure.has(tkey(titleOf(r.article)))) r.c = "both"; }
+    if (exact) for (const r of fresh) r.c = "both";
     has = await secondSource(b, fresh.filter(r => r.c !== "both"), pages) || has;
     /* Wikidata's occupation data has gaps, so an answer a reference page or category lists stays; a rule about the name can't vouch for
        what the thing is (Saint Lucia passed the "Saint" rule for clubs) */
