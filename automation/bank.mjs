@@ -91,7 +91,7 @@ export const BANK = [
     ref: ["List of Premier League hat-tricks"], ask: "Every player who scored five goals in a single Premier League match." },
   { id: "bank-player-pl-100-goals", q: "Name a player who has scored 100 Premier League goals", theme: "records", type: "player", max: 60,
     ref: ["Premier League 100 Club"], ask: "Every player with 100 or more Premier League goals, as the page lists them now." },
-  { id: "bank-player-gk-scored", q: "Name a goalkeeper who has scored a goal in a professional match", theme: "records", type: "player", max: 150,
+  { id: "bank-player-gk-scored", q: "Name a goalkeeper who has scored a goal in a professional match", theme: "records", facts: { all: ["Men's association football goalkeepers"], page: ["List of goalscoring goalkeepers", "List of goalkeepers who have scored in the Premier League"] }, type: "player", max: 150,
     ref: ["List of goalscoring goalkeepers"], ask: "Goalkeepers who scored at least one goal in a professional match (penalties, free kicks and open play all count)." },
   { id: "bank-player-father-intl", q: "Name a player whose father also played international football", hint: "Since 1990.", theme: "families", type: "player", max: 150, says: "father", on: "2027-06-20",
     replaces: ["fun:father"], ask: "Men's footballers active from 1990 on whose father played for a senior men's national team." },

@@ -4,6 +4,7 @@ import { honourClubs, meetsHonours, usefulRedirect } from "./facts.mjs";
 import { quotesHold } from "./ai.mjs";
 import { proofText, confirmStar, STAR_CHECK } from "./star.mjs";
 import { addRedirects } from "./bankbuild.mjs";
+import { honourNames } from "./wiki.mjs";
 
 const UCL = ["UEFA Champions League"], PL = ["Premier League"];
 const ALONSO = `Intro.\n==Honours==\n===Player===\n'''Liverpool'''<ref name="S">{{cite web | url = https://x.com/a/ | title = X}}</ref>
@@ -70,4 +71,14 @@ test("an Olímpico from the old check is checked again; one Yugo reviewed stands
   delete process.env.ANTHROPIC_API_KEY;
   assert.equal(await confirmStar(old), "A B", "Claude is off: unchanged until it can be checked");
   assert.equal(await confirmStar({ ...old, meta: { ...old.meta, starCheck: null } }), null, "never checked: not certain");
+});
+
+test("a trophy won once and lost another year still counts as won", () => {
+  const got = honourNames(`* [[FA Cup]]: [[2015–16 FA Cup|2015–16]]; runner-up: 2004–05
+* [[Football League Cup|League Cup]] runner-up: 2002–03
+* [[Copa América]]: runner-up 2015
+* [[Premier League]]: 2006–07
+* [[PFA Young Player of the Year]]<ref>x runner-up</ref>
+Not a bullet: 2001`);
+  assert.deepEqual(got, ["FA Cup", "Premier League", "PFA Young Player of the Year"]);
 });

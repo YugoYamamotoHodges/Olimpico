@@ -18,7 +18,7 @@
 import { PUBLIC, pub, saveReport } from "./publiclog.mjs";
 import { createClient } from "@supabase/supabase-js";
 import { BANK } from "./bank.mjs";
-import { buildRows, fetchViews, titleNames, titlesToIds, norm, cleanLabel, toDbRow, tierRows, RARITY, sparql, CAP } from "./engine.mjs";
+import { buildRows, fetchViews, titleNames, titlesToIds, norm, cleanLabel, toDbRow, tierRows, RARITY, sparql, CAP, setStar } from "./engine.mjs";
 import { wp, wikitext, links, canonicalTitles, wikipediaSays, titleOf } from "./wiki.mjs";
 import { ask, AUDIENCE, MODELS, verifyAnswers, recall, available as aiAvailable, spent, keyRejected, claudeOffReason } from "./ai.mjs";
 import { confirmStar } from "./star.mjs";
@@ -278,9 +278,13 @@ export async function buildOne(b, { onRow = null, keep = null } = {}) {
   if (rows.length > CAP) { log(`  kept the best known ${CAP} of ${rows.length}`); rows = rows.slice(0, CAP); }
 
   const row = toDbRow({ id: b.id, q: b.q, hint: b.hint || "", template: "bank", params: { bank: b.id }, rows, people: PEOPLE.has(b.type),
-    extraMeta: { auto: { family: "bank", theme: b.theme, ents: [], kind: null, bank: { approved: false, exact: !!(b.facts && !b.facts.plus) || !!b.rule || !!b.byName, on: b.on || null, built: today, type: b.type, confirmed: both, unsure: rows.filter(r => r.c === "unsure").length, strict: rows.filter(r => r.c !== "both" && r.c !== "unsure").length, dropped: dropped.length + removed.length }, known: rows.filter(r => r.pv >= 250000).length } } });
+    extraMeta: { auto: { family: "bank", theme: b.theme, ents: [], kind: null, bank: { approved: false, exact: !!(b.facts && !b.facts.plus && !b.facts.page) || !!b.rule || !!b.byName, on: b.on || null, built: today, type: b.type, confirmed: both, unsure: rows.filter(r => r.c === "unsure").length, strict: rows.filter(r => r.c !== "both" && r.c !== "unsure").length, dropped: dropped.length + removed.length }, known: rows.filter(r => r.pv >= 250000).length } } });
   if (b.type === "plain") { tierRows(rows, model); row.answers = rows.map(r => [r.name, r.tier, ...r.al]); row.meta.model = model; }
 
+  /* FIX: an Olímpico that was checked before stands as the first candidate, and stays if Claude is off, as long as the new list has it.
+     (Not for lists built from exact records: there the records decide.) */
+  const was = keep && (keep.answers.find(a => a[1] === 5) || [])[0];
+  if (was && keep.check && keep.check.name === was && row.answers.some(a => a[0] === was)) { setStar(row, was); row.meta.starCheck = keep.check; }
   let star;
   try { star = await confirmStar(row); } catch (e) { return { ok: false, why: e.message }; }
   if (!star) log("  no Olímpico answer could be confirmed: saved without one (pick it in the Studio)");
@@ -293,7 +297,7 @@ export async function buildOne(b, { onRow = null, keep = null } = {}) {
   if (keep && keep.status === "approved") {
     if (!star) return { ok: false, why: "no certain Olímpico, so the live prompt was left as it is" };
     row.status = "approved"; row.day = keep.day; row.slot = keep.slot;
-    row.meta.auto = { ...keep.auto, ...row.meta.auto, bank: { ...row.meta.auto.bank, approved: true } };
+    row.meta.auto = { ...keep.auto, ...row.meta.auto, fixed: today, bank: { ...row.meta.auto.bank, approved: true } };
   }
   if (!DRY) { const { error } = await sb.from("prompts").upsert(row); if (error) return { ok: false, why: "save failed: " + error.message }; }
   return { ok: true, n: rows.length, star: !!star };
@@ -303,7 +307,7 @@ async function main() {
   if (!KEY && !DRY) { pub("SUPABASE_SECRET_KEY isn't set."); process.exit(1); }
   if (!aiAvailable()) pub("ANTHROPIC_API_KEY isn't set: only prompts built from Wikipedia's records can be made.");
   const only = process.env.ONLY ? new Set(process.env.ONLY.split(",").map(s => s.trim())) : null;
-  const { data: have, error } = await sb.from("prompts").select("id,status,day,slot,auto:meta->auto").like("id", "bank-%");
+  const { data: have, error } = await sb.from("prompts").select("id,status,day,slot,answers,auto:meta->auto,check:meta->starCheck").like("id", "bank-%");
   if (error && !DRY) throw error;
   const exists = new Map((have || []).map(r => [r.id, r.status]));
   /* drafts built before automatic approval: into the bank now if they have their Olímpico (and keep each one's event date in step) */

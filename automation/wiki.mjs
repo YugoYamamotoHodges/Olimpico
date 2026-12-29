@@ -161,16 +161,23 @@ export async function honours(player) {
   const rest = w.slice(m.index + m[0].length);
   const end = m[1].length === 2 ? rest.search(/^==[^=]/m) : rest.search(/^={2,3}[^=]/m);
   /* the trophy or award is the first link on each bullet line ("* [[La Liga]]: 2004–05, 2005–06"), or its plain text
-     ("* Premier League: 1995–96"). Runner-up lines are skipped: those weren't won. */
-  const names = [];
-  for (const l of (end >= 0 ? rest.slice(0, end) : rest).split("\n")) {
-    if (!/^\*/.test(l) || /runners?[- ]up|finalist|third place|fourth place|bronze|silver medal/i.test(l)) continue;
+     ("* Premier League: 1995–96"). */
+  const canon = await canonicalTitles([...new Set(honourNames(end >= 0 ? rest.slice(0, end) : rest))]);
+  return [...new Set(canon.values())];
+}
+/* the trophies and awards on the bullet lines of an Honours section that were won. "FA Cup: 2015–16; runner-up: 2004–05" was won
+   (skipping the whole line lost Rooney's FA Cup); "FA Cup runner-up: 2004–05" and "Copa América: runner-up 2015" were not. */
+export function honourNames(section) {
+  const LOST = /runners?[- ]?up|finalist|third place|fourth place|bronze|silver medal/i, names = [];
+  for (const full of section.split("\n")) {
+    if (!/^\*/.test(full)) continue;
+    const l = full.replace(/<ref[^>]*\/>/g, "").replace(/<ref[\s\S]*?<\/ref>/g, "").split(LOST)[0];
+    if (l !== full.replace(/<ref[^>]*\/>/g, "").replace(/<ref[\s\S]*?<\/ref>/g, "") && !/\b(19|20)\d\d\b/.test(l)) continue;
     const plain = l.replace(/^\*+\s*/, "").replace(/\{\{[^}]*\}\}/g, "").replace(/<ref[\s\S]*$/, "").replace(/'{2,3}/g, "").split(/[:(–]/)[0].trim();
     const t = links(l)[0] || plain;
     if (t && t.length > 3) names.push(t);
   }
-  const canon = await canonicalTitles([...new Set(names)]);
-  return [...new Set(canon.values())];
+  return names;
 }
 /* debugging aid: the start of a player's Honours section */
 export async function honoursPeek(player) {

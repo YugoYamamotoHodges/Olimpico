@@ -5,6 +5,8 @@
      facts: {
        all:  [category, …]      in every one of these categories
        any:  [category, …]      in at least one of these
+       page: [page, …]          named on one of these pages (and in the categories above). Being named isn't proof, so the
+                                Olímpico still has to be proved by its own article
        college: true            played for a US college team (every "… men's soccer players" team category)
        honours: [{ comp, from, clubs }]   the article's own Honours section must list `comp` (exact competition article
                                 names), won in a season starting in `from` or later, with at least `clubs` different clubs
@@ -12,7 +14,7 @@
      }
    Answers come back as { title, aka: [], sure: true }. An article with no Honours section to read is left out: those are players
    nobody would name (781 of the 5,184 Premier League players, 39 of the 962 European champions). */
-import { categoryTitles, playedCollege, wp } from "./wiki.mjs";
+import { categoryTitles, playedCollege, wikitext, links, canonicalTitles, wp } from "./wiki.mjs";
 
 const clean = s => s.replace(/<!--[\s\S]*?-->/g, "").replace(/<ref[^>]*\/>/g, "").replace(/<ref[\s\S]*?<\/ref>/g, "");
 const plain = s => s.replace(/\[\[(?:[^\]|]*\|)?([^\]]*)\]\]/g, "$1").replace(/'{2,}/g, "").replace(/&nbsp;/g, " ").trim();
@@ -82,6 +84,15 @@ export async function factList(f) {
   const keep = s => { set = set ? new Set([...set].filter(t => s.has(t))) : new Set(s); };
   for (const c of f.all || []) keep(await cat(c));
   if (f.any) { const u = new Set(); for (const c of f.any) for (const t of await cat(c)) u.add(t); keep(u); }
+  if (f.page) {
+    const named = new Set();
+    for (const p of f.page) {
+      const w = await wikitext(p); if (!w) throw new Error("Wikipedia page is missing: " + p);
+      const rows = [...w.matchAll(/\{\{\s*sortname\s*\|([^|}]+)\|([^|}]+)(?:\|([^|}=]*))?/gi)].map(m => (m[3] && m[3].trim()) || `${m[1].trim()} ${m[2].trim()}`);
+      for (const t of (await canonicalTitles([...new Set([...links(w), ...rows])])).values()) named.add(t);
+    }
+    keep(named);
+  }
   if (f.college) keep(await playedCollege());
   let titles = [...(set || [])].filter(t => !/^(List of|Category:|Template:)/.test(t));
   if (f.name) titles = titles.filter(t => f.name(t.replace(/\s*\(.*\)$/, "")));
