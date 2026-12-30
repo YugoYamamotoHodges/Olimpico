@@ -332,7 +332,7 @@ async function main() {
     if (!row || !row.day || row.day <= today || row.day === b.on) continue;
     const auto = (row.meta && row.meta.auto) || {}, bank = auto.bank || {};
     if (!DRY) await sb.from("prompts").update({ status: "draft", day: null, slot: null, updated_at: new Date().toISOString(),
-      meta: { ...row.meta, auto: { ...auto, bank: { ...bank, on: b.on } } } }).eq("id", b.id);
+      meta: { ...row.meta, plan: null, auto: { ...auto, bank: { ...bank, on: b.on } } } }).eq("id", b.id);
     exists.set(b.id, "draft"); held++;
   }
   if (held) pub(`Held ${held} scheduled prompt${held > 1 ? "s" : ""} back for ${held > 1 ? "their" : "its"} event day`);

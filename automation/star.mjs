@@ -66,3 +66,9 @@ export async function confirmStar(row, { textOf = articleText } = {}) {
   row.meta = { ...(row.meta || {}), starCheck: pick ? { name: pick, by, v: STAR_CHECK, at: new Date().toISOString() } : null };
   return pick;
 }
+
+/* is this event prompt planned for a day that isn't its own? */
+export function offDay(row) {
+  const m = row.meta || {}, on = m.auto && m.auto.bank && m.auto.bank.on;
+  return !!(on && m.plan && m.plan.day && m.plan.day !== on);
+}
