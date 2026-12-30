@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { honourClubs, meetsHonours, usefulRedirect } from "./facts.mjs";
 import { quotesHold } from "./ai.mjs";
-import { proofText, confirmStar, STAR_CHECK } from "./star.mjs";
+import { proofText, confirmStar, STAR_CHECK, offDay } from "./star.mjs";
 import { addRedirects } from "./bankbuild.mjs";
 import { honourNames } from "./wiki.mjs";
 
@@ -81,4 +81,12 @@ test("a trophy won once and lost another year still counts as won", () => {
 * [[PFA Young Player of the Year]]<ref>x runner-up</ref>
 Not a bullet: 2001`);
   assert.deepEqual(got, ["FA Cup", "Premier League", "PFA Young Player of the Year"]);
+});
+
+test("an event prompt planned for another day is off its day", () => {
+  const row = (on, day) => ({ meta: { plan: day && { day }, auto: { bank: { on } } } });
+  assert.equal(offDay(row("2027-06-20", "2027-01-01")), true);
+  assert.equal(offDay(row("2027-06-20", "2027-06-20")), false);
+  assert.equal(offDay(row(null, "2027-01-01")), false);
+  assert.equal(offDay(row("2027-06-20", null)), false);
 });

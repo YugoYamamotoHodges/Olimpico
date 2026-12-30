@@ -16,7 +16,7 @@ import { toDbRow, pickOlimpico, starCandidates, setStar, BLOCKED } from "./engin
 import { buildIdea } from "./buildidea.mjs";
 import { allIdeas, pairIdea, honoursIdea, CLUB_NAMES } from "./catalog.mjs";
 import { ideas as aiIdeas, available as aiAvailable, spent as aiSpent, keyRejected, claudeOffReason } from "./ai.mjs";
-import { confirmStar, STAR_CHECK } from "./star.mjs";
+import { confirmStar, STAR_CHECK, offDay } from "./star.mjs";
 import { REPLACED } from "./bank.mjs";
 import { writePrompts, recipeIdea } from "./recipes.mjs";
 import { maint, rework } from "./maint.mjs";
@@ -90,6 +90,8 @@ async function approvePlanned(from, to, title) {
   const taken = {};
   for (const { id } of data) {
     const row = await fullRow(id), day = row.meta.plan.day;
+    /* an event prompt waits for its own day: drop a plan made for another one */
+    if (offDay(row)) { row.meta.plan = null; row.updated_at = new Date().toISOString(); await write(row); say(`- waits for its event day: ${row.q}`); continue; }
     if (!taken[day]) { const { data: live } = await sb.from("prompts").select("slot").eq("status", "approved").eq("day", day); taken[day] = new Set((live || []).map(r => r.slot)); }
     /* tidy: drop blocked names; award lists that are too short are missing real winners */
     row.answers = row.answers.filter(a => !BLOCKED.test(a[0]));
