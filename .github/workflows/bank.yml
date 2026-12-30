@@ -15,6 +15,10 @@ on:
         description: "Rebuild drafts that exist already (never ones you've approved into the schedule)"
         type: boolean
         default: false
+      fix:
+        description: "With ids in 'only': rebuild them in place to correct their answers, scheduled and played prompts too"
+        type: boolean
+        default: false
       dry_run:
         description: "Dry run (build and report, save nothing)"
         type: boolean
@@ -53,6 +57,7 @@ jobs:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           ONLY: ${{ inputs.only }}
           REBUILD: ${{ inputs.rebuild && '1' || '' }}
+          FIX: ${{ inputs.fix && '1' || '' }}
           DRY_RUN: ${{ inputs.dry_run && '1' || '' }}
           PUBLIC_LOG: "1"
       - uses: actions/cache/save@v4

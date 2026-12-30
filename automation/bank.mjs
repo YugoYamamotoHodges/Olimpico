@@ -18,6 +18,9 @@
      says     a fact the answer's own Wikipedia article must state, by FAMILY_RX key in wiki.mjs (optional)
      replaces catalog ideas that ask the same thing, so the two never both run
      on       for an event prompt: the date it runs ("2026-12-25"), and only then; it takes a slot even on a full day
+     facts    build the list from Wikipedia's own records instead of Claude's memory (see facts.mjs)
+     byName   the answer's name itself is what makes it right, so its article can't prove it
+     strict   true to accept only answers the check is certain of
      review   true to hold it for Yugo's review in the Studio (by default a prompt he said yes to in chat goes straight in,
               once it has a certain Olímpico) */
 
@@ -25,7 +28,10 @@ const hasDigit = name => /\d/.test(name);
 const saintWord = name => /\b(Saint|St\.?|San)\b|^(Saint|St)[- ]/.test(name);
 const oneWord = name => !/\s/.test(name.trim());
 const COLOURS = /\b(White|Black|Brown|Green|Gray|Grey|Blue|Gold|Golding|Pink|Scarlett|Silver|Redd?|Amber|Rose|Violet|Ivory)$/;
-const surnameColour = name => COLOURS.test(name.trim());
+const surnameColour = name => COLOURS.test(name.trim()) && !/-\w+$/.test(name.trim());   /* not Gibbs-White */
+
+/* the names a competition goes by in an Honours section */
+const UCL = ["UEFA Champions League", "European Cup", "European Cup and UEFA Champions League", "UEFA Champions League/European Cup"], PL = ["Premier League", "FA Premier League"];
 
 export const BANK = [
   /* ---------- clubs ---------- */
@@ -55,7 +61,7 @@ export const BANK = [
     ref: ["Campeonato Brasileiro Série A"], ask: "Clubs that have played at least one season in the Campeonato Brasileiro Série A (since 1971)." },
 
   /* ---------- stadiums and places ---------- */
-  { id: "bank-stadium-london", q: "Name a football stadium in London, past or present", theme: "stadiums", type: "stadium", max: 50,
+  { id: "bank-stadium-london", q: "Name a football stadium in London, past or present", theme: "stadiums", facts: { any: ["Football venues in London", "Defunct football venues in London"] }, type: "stadium", max: 50,
     ask: "Grounds in Greater London used by professional men's clubs or the national team, now or in the past (Wembley, Highbury, The Den…)." },
   { id: "bank-stadium-wc-final", q: "Name a stadium that has hosted a men's World Cup final", theme: "stadiums", type: "stadium", max: 25, min: 6,
     ref: ["List of FIFA World Cup finals"], ask: "Every stadium that hosted a men's World Cup final, 1930 to the latest." },
@@ -67,27 +73,27 @@ export const BANK = [
   /* ---------- players ---------- */
   { id: "bank-player-one-name", q: "Name a footballer known by a single name", hint: "Since 1990.", theme: "names", type: "player", max: 300, rule: oneWord,
     ask: "Men's footballers who played professionally from 1990 on and are known by one name (Ronaldinho, Kaká, Pedri). Use their English Wikipedia title; a title with a bracket like \"Marcelo (footballer, born 1988)\" counts as one name." },
-  { id: "bank-player-surname-word", q: "Name a footballer whose surname is also an everyday English word", hint: "Since 1990, like Gareth Bale.", theme: "names", type: "player", max: 300,
+  { id: "bank-player-surname-word", q: "Name a footballer whose surname is also an everyday English word", hint: "Since 1990, like Gareth Bale.", theme: "names", byName: true, type: "player", max: 300,
     ask: "Men's footballers active from 1990 on, with an English Wikipedia article, whose surname is an ordinary English word in its own right (Bale, Walker, Stones, Rice, Burn). Not names that only sound like words." },
-  { id: "bank-player-surname-colour", q: "Name a footballer whose surname is a colour", hint: "Since 1990.", theme: "names", type: "player", max: 80, rule: surnameColour,
+  { id: "bank-player-surname-colour", q: "Name a footballer whose surname is a colour", hint: "Since 1990.", theme: "names", facts: { any: ["Premier League players", "Major League Soccer players", "Scottish Premier League players", "Scottish Professional Football League players"], name: surnameColour, plus: true }, type: "player", max: 80, rule: surnameColour,
     ask: "Men's footballers active from 1990 on whose surname is a colour word (White, Brown, Black, Green, Gray/Grey…)." },
   { id: "bank-player-wc-final-scorer", q: "Name a player who scored in a men's World Cup final", hint: "From 1990 on. Shoot-out penalties don't count.", theme: "world cup", type: "player", max: 30, min: 8,
     ref: ["List of FIFA World Cup finals"], ask: "Every player who scored in a men's World Cup final from 1990 to the latest, in normal or extra time (not shoot-outs, not own goals)." },
   { id: "bank-player-ucl-final-scorer", q: "Name a player who has scored in a Champions League final", hint: "Since 1993. Shoot-out penalties don't count.", theme: "champions league", type: "player", max: 120,
     ref: ["List of European Cup and UEFA Champions League finals"], ask: "Every player who scored in a Champions League final from 1993 to the latest, in normal or extra time (not shoot-outs, not own goals). Use each final's own page if you know it." },
-  { id: "bank-player-ucl-two-clubs", q: "Name a player who has won the Champions League with two different clubs", hint: "Since 1993.", theme: "champions league", type: "player", max: 80,
+  { id: "bank-player-ucl-two-clubs", q: "Name a player who has won the Champions League with two different clubs", hint: "Since 1993.", theme: "champions league", facts: { all: ["UEFA Champions League–winning players"], honours: [{ comp: UCL, from: 1992, clubs: 2 }] }, type: "player", max: 80,
     ref: ["European Cup and UEFA Champions League records and statistics"], ask: "Players who won the Champions League (1993 on) with at least two different clubs, counting only titles won in the Champions League era." },
-  { id: "bank-player-wc-and-ucl", q: "Name a player who has won both the World Cup and the Champions League", hint: "Since 1990.", theme: "world cup", type: "player", max: 150,
+  { id: "bank-player-wc-and-ucl", q: "Name a player who has won both the World Cup and the Champions League", hint: "Since 1990.", theme: "world cup", facts: { all: ["UEFA Champions League–winning players", "FIFA World Cup–winning players"], honours: [{ comp: "FIFA World Cup", from: 1990 }, { comp: UCL, from: 1992 }] }, type: "player", max: 150,
     ask: "Men's players who won the World Cup (1990 on) and also the Champions League (1993 on), as part of the winning squad." },
-  { id: "bank-player-pl-two-clubs", q: "Name a player who has won the Premier League with two different clubs", theme: "premier league", type: "player", max: 40, min: 6,
+  { id: "bank-player-pl-two-clubs", q: "Name a player who has won the Premier League with two different clubs", theme: "premier league", facts: { all: ["Premier League players"], honours: [{ comp: PL, from: 1992, clubs: 2 }] }, type: "player", max: 40, min: 6,
     ask: "Players who won the Premier League title with two or more different clubs (counting players who qualified for a winner's medal)." },
   { id: "bank-player-pl-five-goals", q: "Name a player who has scored five goals in one Premier League game", theme: "records", type: "player", max: 10, min: 4,
     ref: ["List of Premier League hat-tricks"], ask: "Every player who scored five goals in a single Premier League match." },
   { id: "bank-player-pl-100-goals", q: "Name a player who has scored 100 Premier League goals", theme: "records", type: "player", max: 60,
     ref: ["Premier League 100 Club"], ask: "Every player with 100 or more Premier League goals, as the page lists them now." },
-  { id: "bank-player-gk-scored", q: "Name a goalkeeper who has scored a goal in a professional match", theme: "records", type: "player", max: 150,
+  { id: "bank-player-gk-scored", q: "Name a goalkeeper who has scored a goal in a professional match", theme: "records", facts: { all: ["Men's association football goalkeepers"], page: ["List of goalscoring goalkeepers", "List of goalkeepers who have scored in the Premier League"] }, type: "player", max: 150,
     ref: ["List of goalscoring goalkeepers"], ask: "Goalkeepers who scored at least one goal in a professional match (penalties, free kicks and open play all count)." },
-  { id: "bank-player-father-intl", q: "Name a player whose father also played international football", hint: "Since 1990.", theme: "families", type: "player", max: 150, says: "father",
+  { id: "bank-player-father-intl", q: "Name a player whose father also played international football", hint: "Since 1990.", theme: "families", type: "player", max: 150, says: "father", on: "2027-06-20",
     replaces: ["fun:father"], ask: "Men's footballers active from 1990 on whose father played for a senior men's national team." },
   { id: "bank-player-messi-ronaldo", q: "Name a player who has been a club teammate of both Messi and Cristiano Ronaldo", theme: "messi & ronaldo", type: "player", max: 40, min: 5,
     ask: "Players who were in the same club squad as Lionel Messi at one club and as Cristiano Ronaldo at a club, at any point in their careers." },
@@ -95,9 +101,9 @@ export const BANK = [
     ref: ["FIFA (video game series)", "EA Sports FC"], ask: "Footballers who appeared on the cover of any FIFA or EA Sports FC game (any edition or regional cover, World Cup editions too)." },
   { id: "bank-player-olimpico", q: "Name a player who has scored an Olímpico", hint: "A goal straight from a corner kick.", theme: "records", type: "player", max: 60, min: 6,
     ref: ["Olympic goal"], ask: "Men's players who scored directly from a corner kick in a professional or international match." },
-  { id: "bank-player-usmnt-pl", q: "Name a USMNT player who has played in the Premier League", theme: "usa", type: "player", max: 60,
+  { id: "bank-player-usmnt-pl", q: "Name a USMNT player who has played in the Premier League", theme: "usa", facts: { all: ["United States men's international soccer players", "Premier League players"] }, type: "player", max: 60,
     ask: "Men who played for the US men's national team and also made at least one Premier League appearance." },
-  { id: "bank-player-college", q: "Name a pro player who played US college soccer", theme: "usa", type: "player", max: 300,
+  { id: "bank-player-college", q: "Name a pro player who played US college soccer", theme: "usa", facts: { any: ["Major League Soccer players", "Premier League players", "English Football League players", "USL Championship players"], college: true }, type: "player", max: 300,
     ask: "Men who played NCAA college soccer in the US and then played professionally (MLS, Europe or elsewhere). The best known first." },
 
   /* ---------- awards and managers ---------- */
@@ -153,6 +159,28 @@ export const BANK = [
     ask: "Equipment used in football training sessions (cones, bibs, poles, ladders, mannequins, rebounders…)." },
   { id: "bank-plain-skill-named", q: "Name a skill move named after a player", hint: "Like the Cruyff turn.", theme: "tactics", type: "plain", max: 20, min: 5,
     ask: "Skill moves or techniques commonly named after a player (Cruyff turn, Panenka, Zidane roulette, Ronaldo chop…)." },
+  /* ---------- event prompts (Yugo kept these Dec 24, 2026): each runs only on its own day ---------- */
+  { id: "bank-event-lunar-ny", q: "Name a Chinese, Japanese or South Korean player who has played in the Premier League", on: "2027-02-06",
+    theme: "event: lunar new year", type: "player", max: 60, min: 8,
+    ask: "Men's footballers from China, Japan or South Korea (by national team) who have played at least one Premier League match, 1992–93 to today." },
+  { id: "bank-event-irish-pl", q: "Name an Irish player who has played in the Premier League", hint: "Republic of Ireland or Northern Ireland internationals.", on: "2027-03-17",
+    theme: "event: st patrick's players", type: "player", max: 200,
+    ask: "Men's footballers capped by the Republic of Ireland or Northern Ireland senior national team who have played at least one Premier League match, 1992–93 to today." },
+  { id: "bank-event-green-clubs", q: "Name a club that plays in green", hint: "Green home shirts.", on: "2027-03-17",
+    theme: "event: st patrick's kits", type: "club", max: 80,
+    ask: "Men's professional clubs whose traditional home shirt is mainly green (all green, or green-and-white hoops or stripes, like Celtic, Sporting CP, Werder Bremen, Saint-Étienne, Plymouth Argyle)." },
+  { id: "bank-event-ucl-finalists", q: "Name a club that has reached a Champions League final", hint: "Since 1993, when it became the Champions League.", on: "2027-06-05",
+    theme: "event: champions league final", type: "club", max: 40, min: 10,
+    ref: ["List of European Cup and UEFA Champions League finals"], ask: "Every club that played in a UEFA Champions League final from 1993 to the latest one on the page, winners and runners-up." },
+  { id: "bank-event-usa-wc-scorers", q: "Name an American player who has scored at a men's World Cup", hint: "Own goals and shoot-outs don't count.", on: "2027-07-04",
+    theme: "event: july 4", type: "player", max: 40, min: 8,
+    ref: ["United States at the FIFA World Cup"], ask: "Every player who has scored for the United States men's national team at a FIFA World Cup finals tournament, 1930 to the latest." },
+  { id: "bank-event-devils", q: "Name a club or national team nicknamed the Devils, Demons or Ghosts", hint: "Red Devils count.", on: "2027-10-31",
+    theme: "event: halloween", type: "any", max: 60, min: 6,
+    ask: "Men's clubs or national teams whose common nickname is the Devils, Red Devils, Demons or Ghosts (Manchester United, Belgium, Crawley Town…). Give the club or team's English Wikipedia title." },
+  { id: "bank-event-usmnt-big5", q: "Name a USMNT player who has played in one of Europe's big five leagues", hint: "Premier League, La Liga, Bundesliga, Serie A or Ligue 1.", on: "2027-11-25",
+    theme: "event: thanksgiving", type: "player", max: 200,
+    ask: "Men's footballers capped by the United States senior national team who have played at least one league match in the Premier League, La Liga, Bundesliga, Serie A or Ligue 1." },
 ];
 
 /* the catalog ideas the bank replaces */
