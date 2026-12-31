@@ -192,6 +192,8 @@ def career_table(text):
             continue
         if any(re.fullmatch(r"from|to|record|win ?%|win percentage|w|d|l", t) for c in low for t in c):
             continue
+        if any(re.fullmatch(r"pim|fgm|fga|\+/[-–−]|[pr]pg|tds?", t) for c in low for t in c):       # ice hockey, American football, basketball
+            continue
         kinds, tops = {}, {}
         for j, c in enumerate(cols):
             if j in (club, season):

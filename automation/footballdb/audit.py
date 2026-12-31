@@ -33,7 +33,7 @@ CHECKS = [
         WHERE pt.spells = 1 AND pt.league_appearances > 60 * (pt.last_year - pt.first_year + 1) ORDER BY p.languages DESC"""),
     ("two permanent managers of one club for more than a year at the same time", """
         SELECT t.name || ': ' || m.known_as || ' and ' || n.known_as || ', ' || max(a.start_date, b.start_date) FROM manager_spells a JOIN manager_spells b ON a.team_id = b.team_id AND a.manager_id < b.manager_id AND a.role = 'manager' AND b.role = 'manager'
-          AND julianday(min(coalesce(a.end_date, '2026-12-01'), coalesce(b.end_date, '2026-12-01'))) - julianday(max(a.start_date, b.start_date)) > 400 AND (a.is_current OR a.end_date IS NOT NULL) AND (b.is_current OR b.end_date IS NOT NULL)
+          AND julianday(min(coalesce(a.end_date, date('now')), coalesce(b.end_date, date('now')))) - julianday(max(a.start_date, b.start_date)) > 400 AND (a.is_current OR a.end_date IS NOT NULL) AND (b.is_current OR b.end_date IS NOT NULL)
         JOIN managers m ON m.manager_id = a.manager_id JOIN managers n ON n.manager_id = b.manager_id JOIN teams t ON t.team_id = a.team_id WHERE t.team_type = 'club' ORDER BY t.languages DESC"""),
     ("a well-known club with no country", "SELECT name || ' (' || languages || ' languages)' FROM teams WHERE team_type = 'club' AND country_id IS NULL AND languages >= 5 ORDER BY languages DESC"),
     ("a well-known club with no stadium", "SELECT name || ' (' || languages || ' languages)' FROM teams WHERE team_type = 'club' AND stadium_id IS NULL AND is_active AND languages >= 20 ORDER BY languages DESC"),

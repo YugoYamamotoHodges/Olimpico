@@ -23,8 +23,8 @@ from context import Context
 from names import fold, norm
 from pages import base_title, positions, split_name
 from people import (CAT_POSITION, NOW, TM_POSITION, WD_POSITION, Issues, add_up, career, exact, judge, to_int, vote)
-from teams import UK, WOMEN, Wiki, as_year, country_from_cats, country_of, iso_date, uk_nation
-from titles import NO_WIKIDATA, ONLY_TRANSFERMARKT, ShortIds, read_file
+from teams import ONCE_A_CLUB, UK, WOMEN, Wiki, as_year, country_from_cats, country_of, iso_date, uk_nation, written_ground
+from titles import NO_WIKIDATA, ONLY_TRANSFERMARKT, ShortIds, name_id, read_file
 
 START = time.time()
 FEMALE = ("Q6581072", "Q1052281", "Q43445")
@@ -253,6 +253,8 @@ class Builder:
         for t, q in self.of_tm.items():
             if t in self.tm_players and self.tm_players[t]["name"]:
                 self.names[q].add(fold(self.tm_players[t]["name"]))
+                if q not in page and self.tm_players[t]["dob"]:       # an entry without a birth date of its own: Transfermarkt's shows whose double it is
+                    self.born_on[self.tm_players[t]["dob"]].add(q)
         self.double = {}                               # a second Wikidata entry for somebody who has a page -> the entry with the page
         for ids in self.born_on.values():
             mains = [i for i in ids if i in page]
@@ -431,6 +433,11 @@ class Builder:
         ev, order, youth = career(p, pid, wd, tm, ctx, issues, around, born)
         cats = " | ".join(p["cats"]) if p else ""
         footballer = bool(tp or order or _FOOTBALLER.search(cats) or wd and (wd["f"].get("P413") or "Q937857" in wd["f"].get("P106", ())))
+        if p and not footballer:                       # Robbie Williams for a Hollywood charity side, Michael Foot's honorary shirt at Plymouth
+            for t, e in list(ev.items()):
+                if e.src <= {"C", "D"}:
+                    del ev[t]
+                    issues.add("player_teams", pid, t, "played for", "left out", "listed", "not a footballer", "".join(sorted(e.src)), 1)
         heads, staff = managing(p, pid, p["title"] if p else None, wd, ctx, issues, around)
         for t, e in list(ev.items()):                  # Wikidata's list of a man's teams sometimes holds the ones he only coached
             since = [s["start"] or 0 for s in heads + staff if s["team"] == t]
@@ -840,10 +847,13 @@ def display_name(ctx, t):
     """The everyday name: what most players' pages call it."""
     c = ctx.shown.get(t["id"])
     page = t["page"]
+    if t["title"] in ONCE_A_CLUB:
+        return ONCE_A_CLUB[t["title"]]
     own = base_title(t["title"]) if t["title"] else t.get("label")
-    if t["kind"] in ("national", "national youth", "representative") and page:
-        base = re.split(r"(?i)\s+(?:men's\s+)?national", base_title(t["title"]))[0]
-        rest = re.search(r"(?i)under-(\d\d)", t["title"])
+    if t["kind"] in ("national", "national youth", "representative") and (page or t["kind"] == "national youth" and re.search(r"(?i)\bnational\b.*\bteam\b", own or "")):
+        words = t["title"] or own
+        base = re.split(r"(?i)\s+(?:men's\s+)?national", base_title(words))[0]
+        rest = re.search(r"(?i)under-(\d\d)", words)
         return f"{base} U{rest.group(1)}" if rest else base + (" Olympic" if re.search(r"(?i)olympic", t["title"]) else " B" if re.search(r"\bB\b", t["title"]) else " youth" if re.search(r"(?i)\byouth\b", t["title"]) else "")
     if t["kind"] == "other" and (m := re.match(r"(?i)(.+?) (?:men's )?national (?:men's )?(.+?) team$", t["title"] or t.get("label") or "")):
         return f"{m[1]} {m[2]}"                      # "Brazil futsal", so that nobody takes it for Brazil
@@ -999,6 +1009,7 @@ class Places:
         for tid, found in tenancies.items():
             link[(tid, max(found)[1])]["now"] = True
         self.only_ground(link, venues, training, name_of, settled | tenancies.keys())
+        unlinked = self.written_grounds(link)
         in_use = {sid for (_, sid), k in link.items() if k["now"] or k["open"] is not None}
         used = {sid for _, sid in link}
         football = re.compile(r"(?i)(?<!american )(?<!college )football (?:venues|stadiums|grounds)|soccer venues|FIFA World Cup|UEFA Euro|Premier League|La Liga|Serie A venues|Bundesliga|Ligue 1|olympic football venues|association football")
@@ -1050,6 +1061,8 @@ class Places:
                     names.setdefault((nm, "other"), (None, None))
             for (nm, kind), (a, z) in names.items():
                 self.out["stadium_names"].append((sid, nm, kind, a, z))
+        blank = dict.fromkeys(self.out["stadiums"][0]) if self.out["stadiums"] else {}
+        self.out["stadiums"] += [{**blank, **r} for r in unlinked]
         kept = {s["stadium_id"] for s in self.out["stadiums"]}
         ends = {s["stadium_id"]: s for s in self.out["stadiums"]}
         self.main_ground = {}
@@ -1067,6 +1080,29 @@ class Places:
                 z = None
             src = "".join(x for x in "WVLDT" if x in k["src"])
             self.out["team_stadiums"].append((tid, sid, a, z, int(now), src.replace("V", "W") if "W" not in src else src.replace("V", ""), len(k["src"])))
+
+    def written_grounds(self, link):
+        """Rows for grounds without a page of their own, known from the club that plays there: name, town, country and the capacity the club gives."""
+        ctx, rows = self.ctx, {}
+        countries = {fold(c["name"]) for c in ctx.countries.row.values()}
+        now, ever = {tid for (tid, _), k in link.items() if k["now"]}, {tid for tid, _ in link}
+        for tid, t in ctx.teams.items():
+            p = t["page"]
+            over = bool(p and (p.get("dissolved") or p.get("defunct")))
+            if t["kind"] != "club" or not p or tid in now or over and tid in ever:
+                continue
+            name, town = written_ground(p.get("ground_text"), p["grounds"], countries) or (None, None)
+            if not name:
+                continue
+            sid = name_id(f"stadium {name} {t['country']} {town or tid}")
+            r = rows.setdefault(sid, {"stadium_id": sid, "name": name, "search_name": norm(name), "city": town, "country_id": t["country"], "capacity": None, "is_open": 0, "is_training_ground": 0, "languages": 0, "sources": "W"})
+            if (cap := p.get("capacity")) and 0 < cap <= 150000:
+                r["capacity"] = r["capacity_most"] = max(cap, r["capacity"] or 0)
+            r["is_open"] |= int(not over)
+            link[(tid, sid)]["src"].add("W")
+            link[(tid, sid)]["now"] = not over
+        log(f"grounds that only a club's page names: {len(rows):,}")
+        return list(rows.values())
 
     def only_ground(self, link, venues, training, name_of, settled):
         """The ground of an open club whose page names none that we know: the one written there without a link, else the only one still open among those the other sources give, else the one it used last."""

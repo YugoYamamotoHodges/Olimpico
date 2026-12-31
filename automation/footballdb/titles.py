@@ -2,6 +2,7 @@
 
 Everything in the database is joined on ids, and this is where a link such as [[Paris Saint-Germain F.C.]] becomes Q483020.
 """
+import datetime
 import glob
 import io
 import json
@@ -13,6 +14,8 @@ import zstandard as zstd
 
 from names import fold
 
+NOW = int(os.environ.get("FOOTBALL_YEAR") or (datetime.date.today() - datetime.timedelta(days=31)).year)          # the year the pages speak of: in January the newest copy is still December's
+SEASON_NOW = int(os.environ.get("FOOTBALL_YEAR") or (datetime.date.today() - datetime.timedelta(days=205)).year)  # the year in which the current European season began
 NO_WIKIDATA = 10_000_000_000          # + Wikipedia page number: the page isn't linked to Wikidata yet
 ONLY_TRANSFERMARKT = 20_000_000_000   # + Transfermarkt number: no page anywhere
 ONLY_A_NAME = 30_000_000_000          # + a hash of the name: a small club that is only ever mentioned by name

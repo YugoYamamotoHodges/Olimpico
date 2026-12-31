@@ -2,7 +2,7 @@
 from collections import defaultdict
 
 from context import Context
-from people import covers, one_club
+from people import by_category, covers, one_club, two_to_one
 
 CHARLTON, PLYMOUTH, OLD, NEW, U21, UVA, SC, BELENENSES, BSAD = 1, 2, 3, 4, 5, 6, 7, 8, 9
 
@@ -68,6 +68,43 @@ def test_one_number_two_clubs():
     order = [spell(BELENENSES, "Belenenses", 2016, 2020)]          # a spell across the split keeps the page's club
     one_club(order, [], {"seasons": [{"club_id": 2423, "season": "2016", "apps": 20}, *tm["seasons"]]}, c)
     assert order[0]["team"] == BELENENSES
+
+
+def test_two_sources_against_a_link():
+    c = context()
+    QATAR, OMAN = 21, 22
+    for tid, title, founded in ((QATAR, "Al-Oruba SC", 1959), (OMAN, "Al-Orouba SC", 1970)):
+        c.teams[tid] = {"id": tid, "title": title, "kind": "club", "country": tid, "page": {"name": title, "founded": f"{founded}-01-01", "dissolved": None}, "box": "club", "match_names": {c.fold(title)}}
+    c.cat_team = {"Al-Orouba SC players": OMAN, "Charlton Athletic F.C. players": CHARLTON}
+    page = {"cats": ["Al-Orouba SC players"]}
+    wd = {"P54": [(OMAN, "2006-01-01", "2010-01-01")]}
+    order = [spell(QATAR, "Al-Oruba", 2006, 2010)]
+    two_to_one(order, [], page, wd, c)
+    assert order[0]["team"] == OMAN
+    order = [spell(QATAR, "Al-Oruba", 2006, 2010)]
+    two_to_one(order, [], {"cats": []}, wd, c)                       # one against one: the page stands
+    assert order[0]["team"] == QATAR
+    order = [spell(PLYMOUTH, "Plymouth Argyle", 2006, 2010)]         # another club altogether, which existed: the page stands
+    two_to_one(order, [], page, wd, c)
+    assert order[0]["team"] == PLYMOUTH
+
+
+def test_the_page_category_names_the_older_club():
+    c = context()
+    RED_BULL, ATLETICO, SAMARINDA, BALI = 31, 32, 33, 34
+    for tid, title, name, founded, dissolved in ((RED_BULL, "Red Bull Bragantino", "Red Bull Bragantino", 1928, None), (ATLETICO, "Clube Atlético Bragantino", "Bragantino", 1928, 2020),
+                                                 (SAMARINDA, "Putra Samarinda F.C.", "Putra Samarinda", 1989, 2014), (BALI, "Bali United F.C.", "Bali United", 2015, None)):
+        c.teams[tid] = {"id": tid, "title": title, "kind": "club", "country": 9, "page": {"name": name, "founded": f"{founded}-01-01", "dissolved": dissolved and f"{dissolved}-01-01"}, "box": "club",
+                        "match_names": {c.fold(title), c.fold(name)}}
+    c.cat_team = {"Clube Atlético Bragantino players": ATLETICO, "Red Bull Bragantino players": RED_BULL}
+    order = [spell(RED_BULL, "Bragantino", 2004, 2006), spell(RED_BULL, "Bragantino", 2021, 2023)]
+    by_category(order, [], {"cats": ["Clube Atlético Bragantino players"]}, c)
+    assert [o["team"] for o in order] == [ATLETICO, RED_BULL]
+    order = [spell(RED_BULL, "Bragantino", 2004, 2006)]
+    by_category(order, [], {"cats": ["Red Bull Bragantino players"]}, c)                    # the page is sure of its club
+    assert order[0]["team"] == RED_BULL
+    c.heirs = {BALI: (SAMARINDA, 1993, 2014)}                                              # what sixty other pages showed
+    assert c.in_time(BALI, 2009, 2011) == SAMARINDA and c.in_time(BALI, 2016, 2018) == BALI
 
 
 def test_covers():

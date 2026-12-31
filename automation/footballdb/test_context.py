@@ -98,3 +98,12 @@ def test_clubs_of_one_name_one_after_the_other():
     assert c.lineage[501] == c.lineage[502] and c.lineage[511] == c.lineage[512]
     assert 531 not in c.line and not (c.lineage.get(522) == c.lineage.get(523) != None)
     assert c.in_time(531, 1950) == 531 and c.in_time(None, 1950) is None
+
+
+@pytest.mark.parametrize("name, kind", [
+    ("Kunimi H.S.", "youth"), ("Funabashi High School", "youth"), ("Meiji University", "college"), ("Kanoya Taiiku Daigaku", "college"), ("University of Tsukuba", "college"),
+    ("Loughborough University F.C.", "club"), ("Royton Town", "club"), ("University Inter Port Moresby", "club")])
+def test_schools_and_universities_are_no_clubs(name, kind):
+    c = context()
+    c.countries = Countries()
+    assert c.teams[c.small_team(name)]["kind"] == kind

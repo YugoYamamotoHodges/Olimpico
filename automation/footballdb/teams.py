@@ -13,8 +13,10 @@ _NOT_ELEVEN = r"futsal|beach soccer|indoor soccer|arena soccer|\bfive-a-side|min
 _OTHER_SPORT = r"rugby|cricket|hockey|basketball|gridiron|american football|australian rules|gaelic|volleyball|handball"
 NOT_ELEVEN, OTHER_CODE = re.compile(_NOT_ELEVEN, re.I), re.compile(_NOT_ELEVEN + "|" + _OTHER_SPORT, re.I)
 FOOTBALL_CLUB = re.compile(r"(?i)(?<!futsal )(?<!beach )(?<!indoor )(?<!rules )(?<!gaelic )(?<!american )(?<!women's )(?:association football clubs|(?:football|soccer) clubs (?:in|established|based))")
-RESERVE = re.compile(r"(?:\b(?:reserves?|castilla|atl[eè]tic b|b team|second team|amateure|next gen|futuro|promesas|b-team|juvenil a?)\b|\s(?:II|III|B|C|2|3)$|-[23](?!\d)|^jong |\s\(?(?:II|B)\)?(?: \(.*\))?$|\bU-?\s?2[0-3]s?$|\bunder-?\s?2[0-3]s?$|\bvilla?real b\b)", re.I)
-RESERVE_NAMES = {"Barcelona Atlètic", "FC Barcelona Atlètic", "Sevilla Atlético", "Atlético Madrileño", "Atlético Madrid B", "Bilbao Athletic", "Real Madrid Castilla", "Real Sociedad B", "Valencia CF Mestalla", "Atlético Malagueño", "Sporting de Gijón B", "RCD Mallorca B", "Deportivo Fabril", "Celta Fortuna", "Celta de Vigo B", "Betis Deportivo Balompié", "Milan Futuro", "Juventus Next Gen", "Atalanta U23", "Inter Milan U23", "Recreativo Granada", "CA Osasuna B", "Athletic Bilbao B", "Real Valladolid Promesas"}
+RESERVE = re.compile(r"(?:\b(?:reserves?|castilla|atl[eè]tic b|b team|second team|amateure|next gen|futuro|promesas|b-team|juvenil a?)\b|\s(?:II|III|B|C|2|3)$|-(?:[23]|M)(?!\w)|^jong |\s\(?(?:II|B)\)?(?: \(.*\))?$|\bU-?\s?2[0-3]s?$|\bunder-?\s?2[0-3]s?$|\bvilla?real b\b)", re.I)
+SECOND_TEAM = re.compile(r"(?i)(?<!what )\b(?:is|are|was|were) (?:also )?the (?:official |current |former |men's )*(?:reserve|second|B)[ -](?:team|side|squad)s? (?:of|for) (?!(?:the )?(?:city|town|village|region))")     # a page's first lines
+ONCE_A_CLUB = {"Selangor F.C. Under-23": "PKNS"}         # now a second team, but a first-division club of its own for most of its life (until 2019)
+RESERVE_NAMES = {"SJK Akatemia", "Barcelona Atlètic", "FC Barcelona Atlètic", "Sevilla Atlético", "Atlético Madrileño", "Atlético Madrid B", "Bilbao Athletic", "Real Madrid Castilla", "Real Sociedad B", "Valencia CF Mestalla", "Atlético Malagueño", "Sporting de Gijón B", "RCD Mallorca B", "Deportivo Fabril", "Celta Fortuna", "Celta de Vigo B", "Betis Deportivo Balompié", "Milan Futuro", "Juventus Next Gen", "Atalanta U23", "Inter Milan U23", "Recreativo Granada", "CA Osasuna B", "Athletic Bilbao B", "Real Valladolid Promesas"}
 YOUTH = re.compile(r"\b(?:academy|youth|juniors? academy|u-?1\d|under-?1\d|cadets?|juvenil(?:es)?|primavera|la masia|la f[aá]brica|jugend|nachwuchs|schoolboys?|development squad|under-?\d\ds? and academy|formation|cantera)\b", re.I)
 COLLEGE = re.compile(r"\bmen's soccer\b|college soccer|\bncaa\b", re.I)
 NAT_YOUTH = re.compile(r"under-?\s?\d\d|\bu-?\d\d\b|youth|olympic|schoolboy|\bjunior|amateur|military|\bB\b|\bB'|\bA'|'B'|\bC team|student|university|\blocal\b|\bXI\b", re.I)
@@ -103,6 +105,8 @@ def team_kind(title, name, box, cats, classes, about=""):
         return "reserve"
     if YOUTH.search(t) and not re.search(r"(?i)football clubs in", cat) or re.search(r"(?i)\byouth team|football academy|academies", cls + cat) and not re.search(r"(?i)football clubs in|soccer clubs in", cat):
         return "youth"
+    if t in ONCE_A_CLUB:
+        return "club"
     if t in RESERVE_NAMES or RESERVE.search(t) or re.search(r"(?i)reserve team|reserve side", cls) or re.search(r"(?i)reserve teams?\b", cat):
         return "reserve"
     if re.search(r"(?i)representative teams|all-star|\bXI\b", cat + t):
@@ -233,3 +237,30 @@ def country_of(cats, lead, qid, countries, wd):
             if c in countries.row:
                 return c
     return None
+
+
+# ==================================================================== a ground written on a club's page without a page of its own
+_VENUE = re.compile(r"(?i)stad|estadi|est[aá]dio|arena|park|parc|parque|grounds?\b|field|\bcamp|sport|complex|pitch|\boval\b|\blane\b|\broad\b|\bstreet\b|gelora|terrain|v[eé]lodrome|kentt|plass|idrott|\bgym|school|universit|college|cent(?:re|er)\b|cancha|\bvall|plads|bana|igrali|igri[sš]|boisko|p[aá]lya")
+_NO_GROUND = re.compile(r"(?i)^(?:(?:various|several|multiple|none|no home|unknown|tb[ad]|to be|n/?a|not|currently|same|see|home|away|shared?|different|the club)\b|\d+$|\W*$)|\bstadiums\b|\bvenues\b|\bfederation\b|\bteams?\b|\bclubs?$|\bleague$")
+
+
+def written_ground(text, links, places=frozenset()):
+    """("Stadio Aldo Olivieri", "Verona") from "Stadio Aldo Olivieri, Verona", where only the town is a link. links: [title, shown text]; places: names of countries and towns, folded.
+    None when the text doesn't name one ground."""
+    text = re.sub(r"\s*\([^()]*\)", "", text or "").strip()
+    links = [(base_title(a), b or a) for a, b in links or [] if (b or a) in text]
+    venue = next((a for a, _ in links[:1] if _VENUE.search(a)), None)
+    towns = [b for a, b in links if a != venue]
+    first, *rest = [x.strip(" .-–") for x in re.split(r"[,;\n]|\s[-–]\s", text)] or [""]
+    name = venue or first
+    if not venue:
+        for b in sorted(towns, key=len, reverse=True):         # the line break between ground and town was lost: "Ashton Brosnaham Stadium Pensacola"
+            b = b.split(",")[0].strip()
+            if b and name.endswith(" " + b) and len(name) > len(b) + 4 and not re.search(r"(?i)\b(?:of|de|do|da|del|di|in|von)$", name[:-len(b)].strip()):
+                name = name[:-len(b)].strip()
+                break
+    name = re.sub(r"\s+", " ", name).strip(" '\"|*")
+    town = next((b.split(",")[0].strip() for b in towns if fold(b) != fold(name) and not _VENUE.search(b)), None) or (rest[0] if rest and 2 < len(rest[0]) <= 40 and not any(c.isdigit() for c in rest[0]) else None)
+    if not 4 <= len(name) <= 70 or _NO_GROUND.search(name) or fold(name) in places or not venue and fold(name) in {fold(x) for b in towns if not _VENUE.search(b) for x in (b, b.split(",")[0])} or "[" in name or "{" in name or "|" in name or not re.search(r"[^\W\d_]{3}", name):
+        return None
+    return name, town

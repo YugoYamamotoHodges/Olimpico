@@ -3,6 +3,7 @@ import pytest
 
 import lists
 import pages
+import tables
 import squads
 import templates
 from wikitext import (categories, date, dates, find_templates, height_cm, integer, key, links, plain, read_template, spans, strip_noise, title_of, years)
@@ -216,3 +217,11 @@ def test_capacity_by_year():
     assert pages.venue_capacity("American football: 71,000 \n(Expandable to 75,000)\nSoccer: 42,500") == 42500
     assert pages.venue_capacity("75,024 (domestic matches)\n70,000 (international matches)") == 75024
     assert pages.venue_capacity("75,024 (domestic matches)\n66,000 (2005)\n69,901 (2006–2012)") == 75024
+
+
+def test_other_sports_tables_are_skipped():
+    row = "\n|-\n| 1994–95 || [[Dallas Stars]] || NHL || 30 || 6 || 5 || 11 || 19"
+    hockey = '{| class="wikitable"\n! Season !! Team !! League !! GP !! G !! A !! Pts !! PIM' + row + "\n|}"
+    soccer = '{| class="wikitable"\n! Season !! Club !! League !! Apps !! Goals\n|-\n| 1994–95 || [[Dallas Burn]] || MLS || 30 || 6\n|}'
+    assert not tables.career_table(hockey)[0]
+    assert [r["team"] for r in tables.career_table(soccer)[0]] == ["Dallas Burn"]

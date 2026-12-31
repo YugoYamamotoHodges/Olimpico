@@ -269,7 +269,7 @@ def read_club(page):
     return {"page_id": page["id"], "title": page["t"], "rev": page["rev"], "ts": page["ts"], "name": names[0] if names else base_title(page["t"]),
             "full_name": plain(d.get("fullname", "")) or None, "short_name": plain(d.get("shortname", "")) or None, "nicknames": split_names(d.get("nickname", "")),
             "founded": founded, "founded_precision": f_prec, "founded_all": all_starts, "dissolved": gone, "dissolved_precision": g_prec, "defunct": defunct,
-            "grounds": links(ground)[:4], "ground_text": plain(ground)[:160] or None, "capacity": integer(d.get("capacity", "")),
+            "grounds": links(ground)[:4], "ground_text": plain(ground, True)[:160] or None, "capacity": integer(d.get("capacity", "")),
             "managers": links(mgr)[:3], "manager_text": plain(mgr)[:120] or None, "manager_title": plain(d.get("mgrtitle", "") or d.get("managertitle", ""))[:60] or None,
             "owner": plain(d.get("owner", ""))[:160] or None, "chairman": plain(d.get("chairman", "") or d.get("president", ""))[:120] or None,
             "league_raw": d.get("league", "")[:160], "league": (links(d.get("league", "")) or [[None, plain(d.get("league", ""))[:80] or None]])[0], "season_page": plain(d.get("current", ""))[:80] or None,

@@ -13,7 +13,7 @@ from datetime import date as today_date
 from names import fold, norm
 from pages import positions
 from teams import as_year, iso_date
-from titles import sports_words
+from titles import NOW, sports_words
 
 LOAN = "Q2914547"
 NOT_REAL = re.compile(r"\b(?:guest|war ?time|trial|triall?ist|friendl|testimonial|unofficial|exhibition|tour|amateur trial)\b", re.I)
@@ -21,7 +21,6 @@ INDOOR = re.compile(r"\b(?:indoor|futsal|beach)\b", re.I)
 WD_POSITION = {"Q201330": "Goalkeeper", "Q336286": "Defender", "Q193592": "Midfielder", "Q280658": "Forward", "Q8025128": "Midfielder", "Q90173132": "Defender", "Q268258": "Forward"}
 TM_POSITION = {"Goalkeeper": "Goalkeeper", "Defender": "Defender", "Midfield": "Midfielder", "Attack": "Forward"}
 CAT_POSITION = [("Goalkeeper", r"goalkeepers"), ("Defender", r"defenders|fullbacks|sweepers|central defenders"), ("Midfielder", r"midfielders"), ("Forward", r"forwards|wingers|strikers")]
-NOW = 2026
 SENIOR_TYPES = ("club", "reserve", "college", "other", "representative")
 
 
@@ -124,6 +123,8 @@ def career(p, pid, wd, tm, ctx, issues, around, born=None):
             t, _ = ctx.resolve(r["team"], r["name"], local, around, year=r["start"])
             if t in ctx.teams and ctx.teams[t]["kind"]:
                 table.append([r, t])
+        by_category(order, table, p, ctx)
+        two_to_one(order, table, p, wd, ctx)
         moved = one_club(order, table, tm, ctx)
         for row in order:
             e = get(row["team"])
@@ -218,6 +219,43 @@ def career(p, pid, wd, tm, ctx, issues, around, born=None):
 def covers(o, y, early=1):
     """Does this spell of the career box hold the season that began in year y? A man who came in January has a spell from the next year on."""
     return bool(o["start"]) and o["start"] - early <= y <= (NOW if o["open"] else o["end"] or o["start"])
+
+
+def by_category(order, table, p, ctx):
+    """[[Red Bull Bragantino|Bragantino]] in 2004, on a page filed under "Clube Atlético Bragantino players"."""
+    filed = {ctx.cat_team.get(c) for c in p.get("cats", [])} - {None}
+    boxed = {o["team"] for o in order}
+    for o in order:
+        b = ctx.filed_as(o["team"], o["start"], NOW if o["open"] else o["end"], filed, boxed)
+        if b:
+            for x in table:
+                if x[1] == o["team"] and x[0]["start"] and o["start"] - 1 <= x[0]["start"] <= (NOW if o["open"] else o["end"] or o["start"]):
+                    x[1] = b
+            o["team"] = b
+
+
+def two_to_one(order, table, p, wd, ctx):
+    """The box links to a club that didn't exist in those years or whose name differs by a letter (Al-Oruba, Al-Orouba), or it shows another club's name ("PKNS" leading to Selangor),
+    while the page's own category and Wikidata both name that other club from the same year on: that one is meant. Links go wrong when pages are renamed; the other two don't follow the link."""
+    said = {(ctx.in_time(ctx.same.get(x[0], x[0]), as_year(x[1]), as_year(x[2])), as_year(x[1])) for x in wd["P54"]} if wd else set()
+    filed = {ctx.cat_team.get(c) for c in p.get("cats", [])}
+    boxed, listed = {o["team"] for o in order}, {t for t, _ in said}
+    for o in order:
+        a = o["team"]
+        if not o["start"] or a in listed or a in filed or ctx.teams[a]["kind"] != "club":
+            continue
+        found = {t for t, y in said if y == o["start"] and t in filed and t not in boxed and t in ctx.teams and ctx.teams[t]["kind"] == "club"}
+        if len(found) != 1:
+            continue
+        b = found.pop()
+        first, last = ctx.lifetime(a)
+        if (first and first > o["start"] or last and last < o["start"]) or ctx.near(a, b) or ctx.alike(o["shown"] or "", b, exact=True):
+            for x in order:
+                if x["team"] == a:
+                    x["team"] = b
+            for x in table:
+                if x[1] == a:
+                    x[1] = b
 
 
 def one_club(order, table, tm, ctx):
