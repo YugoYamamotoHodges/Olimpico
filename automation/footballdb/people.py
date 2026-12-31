@@ -73,7 +73,7 @@ class Evidence:
         self.ins, self.outs = [], []                   # exact dates he joined and left, from Transfermarkt's list of transfers
 
 
-def career(p, pid, wd, tm, ctx, issues, around):
+def career(p, pid, wd, tm, ctx, issues, around, born=None):
     """Returns {team_id: Evidence}, [ordered spells], [youth spells]"""
     ev = {}
     get = lambda t: ev.setdefault(t, Evidence(t))
@@ -111,6 +111,10 @@ def career(p, pid, wd, tm, ctx, issues, around):
             if row["start"] and row["end"] and row["end"] < row["start"]:
                 issues.add("players", pid, t, "years", None, f"{row['start']}–{row['end']}", None, "W", 1)
                 row["end"] = None
+            if born and row["end"] and 6 <= row["end"] - born <= 15 and not row["apps"] and not s.get("national"):      # over by the time he was fifteen: his boys' team, whatever the page calls it
+                youth.append({"team": t, "name": s["name"], "start": row["start"], "end": row["end"], "college": False})
+                get(t).youth = True
+                continue
             order.append(row)
             e = get(t)
             e.src.add("W")
@@ -151,6 +155,9 @@ def career(p, pid, wd, tm, ctx, issues, around):
             if t:
                 get(t).src.add("C")
         for t, row in ctx.listed.get(p["title"], ()):
+            y = row.get("end") or row.get("start")
+            if born and y and not 13 <= y - born <= 60:       # the list links to a namesake
+                continue
             get(t).src.add("L")
             get(t).lists.append(row)
     if wd:
@@ -159,9 +166,11 @@ def career(p, pid, wd, tm, ctx, issues, around):
             info = ctx.teams.get(t)
             if not info or info["kind"] is None or rank == "deprecated":
                 continue
+            a, b, n = as_year(start), as_year(end), to_int(apps)
+            if born and a and a < born + 5:                   # a namesake's club
+                continue
             e = get(t)
             e.src.add("D")
-            a, b, n = as_year(start), as_year(end), to_int(apps)
             if n and a and n > 70 * ((b or NOW) - a + 1):      # his career total typed in for one club
                 n = goals = None
             e.wd.append({"start": a, "end": b, "start_date": exact(start), "end_date": exact(end), "apps": n, "goals": to_int(goals), "number": to_int(number), "loan": how == LOAN})
@@ -262,6 +271,10 @@ def judge(pid, p, ev, ctx, issues, tm=None, born=None, footballer=True):
         l_last = max([r["end"] or 0 for r in e.lists] or [0]) or None
         first = w_first or s_first or d_first or l_first or t_first
         last = None if is_open else (w_last or (d_last if d_first else None) or l_last or (s_last + (0 if e.caps else 1) if s_last else None) or t_last)
+        if e.tm and not w_first and not s_first:       # Wikidata's years may only be his time in the academy
+            if born and first and first - born < 16:
+                first = t_first
+            last = max(last, t_last) if last and t_last else last
         if first and last and last < first:
             last = None
         if w_first and d_first and abs(w_first - d_first) > 2 and len(e.wd) >= len(real):

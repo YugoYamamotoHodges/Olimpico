@@ -132,7 +132,7 @@ class Asker:
                 return "team", f"SELECT team_id FROM manager_spells WHERE manager_id = {p[0]}"
         m = re.match(r"Name a football stadium that holds ([\d,]+) or more$", q)
         if m:
-            return "stadium", f"SELECT stadium_id FROM stadiums WHERE capacity >= {m[1].replace(',', '')} AND is_open = 1 AND stadium_id IN (SELECT stadium_id FROM team_stadiums)"
+            return "stadium", f"SELECT stadium_id FROM stadiums WHERE capacity_most >= {m[1].replace(',', '')} AND is_open = 1 AND stadium_id IN (SELECT stadium_id FROM team_stadiums)"
         m = re.match(r"Name a football club founded before (\d{4})$", q)
         if m:
             return "team", f"SELECT team_id FROM teams WHERE team_type = 'club' AND founded < '{m[1]}' AND is_active = 1"

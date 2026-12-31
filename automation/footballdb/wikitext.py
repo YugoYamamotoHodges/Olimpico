@@ -248,13 +248,15 @@ def spans(text):
     t = plain(text)
     t = re.sub(r"(?i)\bc(?:irca|a)?\.?\s*(?=\d)", "", t)
     t = re.sub(r"(\d{4})s\b", r"\1", t)
-    if not t or not re.search(r"\d{4}|\d{2}\?\?", t):
+    t = re.sub(r"(?<![\d.])(?:1[89]|20)(?:\d[?xX]|[?xX]{2})(?![\d?xX])", "????", t)                         # 197?, 19xx, 20??: a year nobody knows
+    t = re.sub(r"(?<![\d/])(?:\d{1,2}/)?\d{1,2}/(?=(?:1[89]|20)\d\d(?!\d))", "", t)                       # 10/1987, 01/10/1987
+    if not t or not re.search(r"\d{4}", t):
         return []
     # drop months and days: "July 2010 – January 2011"
     t = re.sub(r"(?i)\b(?:\d{1,2}(?:st|nd|rd|th)?\s+)?(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s*(?:\d{1,2},?\s+)?(?=\d{4})", "", t)
     t = re.sub(r"(?i)\b(?:spring|summer|autumn|fall|winter|early|late|mid|season)\b-?\s*", "", t)
     out = []
-    rx = re.compile(rf"(?P<a>{_YEAR})\s*(?:(?P<d>{_DASHES})\s*(?P<b>{_YEAR}|\d\d(?!\d)|{_NOW}|\?+)?)?|(?P<u>\?+|\d\d\?\?)\s*(?:{_DASHES})\s*(?P<b2>{_YEAR})|(?<!\d)(?:^|\s)(?:{_DASHES})\s*(?P<b3>{_YEAR})", re.I)
+    rx = re.compile(rf"(?P<a>{_YEAR})\s*(?:(?P<d>{_DASHES})\s*(?P<b>{_YEAR}|\d\d(?!\d)|{_NOW}|\?+)?)?|(?P<u>\?+)\s*(?:{_DASHES})\s*(?P<b2>{_YEAR})|(?<!\d)(?:^|\s)(?:{_DASHES})\s*(?P<b3>{_YEAR})", re.I)
     for m in rx.finditer(t):
         if m.group("a"):
             a = int(m.group("a"))

@@ -190,3 +190,29 @@ def test_a_club_that_closed_and_came_back_is_open():
     assert (r["founded"], r["dissolved"], r["defunct"]) == ("1876-01-01", None, False)
     page["x"] = page["x"].replace("Football clubs in England", "Defunct football clubs in England")
     assert pages.read_club(page)["dissolved"] == "1907-01-01"
+
+
+@pytest.mark.parametrize("text,want", [
+    ("2008–20??", [(2008, None, False)]), ("1976–197?", [(1976, None, False)]), ("198?–1981", [(None, 1981, False)]), ("19xx–1922", [(None, 1922, False)]),
+    ("1914–19xx", [(1914, None, False)]), ("2006–200x", [(2006, None, False)]), ("1987–19??", [(1987, None, False)]), ("????–1995", [(None, 1995, False)]), ("19??–1929", [(None, 1929, False)]),
+    ("1987–1988?", [(1987, 1988, False)]), ("197?–198?", []), ("1985–10/1987", [(1985, 1987, False)]), ("01/07/1988 – 12/1989", [(1988, 1989, False)]),
+    ("1998/99", [(1998, 1999, False)]), ("1934/1935", [(1934, 1935, False)]), ("2024–", [(2024, None, True)])])
+def test_years_nobody_knows(text, want):
+    assert spans(text) == want
+
+
+def test_manager_list_sections():
+    row = lambda n, a, b: "|-\n| [[" + n + "]] || " + a + " || " + b + "\n"
+    table = lambda *rows: '{| class="wikitable"\n! Name !! From !! To\n' + "".join(rows) + "|}\n"
+    x = "== Managers ==\n" + table(row("Ann Other", "1 July 1990", "30 June 1992"), row("Bob Other", "1 July 1992", "30 June 1994")) + "=== Caretaker managers ===\n" + table(row("Cas Other", "1 May 1992", "3 June 1992"), row("Dan Other", "1 May 1994", "3 June 1994")) \
+        + "== Assistant managers ==\n" + table(row("Eli Other", "1 July 1990", "30 June 1994"), row("Fay Other", "1 July 1994", "30 June 1996"))
+    got = lists.read_manager_list({"t": "List of Anytown F.C. managers", "x": x})
+    assert [(r["name"], r["caretaker"]) for r in got["rows"]] == [("Ann Other", False), ("Bob Other", False), ("Cas Other", True), ("Dan Other", True)]
+
+
+def test_capacity_by_year():
+    assert pages.venue_capacity("7,600 (1927–1947)\n16,000 (1948)\n36,058 (1949–1956)\n80,126 (1984–1994)") == 80126
+    assert pages.venue_capacity("18,203 (2021–present)\n21,530 (2019–2020)\n31,218 (1985–1997)") == 18203
+    assert pages.venue_capacity("American football: 71,000 \n(Expandable to 75,000)\nSoccer: 42,500") == 42500
+    assert pages.venue_capacity("75,024 (domestic matches)\n70,000 (international matches)") == 75024
+    assert pages.venue_capacity("75,024 (domestic matches)\n66,000 (2005)\n69,901 (2006–2012)") == 75024

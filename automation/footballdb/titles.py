@@ -18,6 +18,33 @@ ONLY_TRANSFERMARKT = 20_000_000_000   # + Transfermarkt number: no page anywhere
 ONLY_A_NAME = 30_000_000_000          # + a hash of the name: a small club that is only ever mentioned by name
 
 
+class ShortIds:
+    """The numbers that go into the database. While building, things without a Wikidata number live in ranges of ten billion, wide enough for every process to work out the same
+    number on its own. The database keeps them in four bytes (a third less space for every link and index):
+    1,000,000,000 + Wikipedia page number; 1,200,000,000 + Transfermarkt number; 1,500,000,000 and up: known only by name."""
+    PAGE, TRANSFERMARKT, NAME, SPAN = 1_000_000_000, 1_200_000_000, 1_500_000_000, 640_000_000
+
+    def __init__(self, ids=()):
+        self.of, self.taken = {}, set()
+        for i in sorted(i for i in ids if i is not None and i >= ONLY_A_NAME):
+            self(i)
+
+    def __call__(self, i):
+        if i is None or i < NO_WIKIDATA:
+            return i
+        if i < ONLY_TRANSFERMARKT:
+            return self.PAGE + i - NO_WIKIDATA
+        if i < ONLY_A_NAME:
+            return self.TRANSFERMARKT + i - ONLY_TRANSFERMARKT
+        if i not in self.of:
+            n = (i - ONLY_A_NAME) % self.SPAN
+            while n in self.taken:                     # two names, one number: the second takes the next one
+                n = (n + 1) % self.SPAN
+            self.taken.add(n)
+            self.of[i] = self.NAME + n
+        return self.of[i]
+
+
 def read_file(path):
     with open(path, "rb") as fh:
         for line in io.TextIOWrapper(zstd.ZstdDecompressor().stream_reader(fh, read_across_frames=True), encoding="utf8", newline="\n"):

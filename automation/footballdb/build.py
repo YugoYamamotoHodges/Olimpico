@@ -24,13 +24,14 @@ from names import fold, norm
 from pages import base_title, positions, split_name
 from people import (CAT_POSITION, NOW, TM_POSITION, WD_POSITION, Issues, add_up, career, exact, judge, to_int, vote)
 from teams import UK, WOMEN, Wiki, as_year, country_from_cats, country_of, iso_date, uk_nation
-from titles import NO_WIKIDATA, ONLY_TRANSFERMARKT, read_file
+from titles import NO_WIKIDATA, ONLY_TRANSFERMARKT, ShortIds, read_file
 
 START = time.time()
 FEMALE = ("Q6581072", "Q1052281", "Q43445")
+_NEUTRAL_BOX = re.compile(r"(?i)football (?:official|biography)|soccer|\bCOA\b|medal|module|embed|emblem|korean name|chinese")      # boxes that don't say what somebody does for a living
 _WOMAN_CAT = re.compile(r"(?i)women's (?:association )?foot|women's soccer|female (?:association )?foot|women's international foot|Women's Super League|NWSL|\bW\.?F\.?C\.? players|Damallsvenskan|Frauen|women's footballers|\(women\) players|\bLadies\b")
 _MAN_CAT = re.compile(r"(?i)\bmen's (?:association )?foot|\bmen's soccer|\bmen's international foot")
-_FOOTBALLER = re.compile(r"(?i)footballers|soccer players|association football (?:goalkeepers|defenders|midfielders|forwards|players|wingers|fullbacks|central defenders|sweepers)|FIFA World Cup players")
+_FOOTBALLER = re.compile(r"(?i)footballers(?! who switched)|soccer players|association football (?:goalkeepers|defenders|midfielders|forwards|players|wingers|fullbacks|central defenders|sweepers)|FIFA World Cup players")
 
 
 # Transfermarkt's league codes and the matching Wikipedia pages
@@ -112,9 +113,15 @@ def exact_day(year, transfer, wikidata):
     return wikidata
 
 
-def pick_dob(pid, cands, issues, table):
-    """The birth date that most sources share, full dates before bare years."""
+def pick_dob(pid, cands, issues, table, busy=None):
+    """The birth date that most sources share, full dates before bare years. busy: a year in the middle of his career; nobody plays at 8 or at 65, so a date
+    that says so belongs to somebody else or is a slip."""
     have = [(s, d, p) for s, (d, p) in cands.items() if d]
+    if busy:
+        odd = [h for h in have if not 10 <= busy - int(h[1][:4]) <= 60]
+        have = [h for h in have if h not in odd]
+        for s, d, _ in odd:
+            issues.add(table, pid, None, "date_of_birth", have[0][1] if have else None, d, f"career around {busy}", s, 2)
     if not have:
         return None, None
     days = [(s, d) for s, d, p in have if p == "day"]
@@ -397,12 +404,27 @@ class Builder:
         nations = self.nation_from_cats(p["cats"]) if p else []
         nations += [c for c in (int(x[1:]) for x in (wd["f"].get("P27", []) if wd else []) if x[1:].isdigit()) if c in ctx.countries.row]
         around = ctx.surroundings(p, wd, tm, nations)
-        ev, order, youth = career(p, pid, wd, tm, ctx, issues, around)
-        born = next((int(d[:4]) for d in ((p or {}).get("dob"), wd_date(wd, "P569")[0], tp["dob"] if tp else None) if d), None)
+        years_seen = sorted([s["start"] for s in (p["senior"] + p["national"] if p else []) if s["start"]] + [r["start"] for r in (p.get("seasons", []) if p else []) if r["start"]]) \
+            or sorted(int(r["season"]) for r in (tm["seasons"] if tm else [])) or sorted(y for x in (wd["P54"] if wd else []) if (y := as_year(x[1])))
+        titled = re.search(r"\(.*\bborn (\d{4})\)", p["title"]) if p else None
+        dob, prec = pick_dob(pid, {"W": (p["dob"], p["dob_precision"]) if p else (None, None), "D": wd_date(wd, "P569"), "T": (tp["dob"], "day") if tp and tp["dob"] else (None, None),
+                                   "title": (f"{titled.group(1)}-01-01", "year") if titled else (None, None)}, issues, "players", years_seen[len(years_seen) // 2] if years_seen else None)
+        born = int(dob[:4]) if dob else None
+        ev, order, youth = career(p, pid, wd, tm, ctx, issues, around, born)
         cats = " | ".join(p["cats"]) if p else ""
         footballer = bool(tp or order or _FOOTBALLER.search(cats) or wd and (wd["f"].get("P413") or "Q937857" in wd["f"].get("P106", ())))
-        rows = judge(pid, p, ev, ctx, issues, tm, born, footballer)
         heads, staff = managing(p, pid, p["title"] if p else None, wd, ctx, issues, around)
+        for t, e in list(ev.items()):                  # Wikidata's list of a man's teams sometimes holds the ones he only coached
+            since = [s["start"] or 0 for s in heads + staff if s["team"] == t]
+            if since and e.src == {"D"} and not any(w["apps"] for w in e.wd) and all(not w["start"] or w["start"] >= min(since) - 1 for w in e.wd):
+                del ev[t]
+                issues.add("player_teams", pid, t, "played for", "left out", "listed", "coached there", "D", 1)
+        if p and p.get("no_box") and [b for b in p["box"] if not _NEUTRAL_BOX.search(b)]:
+            for t, e in list(ev.items()):              # a cyclist, actor or minister: one bare mention of a club is a boyhood team or a joke more often than a career
+                if len(e.src) < 2 and not e.lists and not any(w["start"] or w["apps"] for w in e.wd):
+                    del ev[t]
+                    issues.add("player_teams", pid, t, "played for", "left out", "listed", "not a footballer's page", "".join(e.src), 1)
+        rows = judge(pid, p, ev, ctx, issues, tm, born, footballer)
         is_player = bool(rows or order or tp) or bool(p and (youth and _FOOTBALLER.search(cats) or _FOOTBALLER.search(cats) and not heads))
         if p and p.get("no_box") and not rows and not order and not tp:      # a writer or a singer who once kept goal: no club is known
             is_player = False
@@ -419,7 +441,6 @@ class Builder:
             f2, l2 = tp["first_name"] or "", tp["last_name"]
             if fold(f"{f2} {l2}") == fold(shown):
                 first, last = f2, l2
-        dob, prec = pick_dob(pid, {"W": (p["dob"], p["dob_precision"]) if p else (None, None), "D": wd_date(wd, "P569"), "T": (tp["dob"], "day") if tp and tp["dob"] else (None, None)}, issues, "players")
         dod = (p.get("dod") if p else None) or wd_date(wd, "P570")[0]
         if dob and dod and dod < dob:
             dod = None
@@ -493,7 +514,7 @@ class Builder:
                 if who != r[0] and e > upto and s < b:
                     covered += min(e, b) - max(s, upto)
                     upto = min(e, b)
-            if b > a and covered >= 0.9 * (b - a):
+            if b > a and covered >= (0.6 if covered > 400 else 0.9) * (b - a):       # within one year, "2004" may well be the months that nobody else covers
                 moved[r[0]].add(r[1])
                 issues.add("manager_spells", r[0], r[2], "role", "coach", r[8], "others were in charge", r[13], 2)
         if not moved:
@@ -565,12 +586,14 @@ class Builder:
         height, _, _ = vote({"W": p.get("height") if p else None, "T": tp["height_cm"] if tp and tp["height_cm"] and 140 <= tp["height_cm"] <= 215 else None, "D": self.wd_height(wd)}, "WTD", 2)
         # shirt numbers
         nums = defaultdict(lambda: [set(), 0, 0])
+        born = int(base["date_of_birth"][:4]) if base["date_of_birth"] else None
+        his = lambda year: not born or not year or 13 <= year - born <= 60        # otherwise the squad list links to a namesake
         for team, season, year, no, s in ctx.numbers.get(p["title"], ()) if p else ():
-            if team in ev or True:
+            if his(year):
                 nums[(team, season, no)][0].add(s)
                 nums[(team, season, no)][2] = year
         for team, comp, year, no, club, caps in ctx.squads.get(p["title"], ()) if p else ():
-            if no:
+            if no and his(year):
                 nums[(team, comp, no)][0].add("L")
                 nums[(team, comp, no)][2] = year
         for r in tm["squads"] if tm else ():
@@ -693,6 +716,8 @@ class Builder:
         # tournaments
         best = {}
         for team, comp, year, no, club, caps in ctx.squads.get(p["title"], ()) if p else ():
+            if not his(year):
+                continue
             cur = best.get((team, comp))
             club = ctx.team_id(club) if club else None
             new = (year, no or (cur[1] if cur else None), club or (cur[2] if cur else None), caps if caps is not None else (cur[3] if cur else None))
@@ -783,6 +808,8 @@ def display_name(ctx, t):
         base = re.split(r"(?i)\s+(?:men's\s+)?national", base_title(t["title"]))[0]
         rest = re.search(r"(?i)under-(\d\d)", t["title"])
         return f"{base} U{rest.group(1)}" if rest else base + (" Olympic" if re.search(r"(?i)olympic", t["title"]) else " B" if re.search(r"\bB\b", t["title"]) else "")
+    if t["kind"] == "other" and (m := re.match(r"(?i)(.+?) (?:men's )?national (?:men's )?(.+?) team$", t["title"] or t.get("label") or "")):
+        return f"{m[1]} {m[2]}"                      # "Brazil futsal", so that nobody takes it for Brazil
     plain_own = re.sub(r"^(?:A\.?F\.?C\.?|F\.?C\.?|FC)\s+|\s+(?:A\.?F\.?C\.?|F\.?C\.?|S\.?C\.?|C\.?F\.?|S\.?K\.?|B\.?K\.?|I\.?F\.?|F\.?K\.?|C\.?D\.?)$", "", own or "").strip()
     if c:
         total = sum(c.values())
@@ -947,7 +974,7 @@ class Places:
             else:
                 city = next((wd.label(c) for prop in ("P131", "P276") for c in wd.items(sid, prop) if wd.label(c)), None)
             self.out["stadiums"].append({"stadium_id": sid, "name": base_title(r["title"]), "full_name": r["full_name"] if r["full_name"] and fold(r["full_name"]) != fold(base_title(r["title"])) else None, "search_name": norm(base_title(r["title"])), "city": city[:80] if city else None, "country_id": cid,
-                                         "latitude": coord[0] if coord else None, "longitude": coord[1] if coord else None, "capacity": cap if cap is None or cap <= 300000 else None, "opened": op, "opened_precision": opp if op else None, "closed": cl, "closed_precision": clp if cl else None,
+                                         "latitude": coord[0] if coord else None, "longitude": coord[1] if coord else None, "capacity": cap if cap is None or cap <= 300000 else None, "capacity_most": max([x for x in (cap, r.get("capacity_most")) if x and x <= 300000], default=None), "opened": op, "opened_precision": opp if op else None, "closed": cl, "closed_precision": clp if cl else None,
                                          "is_open": int(not shut), "is_training_ground": int(sid in training), "surface": r["surface"], "owner": r["owner"], "architect": r["architect"], "record_attendance": r["record_attendance"] if r["record_attendance"] and r["record_attendance"] > 500 else None, "record_details": r["record_attendance_text"],
                                          "wikidata_id": f"Q{sid}" if sid < NO_WIKIDATA else None, "wikipedia_title": r["title"], "languages": to_int(wd.one(sid, "sitelinks")) or 1, "sources": "W" + ("D" if sid in wd.f else "")})
             names = {}
@@ -1029,14 +1056,15 @@ class Places:
             if f and g and g < f:
                 g = None
             # players tell when a date belongs to one of a club's lives only: Red Bull Bragantino "founded in 2020", Port Vale "closed in 1907"
+            # (a few players are no proof: their pages link to the club that came before or after)
             years = sorted(began[tid])
             if t["kind"] == "club" and len(years) >= 3:
-                early, late = years[2], years[-3]
-                if f and early < int(f[:4]) - 1:
+                enough, early = max(3, 0.1 * len(years)), years[2]
+                if f and sum(y < int(f[:4]) - 1 for y in years) >= enough:
                     older = max([d for d in (*p.get("founded_all", ()), iso_date(wd.one(tid, "P571"))[0]) if d and int(d[:4]) <= early + 1], default=None)
                     self.b.issues.add("teams", tid, None, "founded", older or f, f if older else f"players from {years[0]} on", "D" if older else "W", "W", 1)
                     f, fp = (older, "year" if older.endswith("-01-01") else "day") if older else (f, fp)
-                if g and late > int(g[:4]) + 1:
+                if g and sum(y > int(g[:4]) + 1 for y in years) >= enough:
                     self.b.issues.add("teams", tid, None, "dissolved", None, g, "W", "W" if p.get("dissolved") else "D", 1)
                     g = None
             gone = bool(g) or bool(p.get("defunct")) and (not years or years[-1] < NOW - 2)
@@ -1241,11 +1269,14 @@ def updater_tables(facts):
     return out
 
 
-def insert(con, table, cols, rows):
+def insert(con, table, cols, rows, short):
     if not rows:
         return
     if isinstance(rows[0], dict):
         rows = [tuple(r.get(c) for c in cols) for r in rows]
+    links = [i for i, c in enumerate(cols) if c.endswith("_id") and c not in ("wikidata_id", "transfermarkt_id", "issue_id", "correction_id")]
+    if links:
+        rows = [tuple(short(v) if i in links else v for i, v in enumerate(r)) if any(r[i] is not None and r[i] >= NO_WIKIDATA for i in links) else r for r in rows]
     con.executemany(f"INSERT OR IGNORE INTO {table} ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})", rows)
 
 
@@ -1330,8 +1361,9 @@ def main():
     b.out["data_issues"] = [(i, *r) for i, r in enumerate(b.issues.rows, 1)]
     b.out["build_info"] = [("built", datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")), ("wikipedia_version", a.dump_date or today)]
     con = db.create(a.out)
+    short = ShortIds(r["team_id"] for r in b.out["teams"])
     for t, cols in db.tables():
-        insert(con, t, cols, b.out.get(t, []))
+        insert(con, t, cols, b.out.get(t, []), short)
     con.commit()
     loaded = {t: con.execute(f"SELECT count(*) FROM {t}").fetchone()[0] for t, _ in db.tables()}
     if a.previous:

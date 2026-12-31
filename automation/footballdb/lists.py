@@ -14,6 +14,20 @@ _GOALS_COL = re.compile(r"^(?:total |league |number of |overall |all |internatio
 _YEARS_COL = re.compile(r"^(?:club |playing |international |.* )?(?:careers?|years?.*|periods?|tenures?|spells?|seasons?|dates?|span|playing era|from.*to|active)$", re.I)
 _NOT_SENIOR = re.compile(r"women|ladies|w\.?f\.?c|under[- ]\d\d|youth|academy|reserves|futsal|rugby|cricket|hockey|basketball|gridiron|american football|australian|aussie|baseball|afl\b|vfl\b|nfl\b", re.I)
 
+_HEADING = re.compile(r"^(={2,5})\s*(.+?)\s*\1\s*$", re.M)
+_NO_PLAYERS = re.compile(r"(?i)\bwomen|never played|did not play|yet to (?:play|make)|youth international|\breserves?\b|academy")
+_NO_MANAGERS = re.compile(r"(?i)\bwomen|assistant|support staff|current (?:coaching )?staff|chairm[ae]n|\bdirectors?\b|president|captains?\b")
+_STAND_IN = re.compile(r"(?i)caretaker|interim|\bacting\b")
+
+
+def _section(x, pos):
+    """The headings above a table: 'Managers > Caretaker managers'."""
+    path = {}
+    for m in _HEADING.finditer(x, 0, pos):
+        path = {k: v for k, v in path.items() if k < len(m.group(1))}
+        path[len(m.group(1))] = plain(m.group(2)).strip()
+    return " > ".join(path[k] for k in sorted(path))
+
 
 def read_player_list(page):
     """[{title, name, years: (start, end), apps, goals}] for one team's list page. apps can be league only or all matches, so it's a check, not a fact."""
@@ -22,10 +36,10 @@ def read_player_list(page):
         return None
     x = strip_noise(page["x"])
     out = []
-    for _, _, src in find_tables(x):
+    for at, _, src in find_tables(x):
         g = grid(src)
         n, cols = headings(g)
-        if not n or len(g) - n < 3:
+        if not n or len(g) - n < 3 or _NO_PLAYERS.search(_section(x, at)):
             continue
         flat = [[t.strip(" *†‡.[]0123456789") for t in c] for c in cols]
         name = next((j for j, c in enumerate(flat) if any(_PLAYER_COL.match(t) for t in c)), None)
@@ -71,11 +85,13 @@ def read_manager_list(page):
         return None
     x = strip_noise(page["x"])
     out = []
-    for _, _, src in find_tables(x):
+    for at, _, src in find_tables(x):
         g = grid(src)
         n, cols = headings(g)
-        if not n or len(g) - n < 2:
+        where = _section(x, at)
+        if not n or len(g) - n < 2 or _NO_MANAGERS.search(where):
             continue
+        stand_in = bool(_STAND_IN.search(where.split(" > ")[-1]))
         flat = [[t.strip(" *†‡.[]") for t in c] for c in cols]
         name = next((j for j, c in enumerate(flat) if any(re.fullmatch(r"(?i)name|managers?|head coach(?:es)?|coach(?:es)?|manager name", t) for t in c)), None)
         fr = next((j for j, c in enumerate(flat) if any(re.fullmatch(r"(?i)from|start(?: date)?|appointed|began|date from", t) for t in c)), None)
@@ -102,7 +118,7 @@ def read_manager_list(page):
             for f, fp, t, tp, open_ in found:
                 if f:                                 # the matches won and lost belong to one stay only when the row holds one stay
                     out.append({"title": title, "name": shown, "from": f, "from_precision": fp, "to": t, "to_precision": tp, "open": open_,
-                                "caretaker": bool(re.search(r"(?i)caretaker|interim|\bacting\b|temporary|†|‡|\{\{dagger", raw)), **{k: integer(cell(r, j)) if j is not None and len(found) == 1 else None for k, j in stat.items()}})
+                                "caretaker": stand_in or bool(re.search(r"(?i)caretaker|interim|\bacting\b|temporary|†|‡|\{\{dagger", raw)), **{k: integer(cell(r, j)) if j is not None and len(found) == 1 else None for k, j in stat.items()}})
     return {"team": m.group(1), "rows": out} if out else None
 
 

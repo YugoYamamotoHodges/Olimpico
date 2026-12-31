@@ -142,7 +142,7 @@ class Context:
             if tid in self.teams:
                 continue
             label = wd.label(tid)
-            if not label:
+            if not label or _NOT_A_TEAM.search(label):
                 continue
             title = wd.one(tid, "enwiki")
             classes = [wd.label(c) or "" for c in wd.items(tid, "P31")]
@@ -482,7 +482,7 @@ class Context:
                     if m:
                         mcats.add(c, m)
         self.shown = shown
-        generic = re.compile(r"(?i)\b(?:league|liga|serie|ligue|premier|division|championship|cup|games|olympics|expatriate|bundesliga|eredivisie|ekstraklasa|allsvenskan|eliteserien|superliga|segunda|primera|division|copa|euro|\d{4}|college|draft|football conference|a-league|usl|mls|soccer players|people|sportspeople|men's footballers|women)\b")
+        generic = re.compile(r"(?i)\b(?:league|liga|serie|ligue|premier|division|championship|cup|games|olympics|expatriate|bundesliga|eredivisie|ekstraklasa|allsvenskan|eliteserien|superliga|segunda|primera|division|copa|euro|\d{4}|college|draft|football conference|a-league|usl|mls|soccer players|people|sportspeople|men's footballers|women|rugby|cricket|futsal|beach soccer|gaelic|hurling|hockey|basketball|baseball|softball|volleyball|handball|water polo|lacrosse|netball|american football|canadian football|australian rules|arena football|of football)\b")
         for c in cats.total:
             if not c.endswith((" players", " international footballers")):
                 continue

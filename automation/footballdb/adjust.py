@@ -46,6 +46,8 @@ def keep_ids(con, previous):
                 for c in cols:
                     if c in columns:
                         con.execute(f"UPDATE OR IGNORE {t} SET {c} = (SELECT was FROM moved WHERE new = {c}) WHERE {c} IN (SELECT new FROM moved)")
+            word = {"players": "player% manager%", "teams": "team%", "stadiums": "stadium%", "competitions": "competition%"}[tables[0]].split()
+            con.execute(f"UPDATE data_issues SET row_id = (SELECT was FROM moved WHERE new = row_id) WHERE ({' OR '.join('table_name LIKE ?' for _ in word)}) AND row_id IN (SELECT new FROM moved)", word)
         moved[tables[0]] = len(change)
     con.commit()
     con.execute("DETACH DATABASE old")

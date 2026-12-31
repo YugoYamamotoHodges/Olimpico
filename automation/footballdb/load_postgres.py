@@ -18,7 +18,9 @@ import time
 
 import db
 
-LARGE = ("data_issues", "staff_spells", "player_youth_spells", "player_names")      # what --small leaves out: nothing the prompts need
+# What --small leaves out. Every list of players, managers, teams and grounds stays complete; what goes is the detail behind it: each stay and each season on its own,
+# youth football, assistants, and the log of disagreements. A table that is left out isn't there at all, so a question that needs it fails instead of getting half an answer.
+DETAIL = ("player_spells", "player_seasons", "player_youth_spells", "staff_spells", "data_issues")
 
 
 def main():
@@ -27,7 +29,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("file")
     ap.add_argument("--schema", default="football")
-    ap.add_argument("--small", action="store_true", help="leave out " + ", ".join(LARGE) + " to save space")
+    ap.add_argument("--small", action="store_true", help="leave out " + ", ".join(DETAIL) + " to save space")
     ap.add_argument("--drop-old", action="store_true", help="remove the old edition before loading the new one")
     a = ap.parse_args()
     if not os.environ.get("DATABASE_URL"):
@@ -35,9 +37,12 @@ def main():
     if not re.fullmatch(r"[a-z_][a-z0-9_]*", a.schema) or a.schema in ("public", "auth", "storage"):
         sys.exit("Choose another schema name.")
     src, new = db.read_only(a.file), a.schema + "_new"
-    skip = set(LARGE) if a.small else set()
+    skip = DETAIL if a.small else ()
     types, t0 = db.types(), time.time()
     statements = [s.strip() for s in re.sub(r"--[^\n]*", "", db.schema_text()).split(";") if s.strip()]
+    if skip:
+        statements = [s for s in statements if not re.search(rf"\b(?:{'|'.join(skip)})\b", s)]
+    tables = [(t, cols) for t, cols in db.tables() if t not in skip]
     with psycopg.connect(os.environ["DATABASE_URL"], autocommit=False) as con:
         cur = con.cursor()
         cur.execute("SET statement_timeout = 0")
@@ -50,9 +55,7 @@ def main():
         for s in statements:
             if s.startswith("CREATE TABLE"):
                 cur.execute(s)
-        for t, cols in db.tables():
-            if t in skip:
-                continue
+        for t, cols in tables:
             truth = [types[t][c] == "BOOLEAN" for c in cols]
             n = 0
             with cur.copy(sql.SQL("COPY {} ({}) FROM STDIN").format(sql.Identifier(t), sql.SQL(", ").join(map(sql.Identifier, cols)))) as copy:
@@ -69,7 +72,7 @@ def main():
             elif s.startswith("CREATE VIEW"):         # a view must not open a locked table to somebody who can't read it
                 cur.execute(re.sub(r"^(CREATE VIEW \w+) AS", r"\1 WITH (security_invoker = true) AS", s))
         roles = {r for (r,) in cur.execute("SELECT rolname FROM pg_roles WHERE rolname IN ('anon', 'authenticated')")}
-        for t, _ in db.tables():
+        for t, _ in tables:
             cur.execute(sql.SQL("ALTER TABLE {} ENABLE ROW LEVEL SECURITY").format(sql.Identifier(t)))
         for r in ["PUBLIC", *sorted(roles)]:
             who = sql.SQL(r) if r == "PUBLIC" else sql.Identifier(r)
@@ -80,7 +83,7 @@ def main():
         con.commit()
         size = cur.execute("SELECT sum(pg_total_relation_size(c.oid)) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = %s AND c.relkind = 'r'", (a.schema,)).fetchone()[0]
         size = float(size)
-        for t, _ in db.tables():
+        for t, _ in tables:
             cur.execute(sql.SQL("ANALYZE {}.{}").format(sql.Identifier(a.schema), sql.Identifier(t)))
         con.commit()
     print(f"loaded into schema {a.schema} in {time.time() - t0:.0f}s, {size / 1e6:.0f} MB")

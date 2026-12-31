@@ -2,7 +2,7 @@
 --
 -- Written for Postgres. build.py makes the same tables in SQLite (it swaps the types, nothing else), so the two never drift apart.
 -- Every id is the thing's Wikidata number (Lionel Messi is Q615, so player_id 615). Things Wikidata doesn't have get an id above
--- 10,000,000,000. An id never changes once given.
+-- 1,000,000,000. An id never changes once given.
 -- A person who played and later managed has the same number in players and managers; managers.player_id links the two rows.
 
 -- ---------------------------------------------------------------- where the facts come from
@@ -17,19 +17,19 @@ CREATE TABLE sources (
 
 -- ---------------------------------------------------------------- countries and competitions
 CREATE TABLE countries (
-  country_id    BIGINT PRIMARY KEY,
+  country_id    INTEGER PRIMARY KEY,
   name          TEXT NOT NULL UNIQUE,                   -- football nations: England, Scotland, Wales and Northern Ireland are separate
   fifa_code     TEXT UNIQUE CHECK (length(fifa_code) = 3),
   confederation TEXT CHECK (confederation IN ('UEFA','CONMEBOL','CONCACAF','CAF','AFC','OFC')),
   is_former     BOOLEAN NOT NULL DEFAULT FALSE,         -- Yugoslavia, Soviet Union, East Germany …
-  successor_id  BIGINT REFERENCES countries(country_id)
+  successor_id  INTEGER REFERENCES countries(country_id)
 );
 
 CREATE TABLE competitions (
-  competition_id   BIGINT PRIMARY KEY,
+  competition_id   INTEGER PRIMARY KEY,
   name             TEXT NOT NULL,
   kind             TEXT NOT NULL CHECK (kind IN ('league','cup','super cup','continental','international','other')),
-  country_id       BIGINT REFERENCES countries(country_id),   -- empty for continental and international competitions
+  country_id       INTEGER REFERENCES countries(country_id),   -- empty for continental and international competitions
   tier             SMALLINT CHECK (tier BETWEEN 1 AND 12),     -- 1 = top division
   wikipedia_title  TEXT UNIQUE,
   transfermarkt_id TEXT UNIQUE
@@ -37,15 +37,16 @@ CREATE TABLE competitions (
 
 -- ---------------------------------------------------------------- stadiums
 CREATE TABLE stadiums (
-  stadium_id          BIGINT PRIMARY KEY,
+  stadium_id          INTEGER PRIMARY KEY,
   name                TEXT NOT NULL,
   full_name           TEXT,
   search_name         TEXT NOT NULL,                    -- lower case, no accents: how the game compares answers
   city                TEXT,
-  country_id          BIGINT REFERENCES countries(country_id),
+  country_id          INTEGER REFERENCES countries(country_id),
   latitude            REAL CHECK (latitude BETWEEN -90 AND 90),
   longitude           REAL CHECK (longitude BETWEEN -180 AND 180),
-  capacity            INTEGER CHECK (capacity BETWEEN 0 AND 300000),
+  capacity            INTEGER CHECK (capacity BETWEEN 0 AND 300000),       -- for football, today
+  capacity_most       INTEGER CHECK (capacity_most BETWEEN 0 AND 300000),  -- the largest figure its page gives, for any use or any year
   opened              DATE,
   opened_precision    TEXT CHECK (opened_precision IN ('day','month','year')),
   closed              DATE,
@@ -57,14 +58,14 @@ CREATE TABLE stadiums (
   architect           TEXT,
   record_attendance   INTEGER,
   record_details      TEXT,
-  wikidata_id         TEXT UNIQUE,
+  wikidata_id         TEXT,
   wikipedia_title     TEXT UNIQUE,
   languages           INTEGER NOT NULL DEFAULT 0,       -- how many Wikipedias have the page: a measure of fame for tiers
   sources             TEXT NOT NULL
 );
 
 CREATE TABLE stadium_names (
-  stadium_id  BIGINT NOT NULL REFERENCES stadiums(stadium_id),
+  stadium_id  INTEGER NOT NULL REFERENCES stadiums(stadium_id),
   name        TEXT NOT NULL,
   kind        TEXT NOT NULL CHECK (kind IN ('former','nickname','other')),
   from_year   SMALLINT,
@@ -74,28 +75,28 @@ CREATE TABLE stadium_names (
 
 -- ---------------------------------------------------------------- teams
 CREATE TABLE teams (
-  team_id            BIGINT PRIMARY KEY,
+  team_id            INTEGER PRIMARY KEY,
   name               TEXT NOT NULL,                     -- the everyday name: Arsenal, Inter Milan, Spain
   full_name          TEXT,
   short_name         TEXT,
   search_name        TEXT NOT NULL,
   team_type          TEXT NOT NULL CHECK (team_type IN ('club','national','reserve','youth','national youth','representative','college','other')),
-  parent_team_id     BIGINT REFERENCES teams(team_id),  -- Real Madrid Castilla -> Real Madrid; Spain under-21 -> Spain
-  country_id         BIGINT REFERENCES countries(country_id),
+  parent_team_id     INTEGER REFERENCES teams(team_id),  -- Real Madrid Castilla -> Real Madrid; Spain under-21 -> Spain
+  country_id         INTEGER REFERENCES countries(country_id),
   city               TEXT,
   founded            DATE,
   founded_precision  TEXT CHECK (founded_precision IN ('day','month','year')),
   dissolved          DATE,
   is_active          BOOLEAN NOT NULL DEFAULT TRUE,
-  league_id          BIGINT REFERENCES competitions(competition_id),  -- the league it plays in now
-  stadium_id         BIGINT REFERENCES stadiums(stadium_id),          -- the ground it plays at now
+  league_id          INTEGER REFERENCES competitions(competition_id),  -- the league it plays in now
+  stadium_id         INTEGER REFERENCES stadiums(stadium_id),          -- the ground it plays at now
   shirt_colour       TEXT,                              -- home kit, as #RRGGBB
   shorts_colour      TEXT,
   socks_colour       TEXT,
   owner              TEXT,
   chairman           TEXT,
   website            TEXT,
-  wikidata_id        TEXT UNIQUE,
+  wikidata_id        TEXT,
   wikipedia_title    TEXT UNIQUE,
   transfermarkt_id   INTEGER UNIQUE,
   languages          INTEGER NOT NULL DEFAULT 0,
@@ -104,7 +105,7 @@ CREATE TABLE teams (
 );
 
 CREATE TABLE team_names (
-  team_id  BIGINT NOT NULL REFERENCES teams(team_id),
+  team_id  INTEGER NOT NULL REFERENCES teams(team_id),
   name     TEXT NOT NULL,
   kind     TEXT NOT NULL CHECK (kind IN ('nickname','other')),
   PRIMARY KEY (team_id, name, kind)
@@ -112,8 +113,8 @@ CREATE TABLE team_names (
 
 -- which team played at which ground, and when
 CREATE TABLE team_stadiums (
-  team_id     BIGINT NOT NULL REFERENCES teams(team_id),
-  stadium_id  BIGINT NOT NULL REFERENCES stadiums(stadium_id),
+  team_id     INTEGER NOT NULL REFERENCES teams(team_id),
+  stadium_id  INTEGER NOT NULL REFERENCES stadiums(stadium_id),
   from_year   SMALLINT,
   to_year     SMALLINT,
   is_current  BOOLEAN NOT NULL DEFAULT FALSE,
@@ -124,10 +125,10 @@ CREATE TABLE team_stadiums (
 
 -- which league each team played in, season by season
 CREATE TABLE team_seasons (
-  team_id          BIGINT NOT NULL REFERENCES teams(team_id),
+  team_id          INTEGER NOT NULL REFERENCES teams(team_id),
   season           TEXT NOT NULL,                       -- '2005–06', or '2005' where the league follows the calendar year
   start_year       SMALLINT NOT NULL,
-  league_id        BIGINT REFERENCES competitions(competition_id),
+  league_id        INTEGER REFERENCES competitions(competition_id),
   league_position  SMALLINT,                            -- final place, when the club's season page gives it
   sources          TEXT NOT NULL,
   PRIMARY KEY (team_id, season)
@@ -135,7 +136,7 @@ CREATE TABLE team_seasons (
 
 -- ---------------------------------------------------------------- players
 CREATE TABLE players (
-  player_id          BIGINT PRIMARY KEY,
+  player_id          INTEGER PRIMARY KEY,
   first_name         TEXT,                              -- empty for one-word names such as Ronaldinho
   last_name          TEXT NOT NULL,
   known_as           TEXT NOT NULL,                     -- the name shown as an answer
@@ -145,8 +146,8 @@ CREATE TABLE players (
   dob_precision      TEXT CHECK (dob_precision IN ('day','month','year')),
   date_of_death      DATE,
   birth_place        TEXT,
-  birth_country_id   BIGINT REFERENCES countries(country_id),
-  nationality_id     BIGINT REFERENCES countries(country_id),   -- the country he played for, otherwise his citizenship
+  birth_country_id   INTEGER REFERENCES countries(country_id),
+  nationality_id     INTEGER REFERENCES countries(country_id),   -- the country he played for, otherwise his citizenship
   position           TEXT CHECK (position IN ('Goalkeeper','Defender','Midfielder','Forward')),
   position_detail    TEXT,                              -- as described: 'Left winger, second striker'
   foot               TEXT CHECK (foot IN ('left','right','both')),
@@ -154,12 +155,12 @@ CREATE TABLE players (
   career_start       SMALLINT,                          -- first and last year of his senior career
   career_end         SMALLINT,                          -- empty while he is still playing
   is_active          BOOLEAN NOT NULL DEFAULT FALSE,
-  current_team_id    BIGINT REFERENCES teams(team_id),
+  current_team_id    INTEGER REFERENCES teams(team_id),
   current_number     SMALLINT,
-  national_team_id   BIGINT REFERENCES teams(team_id),  -- the senior national team he won most caps for
+  national_team_id   INTEGER REFERENCES teams(team_id),  -- the senior national team he won most caps for
   caps               SMALLINT,                          -- caps and goals for that team
   international_goals SMALLINT,
-  wikidata_id        TEXT UNIQUE,
+  wikidata_id        TEXT,                              -- Q + player_id
   wikipedia_title    TEXT UNIQUE,
   transfermarkt_id   INTEGER UNIQUE,
   languages          INTEGER NOT NULL DEFAULT 0,
@@ -171,20 +172,20 @@ CREATE TABLE players (
 
 -- other names an answer can be typed as
 CREATE TABLE player_names (
-  player_id  BIGINT NOT NULL REFERENCES players(player_id),
+  player_id  INTEGER NOT NULL REFERENCES players(player_id),
   name       TEXT NOT NULL,
-  PRIMARY KEY (player_id, name)
+  PRIMARY KEY (name, player_id)
 );
 
 CREATE TABLE player_nationalities (
-  player_id   BIGINT NOT NULL REFERENCES players(player_id),
-  country_id  BIGINT NOT NULL REFERENCES countries(country_id),
+  player_id   INTEGER NOT NULL REFERENCES players(player_id),
+  country_id  INTEGER NOT NULL REFERENCES countries(country_id),
   sources     TEXT NOT NULL,
   PRIMARY KEY (player_id, country_id)
 );
 
 CREATE TABLE player_positions (
-  player_id  BIGINT NOT NULL REFERENCES players(player_id),
+  player_id  INTEGER NOT NULL REFERENCES players(player_id),
   position   TEXT NOT NULL CHECK (position IN ('Goalkeeper','Defender','Midfielder','Forward')),
   rank       SMALLINT NOT NULL,                         -- 1 = main position; a winger is a forward first and a midfielder last
   sources    TEXT NOT NULL,                             -- which sources say so
@@ -193,9 +194,9 @@ CREATE TABLE player_positions (
 
 -- his career in order: one row per spell. Two spells at one club are two rows, and a loan is a row of its own.
 CREATE TABLE player_spells (
-  player_id   BIGINT NOT NULL REFERENCES players(player_id),
+  player_id   INTEGER NOT NULL REFERENCES players(player_id),
   spell_no    SMALLINT NOT NULL,                        -- order in his career; national teams come after clubs
-  team_id     BIGINT NOT NULL REFERENCES teams(team_id),
+  team_id     INTEGER NOT NULL REFERENCES teams(team_id),
   start_year  SMALLINT,
   end_year    SMALLINT,                                 -- empty when the spell is still going or the end isn't known
   start_date  DATE,                                     -- exact dates where a source has them
@@ -212,8 +213,8 @@ CREATE TABLE player_spells (
 
 -- THE table for "who played for …": one row per player and team, all his spells there added up
 CREATE TABLE player_teams (
-  player_id           BIGINT NOT NULL REFERENCES players(player_id),
-  team_id             BIGINT NOT NULL REFERENCES teams(team_id),
+  player_id           INTEGER NOT NULL REFERENCES players(player_id),
+  team_id             INTEGER NOT NULL REFERENCES teams(team_id),
   first_year          SMALLINT,
   last_year           SMALLINT,                         -- empty while he is still there
   is_current          BOOLEAN NOT NULL DEFAULT FALSE,
@@ -236,11 +237,11 @@ CREATE TABLE player_teams (
 
 -- season by season, where a full table exists
 CREATE TABLE player_seasons (
-  player_id           BIGINT NOT NULL REFERENCES players(player_id),
-  team_id             BIGINT NOT NULL REFERENCES teams(team_id),
+  player_id           INTEGER NOT NULL REFERENCES players(player_id),
+  team_id             INTEGER NOT NULL REFERENCES teams(team_id),
   season              TEXT NOT NULL,                    -- '2005–06', or '2005' for calendar-year leagues and national teams
   start_year          SMALLINT NOT NULL,
-  league_id           BIGINT REFERENCES competitions(competition_id),
+  league_id           INTEGER REFERENCES competitions(competition_id),
   league_appearances  SMALLINT,
   league_goals        SMALLINT,
   all_appearances     SMALLINT,
@@ -253,8 +254,8 @@ CREATE TABLE player_seasons (
 
 -- THE table for "who played in the Premier League / Serie A …": one row per player and league
 CREATE TABLE player_leagues (
-  player_id     BIGINT NOT NULL REFERENCES players(player_id),
-  league_id     BIGINT NOT NULL REFERENCES competitions(competition_id),
+  player_id     INTEGER NOT NULL REFERENCES players(player_id),
+  league_id     INTEGER NOT NULL REFERENCES competitions(competition_id),
   first_season  SMALLINT NOT NULL,                      -- start year of the first and last season he was at a club in this league
   last_season   SMALLINT NOT NULL,
   appearances   SMALLINT,                               -- matches that a season table or match record shows (can be fewer than he really played)
@@ -263,8 +264,8 @@ CREATE TABLE player_leagues (
 );
 
 CREATE TABLE player_shirt_numbers (
-  player_id   BIGINT NOT NULL REFERENCES players(player_id),
-  team_id     BIGINT NOT NULL REFERENCES teams(team_id),
+  player_id   INTEGER NOT NULL REFERENCES players(player_id),
+  team_id     INTEGER NOT NULL REFERENCES teams(team_id),
   season      TEXT NOT NULL,                            -- '2005–06', or the tournament: '2010 FIFA World Cup'
   number      SMALLINT NOT NULL CHECK (number BETWEEN 0 AND 999),
   start_year  SMALLINT NOT NULL,
@@ -274,9 +275,9 @@ CREATE TABLE player_shirt_numbers (
 
 -- youth football is kept apart, so that "played for" never picks up an academy player by mistake
 CREATE TABLE player_youth_spells (
-  player_id   BIGINT NOT NULL REFERENCES players(player_id),
+  player_id   INTEGER NOT NULL REFERENCES players(player_id),
   spell_no    SMALLINT NOT NULL,
-  team_id     BIGINT REFERENCES teams(team_id),         -- empty when the youth side has no page of its own
+  team_id     INTEGER REFERENCES teams(team_id),         -- empty when the youth side has no page of its own
   team_name   TEXT NOT NULL,
   start_year  SMALLINT,
   end_year    SMALLINT,
@@ -286,20 +287,20 @@ CREATE TABLE player_youth_spells (
 
 -- squads named for World Cups, continental championships and other tournaments
 CREATE TABLE tournament_squads (
-  player_id   BIGINT NOT NULL REFERENCES players(player_id),
-  team_id     BIGINT NOT NULL REFERENCES teams(team_id),
+  player_id   INTEGER NOT NULL REFERENCES players(player_id),
+  team_id     INTEGER NOT NULL REFERENCES teams(team_id),
   tournament  TEXT NOT NULL,                            -- '2010 FIFA World Cup'
   year        SMALLINT NOT NULL,
   number      SMALLINT,
-  club_id     BIGINT REFERENCES teams(team_id),         -- his club at the time
+  club_id     INTEGER REFERENCES teams(team_id),         -- his club at the time
   caps_before SMALLINT,
   PRIMARY KEY (player_id, team_id, tournament)
 );
 
 -- ---------------------------------------------------------------- managers
 CREATE TABLE managers (
-  manager_id        BIGINT PRIMARY KEY,
-  player_id         BIGINT UNIQUE REFERENCES players(player_id),   -- filled when he was also a player
+  manager_id        INTEGER PRIMARY KEY,
+  player_id         INTEGER UNIQUE REFERENCES players(player_id),   -- filled when he was also a player
   first_name        TEXT,
   last_name         TEXT NOT NULL,
   known_as          TEXT NOT NULL,
@@ -309,13 +310,13 @@ CREATE TABLE managers (
   dob_precision     TEXT CHECK (dob_precision IN ('day','month','year')),
   date_of_death     DATE,
   birth_place       TEXT,
-  birth_country_id  BIGINT REFERENCES countries(country_id),
-  nationality_id    BIGINT REFERENCES countries(country_id),
+  birth_country_id  INTEGER REFERENCES countries(country_id),
+  nationality_id    INTEGER REFERENCES countries(country_id),
   career_start      SMALLINT,                           -- first and last year as a head coach
   career_end        SMALLINT,
   is_active         BOOLEAN NOT NULL DEFAULT FALSE,     -- in charge of a team now
-  current_team_id   BIGINT REFERENCES teams(team_id),
-  wikidata_id       TEXT UNIQUE,
+  current_team_id   INTEGER REFERENCES teams(team_id),
+  wikidata_id       TEXT,
   wikipedia_title   TEXT UNIQUE,
   transfermarkt_id  INTEGER UNIQUE,
   languages         INTEGER NOT NULL DEFAULT 0,
@@ -325,9 +326,9 @@ CREATE TABLE managers (
 
 -- head coaches only. Assistants, youth coaches and directors are in staff_spells.
 CREATE TABLE manager_spells (
-  manager_id      BIGINT NOT NULL REFERENCES managers(manager_id),
+  manager_id      INTEGER NOT NULL REFERENCES managers(manager_id),
   spell_no        SMALLINT NOT NULL,
-  team_id         BIGINT NOT NULL REFERENCES teams(team_id),
+  team_id         INTEGER NOT NULL REFERENCES teams(team_id),
   start_date      DATE,
   start_precision TEXT CHECK (start_precision IN ('day','month','year')),
   end_date        DATE,
@@ -345,9 +346,9 @@ CREATE TABLE manager_spells (
 );
 
 CREATE TABLE staff_spells (
-  manager_id  BIGINT NOT NULL REFERENCES managers(manager_id),
+  manager_id  INTEGER NOT NULL REFERENCES managers(manager_id),
   spell_no    SMALLINT NOT NULL,
-  team_id     BIGINT REFERENCES teams(team_id),
+  team_id     INTEGER REFERENCES teams(team_id),
   team_name   TEXT NOT NULL,
   role        TEXT NOT NULL,                            -- assistant, youth, goalkeeping coach, executive …
   start_year  SMALLINT,
@@ -361,8 +362,8 @@ CREATE TABLE staff_spells (
 CREATE TABLE data_issues (
   issue_id    INTEGER PRIMARY KEY,
   table_name  TEXT NOT NULL,
-  row_id      BIGINT NOT NULL,                          -- player_id, manager_id, team_id or stadium_id
-  team_id     BIGINT,
+  row_id      INTEGER NOT NULL,                         -- player_id, manager_id, team_id or stadium_id
+  team_id     INTEGER,
   field       TEXT NOT NULL,
   used        TEXT,                                     -- what the database says
   rejected    TEXT,                                     -- what another source says
@@ -397,7 +398,7 @@ CREATE INDEX ix_team_seasons_league   ON team_seasons (league_id, start_year);
 CREATE INDEX ix_shirt_numbers_team    ON player_shirt_numbers (team_id, number);
 CREATE INDEX ix_players_search        ON players (search_name);
 CREATE INDEX ix_players_nationality   ON players (nationality_id, position);
-CREATE INDEX ix_player_names_name     ON player_names (name);
+CREATE INDEX ix_player_names_player   ON player_names (player_id);
 CREATE INDEX ix_nationalities_country ON player_nationalities (country_id);
 CREATE INDEX ix_manager_spells_team   ON manager_spells (team_id);
 CREATE INDEX ix_managers_search       ON managers (search_name);

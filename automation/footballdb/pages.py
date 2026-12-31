@@ -340,18 +340,31 @@ def read_venue(page):
         seats = (m.group(1) or m.group(2)) if m else ""
     return {"page_id": page["id"], "title": page["t"], "rev": page["rev"], "ts": page["ts"], "name": (plain(d.get("name", "") or d.get("stadiumname", ""), keep_lines=True).split("\n")[0] or base_title(page["t"])),
             "full_name": plain(d.get("fullname", ""))[:160] or None, "nicknames": split_names(d.get("nickname", "")), "former": former[:12], "location": plain(_first(d, "location", "address"))[:200] or None,
-            "location_links": [t for t, _ in links(_first(d, "location"))][:4], "coords": coordinates(c.group(1)) if c else None, "capacity": venue_capacity(seats), "capacity_text": seats.replace("\n", "; ")[:200] or None,
+            "location_links": [t for t, _ in links(_first(d, "location"))][:4], "coords": coordinates(c.group(1)) if c else None, "capacity": venue_capacity(seats), "capacity_most": max(_seats(seats), default=None), "capacity_text": seats.replace("\n", "; ")[:200] or None,
             "opened": opened, "opened_precision": o_prec, "closed": closed, "closed_precision": c_prec, "demolished": demolished, "surface": plain(d.get("surface", ""))[:120] or None,
             "owner": plain(d.get("owner", ""))[:120] or None, "architect": plain(d.get("architect", ""))[:160] or None, "record_attendance": venue_capacity(re.sub(r"\([^()]*\)", "", plain(d.get("recordattendance", ""), keep_lines=True))),
             "record_attendance_text": plain(d.get("recordattendance", ""))[:200] or None, "tenants": tenants[:25], "cats": cats, "lead": plain(x[boxes[0][3]:boxes[0][3] + 1500])[:400]}
 
 
+def _seats(line):
+    n = [int(re.sub(r"\D", "", m)) for m in re.findall(r"(?<![\d.])\d{1,3}(?:[, ]\d{3})+|(?<![\d.])\d{3,6}\b", line)]
+    return [v for v in n if 100 <= v <= 250000 and not 1850 <= v <= 2035]
+
+
 def venue_capacity(text):
-    """The football capacity when several are listed, otherwise the first believable number."""
-    best = None
+    """The football capacity when several are listed, the newest when they come with years, otherwise the first believable number."""
+    best, dated, plain_first = None, [], None
     for ln in text.split("\n"):
-        n = [int(re.sub(r"\D", "", m)) for m in re.findall(r"(?<![\d.])\d{1,3}(?:[, ]\d{3})+|(?<![\d.])\d{3,6}\b", ln)]
-        n = [v for v in n if 100 <= v <= 250000 and not 1850 <= v <= 2035]
+        n = _seats(ln)
+        y = re.search(r"\(\s*(\d{4})(?:\s*[–-]\s*(\d{4}|present|now)?)?[^()]*\)", ln)
+        if n and y:
+            dated.append((9999 if re.search(r"(?i)present|now", y.group()) or re.search(r"[–-]\s*\)", y.group()) else int(y.group(2) or y.group(1)), n[0]))
+        if n and plain_first is None:
+            plain_first = not y                       # today's figure on top, its history below
+    if len(dated) > 1 and not plain_first:
+        return max(dated, key=lambda d: d[0])[1]
+    for ln in text.split("\n"):
+        n = _seats(ln)
         if not n:
             continue
         if re.search(r"football|soccer", ln, re.I) and not re.search(r"american|college|gridiron|\bnfl\b", ln, re.I):

@@ -65,3 +65,15 @@ def test_corrections(make, tmp_path):
 
 def test_no_file_means_no_corrections(make):
     assert adjust.corrections(make("n.db"), None) == []
+
+
+def test_short_ids():
+    from titles import NO_WIKIDATA, ONLY_A_NAME, ONLY_TRANSFERMARKT, ShortIds, name_id
+    a, b = name_id("Anytown Rovers"), name_id("Othertown United")
+    clash = a + ShortIds.SPAN if a + ShortIds.SPAN < ONLY_A_NAME + 9_000_000_000 else a - ShortIds.SPAN       # lands on the same short number
+    s = ShortIds([a, b, clash])
+    assert s(615) == 615 and s(None) is None
+    assert s(NO_WIKIDATA + 84723) == 1_000_084_723 and s(ONLY_TRANSFERMARKT + 28003) == 1_200_028_003
+    got = {s(a), s(b), s(clash)}
+    assert len(got) == 3 and all(1_500_000_000 <= x < 2 ** 31 for x in got)
+    assert ShortIds([clash, b, a])(a) == s(a)             # the order they come in makes no difference

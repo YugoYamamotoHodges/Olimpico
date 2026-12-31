@@ -42,7 +42,7 @@ CHECKS = [
     ("a well-known player with no club, no position or no birth date", """
         SELECT known_as || ' (' || languages || ' languages)' FROM players p WHERE languages >= 25 AND (position IS NULL OR date_of_birth IS NULL OR NOT EXISTS (SELECT 1 FROM player_teams x WHERE x.player_id = p.player_id)) ORDER BY languages DESC"""),
     ("a club known only by its name with 25 players or more (is it really a club?)", """
-        SELECT t.name || ': ' || count(*) FROM teams t JOIN player_teams pt USING (team_id) WHERE t.team_id >= 30000000000 AND t.team_type = 'club' GROUP BY t.team_id HAVING count(*) >= 25 ORDER BY count(*) DESC"""),
+        SELECT t.name || ': ' || count(*) FROM teams t JOIN player_teams pt USING (team_id) WHERE t.team_id >= 1500000000 AND t.team_type = 'club' GROUP BY t.team_id HAVING count(*) >= 25 ORDER BY count(*) DESC"""),
     ("a stadium that opens after it closes, or holds more than 150,000", "SELECT name || ' ' || coalesce(opened, '') || '–' || coalesce(closed, '') || ', ' || coalesce(capacity, '') FROM stadiums WHERE closed < opened OR capacity > 150000"),
 ]
 
