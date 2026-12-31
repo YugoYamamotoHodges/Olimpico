@@ -306,10 +306,24 @@ def _iso(y, m=None, d=None):
     return f"{y:04d}-01-01", "year"
 
 
+DATE_BOX = r"(?:birth|death|b-da|bda|dob|dda|start|end|d-da|foundation|founded|date)"
+
+
+def dates(text):
+    """Every date in a field, in the order it is written: '1921 (as NK Pomorac); November 2014 (as NK Pomorac 1921)' -> [('1921-01-01', 'year'), ('2014-11-01', 'month')]."""
+    t, parts, last = strip_noise(text or ""), [], 0
+    split = lambda s: re.split(r"[\n;()]|,(?!\s*\d{4}\b)|\band\b|\bas\b", plain(s, keep_lines=True))
+    for _, _, a, b in find_templates(t, DATE_BOX):
+        parts += [*split(t[last:a]), t[a:b]]
+        last = b
+    found = [date(p) for p in parts + split(t[last:])]
+    return list(dict.fromkeys(r for r in found if r[0] and 1840 <= int(r[0][:4]) <= 2030))
+
+
 def date(text, which=0):
     """(ISO date, 'day'|'month'|'year') or (None, None). which=1 reads the second date of {{death date and age|…}} (the birth)."""
     t = strip_noise(text or "")
-    for name, d, _, _ in find_templates(t, r"(?:birth|death|b-da|bda|dob|dda|start|end|d-da|foundation|founded|date)"):
+    for name, d, _, _ in find_templates(t, DATE_BOX):
         n = name.lower()
         pos = [plain(d[str(i)]) for i in range(1, 9) if str(i) in d]
         nums = [p for p in pos if re.fullmatch(r"\d{1,4}", p)]

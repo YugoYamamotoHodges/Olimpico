@@ -72,6 +72,19 @@ def load_wikidata_people(con, ids):
     return out
 
 
+def both(a, b):
+    """Two Wikidata entries for one person, read as one."""
+    if not a or not b:
+        return a or b
+    for p, values in b["f"].items():
+        if not a["f"].get(p):
+            a["f"][p] = values
+    for part in ("P54", "P6087"):
+        known = {r[0] for r in a[part]}
+        a[part] += [r for r in b[part] if r[0] not in known]
+    return a
+
+
 def one(wd, prop):
     v = wd["f"].get(prop) if wd else None
     return v[0] if v else None
@@ -183,6 +196,9 @@ class Builder:
             i = ctx.titles.id_of(title)
             page.add(i)
             self.names[i].add(fold(base_title(title)))
+            if title in ctx.born:
+                self.born_on[ctx.born[title]].add(i)
+        ctx.born = None
         claims = defaultdict(dict)
         for i, v in self.wcon.execute("SELECT id, value FROM facts WHERE prop = 'P2446'"):
             if v.isdigit():
@@ -193,6 +209,7 @@ class Builder:
         for i, v in self.wcon.execute("SELECT id, value FROM facts WHERE prop = 'P569'"):
             births.setdefault(i, set()).add(v[:10])
         self.tm_of, self.of_tm, refused = {}, {}, 0
+        self.tm_more = defaultdict(list)               # person -> further Transfermarkt numbers that are also him
         for t, cand in claims.items():
             tp = self.tm_players.get(t)
             good = []
@@ -210,6 +227,9 @@ class Builder:
                 if q not in self.tm_of or tp:
                     self.tm_of[q], self.of_tm[t] = t, q
         by_name = 0
+        for t, q in self.of_tm.items():
+            if t in self.tm_players and self.tm_players[t]["name"]:
+                self.names[q].add(fold(self.tm_players[t]["name"]))
         self.double = {}                               # a second Wikidata entry for somebody who has a page -> the entry with the page
         for ids in self.born_on.values():
             mains = [i for i in ids if i in page]
@@ -218,6 +238,9 @@ class Builder:
                     same = [m for m in mains if self.names[i] & self.names[m]]
                     if len(same) == 1:
                         self.double[i] = same[0]
+        self.twins = defaultdict(list)
+        for i, main in self.double.items():
+            self.twins[main].append(i)
         for t, tp in self.tm_players.items():
             q = self.of_tm.get(t)
             if q in self.double and self.double[q] not in self.tm_of:
@@ -228,6 +251,11 @@ class Builder:
                 if not same and len(me.split()) >= 2:      # "Marcos Acuña" and "Marcos Javier Acuña"
                     same = [i for i in pool if any(len(x.split()) >= 2 and (set(x.split()) <= set(me.split()) or set(me.split()) <= set(x.split())) for x in self.names[i])]
                 q2 = same[0] if len(same) == 1 else None
+                if not same:                           # Transfermarkt itself lists some people twice: same full name, same birth date
+                    twice = [i for i in self.born_on.get(tp["dob"], ()) if i in self.tm_of and i not in self.double and me in self.names[i]]
+                    if len(twice) == 1:
+                        self.of_tm[t] = twice[0]
+                        self.tm_more[twice[0]].append(t)
             else:
                 continue
             if q2:
@@ -280,10 +308,13 @@ class Builder:
         log(f"managers recognised in match reports: {len(ctx.tm_managers):,}")
 
     # ---------------------------------------------------------------- people
-    def tm_rows(self, t):
-        return {"player": self.tm_players.get(t), "seasons": [dict(r) for r in self.tm.execute("SELECT * FROM seasons WHERE player_id = ?", (t,))],
-                "squads": [dict(r) for r in self.tm.execute("SELECT * FROM squads WHERE player_id = ?", (t,))],
-                "moves": [dict(r) for r in self.tm.execute("SELECT date, from_club_id, to_club_id FROM transfers WHERE player_id = ? AND date IS NOT NULL ORDER BY date", (t,))]}
+    def tm_rows(self, t, more=()):
+        out = {"player": self.tm_players.get(t), "seasons": [], "squads": [], "moves": []}
+        for x in (t, *more):
+            for part, query in (("seasons", "SELECT * FROM seasons WHERE player_id = ?"), ("squads", "SELECT * FROM squads WHERE player_id = ?"),
+                                ("moves", "SELECT date, from_club_id, to_club_id FROM transfers WHERE player_id = ? AND date IS NOT NULL ORDER BY date")):
+                out[part] += [dict(r) for r in self.tm.execute(query, (x,))]
+        return out
 
     def is_woman(self, p, wd):
         g = one(wd, "P21")
@@ -337,6 +368,11 @@ class Builder:
             for batch in chunks(read_file(job), 1500):
                 ids = {p["title"]: ctx.titles.id_of(p["title"]) for p in batch}
                 wdp = load_wikidata_people(self.wcon, [i for i in ids.values() if i < NO_WIKIDATA])
+                twins = [i for i in ids.values() if i in self.twins]
+                more = load_wikidata_people(self.wcon, [x for i in twins for x in self.twins[i]]) if twins else {}
+                for i in twins:
+                    for x in self.twins[i]:
+                        wdp[i] = both(wdp.get(i), more.get(x))
                 for p in batch:
                     self.person(ids[p["title"]], p, wdp.get(ids[p["title"]]), n)
         elif kind == "wikidata":
@@ -356,16 +392,17 @@ class Builder:
             n["women, left out"] += 1
             return
         t = tm_id or self.tm_of.get(pid)
-        tm = self.tm_rows(t) if t in self.tm_players else None
+        tm = self.tm_rows(t, self.tm_more.get(pid, ())) if t in self.tm_players else None
         tp = tm["player"] if tm else None
         nations = self.nation_from_cats(p["cats"]) if p else []
         nations += [c for c in (int(x[1:]) for x in (wd["f"].get("P27", []) if wd else []) if x[1:].isdigit()) if c in ctx.countries.row]
         around = ctx.surroundings(p, wd, tm, nations)
         ev, order, youth = career(p, pid, wd, tm, ctx, issues, around)
         born = next((int(d[:4]) for d in ((p or {}).get("dob"), wd_date(wd, "P569")[0], tp["dob"] if tp else None) if d), None)
-        rows = judge(pid, p, ev, ctx, issues, tm, born)
-        heads, staff = managing(p, pid, p["title"] if p else None, wd, ctx, issues, around)
         cats = " | ".join(p["cats"]) if p else ""
+        footballer = bool(tp or order or _FOOTBALLER.search(cats) or wd and (wd["f"].get("P413") or "Q937857" in wd["f"].get("P106", ())))
+        rows = judge(pid, p, ev, ctx, issues, tm, born, footballer)
+        heads, staff = managing(p, pid, p["title"] if p else None, wd, ctx, issues, around)
         is_player = bool(rows or order or tp) or bool(p and (youth and _FOOTBALLER.search(cats) or _FOOTBALLER.search(cats) and not heads))
         if p and p.get("no_box") and not rows and not order and not tp:      # a writer or a singer who once kept goal: no club is known
             is_player = False
@@ -874,6 +911,7 @@ class Places:
                 tenancies[tid].append((k["open"], sid))
         for tid, found in tenancies.items():
             link[(tid, max(found)[1])]["now"] = True
+        self.only_ground(link, venues, training, name_of, settled | tenancies.keys())
         in_use = {sid for (_, sid), k in link.items() if k["now"] or k["open"] is not None}
         used = {sid for _, sid in link}
         football = re.compile(r"(?i)(?<!american )(?<!college )football (?:venues|stadiums|grounds)|soccer venues|FIFA World Cup|UEFA Euro|Premier League|La Liga|Serie A venues|Bundesliga|Ligue 1|olympic football venues|association football")
@@ -943,6 +981,34 @@ class Places:
             src = "".join(x for x in "WVLDT" if x in k["src"])
             self.out["team_stadiums"].append((tid, sid, a, z, int(now), src.replace("V", "W") if "W" not in src else src.replace("V", ""), len(k["src"])))
 
+    def only_ground(self, link, venues, training, name_of, settled):
+        """The ground of an open club whose page names none that we know: the one written there without a link, else the only one still open among those the other sources give, else the one it used last."""
+        ctx, place, of = self.ctx, {}, defaultdict(list)
+        is_open = lambda sid: not venues[sid]["closed"] and not venues[sid]["demolished"]
+
+        def land(sid):
+            if sid not in place:
+                place[sid] = country_from_cats(venues[sid]["cats"], ctx.countries) or ctx.countries.find(venues[sid]["location"])
+            return place[sid]
+        for (tid, sid), k in link.items():
+            if sid not in training and is_open(sid) and (k["to"] is None or k["to"] >= NOW - 1):
+                of[tid].append(sid)
+        for tid, t in ctx.teams.items():
+            if tid in settled or t["kind"] != "club" or not t["page"] or t["page"].get("dissolved") or t["page"].get("defunct"):
+                continue
+            text = re.split(r"[,(;\n]|\s[-–]\s", t["page"].get("ground_text") or "")[0]
+            named = [s for s in name_of.get(fold(text), ()) if s not in training and is_open(s) and land(s) == t["country"]] if fold(text) else []
+            pick = named[0] if len(named) == 1 else None
+            if pick:
+                link[(tid, pick)]["src"].add("W")
+            elif len(of[tid]) == 1:
+                pick = of[tid][0]
+            elif of[tid]:
+                year, last = max((max(link[(tid, s)]["years"], default=0), s) for s in of[tid])
+                pick = last if year >= NOW - 3 else None
+            if pick:
+                link[(tid, pick)]["now"] = True
+
     def teams(self, needed):
         """Rows for every team that has a page, plus every small team somebody played for."""
         ctx, wd = self.ctx, self.ctx.wd
@@ -950,7 +1016,10 @@ class Places:
         tm_of = {}
         for c, t in ctx.tm_team.items():
             tm_of.setdefault(t, c)
-        rows = {}
+        rows, began = {}, defaultdict(list)
+        for r in self.out["player_spells"]:
+            if r[3]:
+                began[r[2]].append(r[3])
         for tid, t in ctx.teams.items():
             if t["kind"] is None or (not t["page"] and tid not in needed):
                 continue
@@ -959,13 +1028,25 @@ class Places:
             g = p.get("dissolved") or iso_date(wd.one(tid, "P576"))[0]
             if f and g and g < f:
                 g = None
+            # players tell when a date belongs to one of a club's lives only: Red Bull Bragantino "founded in 2020", Port Vale "closed in 1907"
+            years = sorted(began[tid])
+            if t["kind"] == "club" and len(years) >= 3:
+                early, late = years[2], years[-3]
+                if f and early < int(f[:4]) - 1:
+                    older = max([d for d in (*p.get("founded_all", ()), iso_date(wd.one(tid, "P571"))[0]) if d and int(d[:4]) <= early + 1], default=None)
+                    self.b.issues.add("teams", tid, None, "founded", older or f, f if older else f"players from {years[0]} on", "D" if older else "W", "W", 1)
+                    f, fp = (older, "year" if older.endswith("-01-01") else "day") if older else (f, fp)
+                if g and late > int(g[:4]) + 1:
+                    self.b.issues.add("teams", tid, None, "dissolved", None, g, "W", "W" if p.get("dissolved") else "D", 1)
+                    g = None
+            gone = bool(g) or bool(p.get("defunct")) and (not years or years[-1] < NOW - 2)
             league = ctx.titles.id_of(p["league"][0]) if p.get("league") and p["league"][0] else None
             if league not in comp:
                 league = self.updater_league(p, tid)
             name = display_name(ctx, t) or t["title"] or str(tid)
             city = next((wd.label(c) for prop in ("P159", "P131") for c in wd.items(tid, prop) if wd.label(c)), None)
             rows[tid] = {"team_id": tid, "name": name[:120], "full_name": p.get("full_name"), "short_name": p.get("short_name"), "search_name": norm(name), "team_type": t["kind"], "parent_team_id": None, "country_id": t["country"], "city": city,
-                         "founded": f, "founded_precision": fp if f else None, "dissolved": g, "is_active": int(not g), "league_id": league, "stadium_id": self.main_ground.get(tid), "shirt_colour": p.get("home_shirt"), "shorts_colour": p.get("home_shorts"), "socks_colour": p.get("home_socks"),
+                         "founded": f, "founded_precision": fp if f else None, "dissolved": g, "is_active": int(not gone), "league_id": league, "stadium_id": self.main_ground.get(tid), "shirt_colour": p.get("home_shirt"), "shorts_colour": p.get("home_shorts"), "socks_colour": p.get("home_socks"),
                          "owner": p.get("owner"), "chairman": p.get("chairman"), "website": p.get("website"), "wikidata_id": f"Q{tid}" if tid < NO_WIKIDATA else None, "wikipedia_title": t["title"], "transfermarkt_id": tm_of.get(tid), "languages": to_int(wd.one(tid, "sitelinks")) or (1 if p else 0),
                          "sources": ("W" if p else "") + ("D" if tid in wd.f else "") + ("T" if tid in tm_of else "") or "W"}
         for tid, r in rows.items():

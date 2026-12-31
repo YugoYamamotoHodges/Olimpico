@@ -388,11 +388,11 @@ CREATE TABLE build_info (
 );
 
 -- ---------------------------------------------------------------- indexes: every question starts from a team, a country or a name
-CREATE INDEX ix_player_teams_team     ON player_teams (team_id, player_id);
+CREATE INDEX ix_player_teams_team     ON player_teams (team_id);
 CREATE INDEX ix_player_spells_team    ON player_spells (team_id);
 CREATE INDEX ix_player_seasons_team   ON player_seasons (team_id, start_year);
 CREATE INDEX ix_player_seasons_league ON player_seasons (league_id, start_year);
-CREATE INDEX ix_player_leagues_league ON player_leagues (league_id, player_id);
+CREATE INDEX ix_player_leagues_league ON player_leagues (league_id);
 CREATE INDEX ix_team_seasons_league   ON team_seasons (league_id, start_year);
 CREATE INDEX ix_shirt_numbers_team    ON player_shirt_numbers (team_id, number);
 CREATE INDEX ix_players_search        ON players (search_name);

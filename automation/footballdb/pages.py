@@ -7,7 +7,7 @@ import re
 
 from names import fold as norm
 from templates import CLUB_BOX, NATIONAL_BOX, PERSON_BOX, VENUE_BOX
-from wikitext import (LINK, categories, date, find_templates, height_cm, integer, links, plain, spans, strip_noise, title_of, years)
+from wikitext import (LINK, categories, date, dates, find_templates, height_cm, integer, links, plain, spans, strip_noise, title_of, years)
 
 # ---------- people ----------
 _LOAN = re.compile(r"\bloans?\b|\bcedido\b|\bon-?loan\b|\bdual[- ]?regist", re.I)
@@ -244,11 +244,9 @@ def without_box(x, cats, wanted):
     return [("", {k: v for k, v in other[0][1].items() if k in ("name", "location", "capacity", "seatingcapacity", "opened", "closed", "surface", "owner", "founded")}, other[0][2], other[0][3])] if other else [("", {}, 0, 0)]
 
 
-def _year_from(cats, words):
-    for c in cats:
-        if m := re.search(words, c, re.I):
-            return m.group(1) + "-01-01", "year"
-    return None, None
+def _year_from(cats, words, pick=min):
+    years = [m.group(1) for c in cats if (m := re.search(words, c, re.I))]
+    return (pick(years) + "-01-01", "year") if years else (None, None)
 
 
 def read_club(page):
@@ -258,18 +256,19 @@ def read_club(page):
     if not boxes:
         return None
     d = boxes[0][1]
-    founded, f_prec = date(_first(d, "founded", "established"))
-    gone, g_prec = date(_first(d, "dissolved", "defunct"))
-    if not founded:
-        founded, f_prec = _year_from(cats, r"clubs established in (\d{4})")
-    if not gone:
-        gone, g_prec = _year_from(cats, r"clubs disestablished in (\d{4})")
+    born, died = dates(_first(d, "founded", "established")), dates(_first(d, "dissolved", "defunct"))
+    founded, f_prec = born[0] if born else _year_from(cats, r"clubs established in (\d{4})")
+    defunct = any(re.match(r"(?i)defunct|former .*(?:football|soccer) clubs", c) for c in cats)
+    gone, g_prec = max(died) if died else _year_from(cats, r"clubs disestablished in (\d{4})", max) if defunct else (None, None)
+    if gone and any(b[0] > gone for b in born):       # closed, then founded again
+        gone = g_prec = None
+    all_starts = sorted({b[0] for b in born} | {y for y in [_year_from(cats, r"clubs established in (\d{4})")[0]] if y})
     ground = _first(d, "ground", "stadium")
     mgr = _first(d, "manager", "coach", "headcoach", "mgr")
     names = [s for s in plain(d.get("clubname", "") or d.get("name", ""), keep_lines=True).split("\n") if s]
     return {"page_id": page["id"], "title": page["t"], "rev": page["rev"], "ts": page["ts"], "name": names[0] if names else base_title(page["t"]),
             "full_name": plain(d.get("fullname", "")) or None, "short_name": plain(d.get("shortname", "")) or None, "nicknames": split_names(d.get("nickname", "")),
-            "founded": founded, "founded_precision": f_prec, "dissolved": gone, "dissolved_precision": g_prec,
+            "founded": founded, "founded_precision": f_prec, "founded_all": all_starts, "dissolved": gone, "dissolved_precision": g_prec, "defunct": defunct,
             "grounds": links(ground)[:4], "ground_text": plain(ground)[:160] or None, "capacity": integer(d.get("capacity", "")),
             "managers": links(mgr)[:3], "manager_text": plain(mgr)[:120] or None, "manager_title": plain(d.get("mgrtitle", "") or d.get("managertitle", ""))[:60] or None,
             "owner": plain(d.get("owner", ""))[:160] or None, "chairman": plain(d.get("chairman", "") or d.get("president", ""))[:120] or None,

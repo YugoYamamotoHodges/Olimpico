@@ -155,8 +155,8 @@ def extract(path, out_dir):
                 if not wanted(ns, title, raw_title, pg):
                     continue
                 tx = RX_TEXT.search(pg)
-                if not tx or ns == 0 and OTHER_CODE.search(tx.group(1)) and not ASSOC.search(tx.group(1)):
-                    continue
+                if not tx or ns == 0 and OTHER_CODE.search(tx.group(1)) and not ASSOC.search(tx.group(1)) and not RX_KIND.search(tx.group(1)):
+                    continue                          # another kind of football; but a stadium that rugby shares stays
                 boxes = sorted({b.decode("utf8", "replace").strip().replace("_", " ") for b in RX_BOX.findall(tx.group(1))})
                 rec = {"id": int(RX_ID.search(head).group(1)), "ns": ns, "t": title, "rev": int(RX_REV.search(pg).group(1)), "ts": RX_TS.search(pg).group(1).decode(), "b": boxes, "x": u(tx.group(1))}
                 w.write(json.dumps(rec, ensure_ascii=False).encode("utf8") + b"\n")

@@ -7,7 +7,7 @@ from collections import Counter, defaultdict
 
 from names import fold, norm
 from pages import base_title
-from teams import (A_TEAM, OTHER_CODE, SENIOR, UK, WOMEN, Countries, Wiki, as_year, build_countries, country_from_cats, country_of, iso_date, team_kind, uk_nation)
+from teams import (A_TEAM, FOOTBALL_KIN, OTHER_CODE, SENIOR, UK, WOMEN, Countries, Wiki, as_year, build_countries, country_from_cats, country_of, iso_date, team_kind, uk_nation)
 from titles import NO_WIKIDATA, ONLY_A_NAME, Majority, Titles, name_id, read_facts, sports_words
 
 SEASON_NOW = 2026
@@ -17,6 +17,7 @@ _SQUAD_SKIP = re.compile(r"(?i)\b(?:reserves?|academy|youth|under|u-?\d\d|women|
 SIDE = re.compile(r"(?:[\s-](?:B|C|II|III|2|3)|\s\((?:A|B|C|R|res\.?|II)\))$|-[23]\b|\breserves?\b|\bU-?\s?(?:1\d|2[0-3])s?\b|\bunder-?\s?\d\d|\bacademy\b|\byouth\b|\bamateur(?:s|e)\b|\bprimavera\b|\bB[- ]team\b|^jong\b|\bsecond team\b|\bcastilla\b|\bjuvenil\b|\bnext gen\b|\bfuturo\b", re.I)
 _THIRD = re.compile(r"(?:[\s-](?:C|III|3)|\(C\))$|-3\b", re.I)
 _YOUNG = re.compile(r"\bU-?\s?1\d|\bunder-?\s?1\d|\byouth\b|\bacademy\b|\bprimavera\b|\bjuvenil\b", re.I)
+_NOT_A_TEAM = re.compile(r"(?i)^(?:unknown\b.*|no (?:club|team)|retired|banned|suspended|injured|inactive|free agents?|unattached|career total:?|total:?|without (?:a )?(?:club|team)|released|world war.*|n/?a|none|\W*|\d+)$")
 _NO_CLUB = re.compile(r"\btrials?\b|\s(?:v|vs|versus)\.?\s|\bunofficial\b|\brepresentative|\bselect(?:ion|ed)?\b|\ball-?\s?stars?\b|\bXI\b|\bpro-?\s?40\b|\bproject-?\s?40\b", re.I)
 # "Ukraine-21", "England U18", "Brazil Olympic", "Italy B": a country's younger or second team
 _NATION_SIDE = re.compile(r"(?i)[\s-]*(?:\((?P<c>[^()]*)\)|(?:national\s+)?(?:u|under)?[\s-]?(?P<age>1[4-9]|2[0-3])s?|(?P<w>olympics?|youth|amateurs?|b|a'|schoolboys?|students?|universit(?:y|ies)|military|juniors?))(?:\s+(?:national\s+)?(?:football\s+)?team)?$")
@@ -54,6 +55,7 @@ class Context:
                     t.add(r["title"], r["page_id"], r["k"])
         self.people = []                               # compact view of every person, for the votes below
         self.first_years = []                          # when each of those spells began, in the same order
+        self.born = {}                                 # exact birth dates given on the pages
         self.divisions = Counter()                     # (league page, the words used for it, club page) in the season tables
         it = sys.intern
         for p in read_facts(facts_dir, ".people.zst"):
@@ -63,6 +65,8 @@ class Context:
                     self.divisions[(it(r["division_page"]), it(r["division"] or ""), it(r["team"] or ""))] += 1
             self.people.append((p["title"], [(it(s["team"]) if s["team"] else None, it(s["name"])) for s in p["senior"] + p["national"]], [it(c) for c in p["cats"] if c.endswith(("players", "footballers", "managers", "coaches"))],
                                 [(it(s["team"]) if s["team"] else None, it(s["name"])) for s in p["managed"] if s["role"] in ("manager", "caretaker", "player-manager")], [(it(s["team"]) if s["team"] else None) for s in p["youth"] + p["college"]]))
+            if p.get("dob") and p.get("dob_precision") == "day":
+                self.born[p["title"]] = p["dob"]
             self.first_years.append([(s["start"], s["apps"]) for s in p["senior"] + p["national"]])
         self.log(f"read {len(self.people):,} people and " + ", ".join(f"{len(v):,} {k}" for k, v in self.facts.items()))
 
@@ -143,21 +147,26 @@ class Context:
             title = wd.one(tid, "enwiki")
             classes = [wd.label(c) or "" for c in wd.items(tid, "P31")]
             what = " ".join(classes) + (wd.one(tid, "description") or "")
-            if what and not A_TEAM.search(what):       # a player's club that turns out to be a person, a river or a lighthouse
+            if what and not A_TEAM.search(what) or classes and all(re.search(r"(?i)\bleague\b|\bcompetition\b|\bseason\b", c) for c in classes if A_TEAM.search(c)) and any(A_TEAM.search(c) for c in classes):
+                continue                               # a player's club that turns out to be a person, a river, a lighthouse or a whole league
+            sports = set(wd.items(tid, "P641"))
+            if sports and not sports & FOOTBALL_KIN:   # Remco Evenepoel's cycling teams, W. G. Grace's cricket clubs
                 continue
-            k = team_kind(title or label, label, "national" if re.search(r"(?i)national .*team", label) else "club", [], classes, wd.one(tid, "description") or "")
+            k = team_kind(title or label, label, "national" if re.search(r"(?i)national .*team", label) else "wikidata", [], classes, wd.one(tid, "description") or "")
             cid = country_of([], wd.one(tid, "description"), tid, self.countries, wd)
             if k == "national":
                 k = "representative"
             if k == "club":
-                twins = by_words.get((" ".join(sports_words(label)), cid), set())
-                if len(twins) == 1 and sports_words(label):    # a second Wikidata entry for a club we already have
-                    self.same[tid] = next(iter(twins))
+                twins = by_words.get((" ".join(sports_words(label)), cid), set()) if sports_words(label) else set()
+                exact = {t for t in twins if fold(label) in self.teams[t]["match_names"]}
+                if len(exact or twins) == 1:           # a second Wikidata entry for a club we already have
+                    self.same[tid] = next(iter(exact or twins))
                     continue
             self.teams[tid] = {"id": tid, "title": title if title and ti.final(title) == title else None, "kind": k, "country": cid, "page": None, "box": "wikidata", "label": label, "match_names": self.match_names(None, label, wd, tid)}
             added += 1
             if self.teams[tid]["title"]:
                 self.by_title[title] = tid
+        self.join_sections()
         self.find_parents()
         self.nation_sides = {}                         # (country, "21" / "olympic" / "b" …) -> that national side
         for t in sorted(self.teams.values(), key=lambda t: (t["page"] is None, -int(wd.one(t["id"], "sitelinks") or 0), t["id"])):
@@ -167,6 +176,39 @@ class Context:
                 if m:
                     self.nation_sides.setdefault((t["country"], m.group(1) or m.group(2) or m.group(3).lower()), t["id"])
         self.log(f"teams known only to Wikidata: {added:,}; second entries for a club we have: {len(self.same):,}; clubs whose second team has a record of its own: {len(self.sides):,}")
+
+    def join_sections(self):
+        """Fenerbahçe S.K. is a sports club, Fenerbahçe S.K. (football) its football team. Players' pages link to either; both mean the team."""
+        wd, whole = self.wd, {}
+        for t in self.teams.values():
+            words = " | ".join(wd.label(c) or "" for c in wd.items(t["id"], "P31"))
+            if t["kind"] in ("club", "other") and (re.search(r"(?i)multi-?\s?sports? club|sports organi[sz]ation", words) or re.search(r"(?i)\bsports club\b", words) and not re.search(r"(?i)football", words) or len(wd.items(t["id"], "P641")) > 1 or re.search(r"\(sports club\)$", t["title"] or "")):
+                whole[t["id"]] = t
+        found = defaultdict(set)                       # sports club -> its football teams
+        base = {}
+        for i, t in whole.items():
+            for nm in {base_title(t["title"] or ""), t.get("label") or "", (t["page"] or {}).get("name") or ""}:
+                if nm:
+                    base.setdefault((fold(nm), t["country"]), i)
+        for x, t in self.teams.items():
+            if t["kind"] != "club" or not t["page"]:
+                continue
+            section = re.search(r"(?i)\((?:men's |association )?(?:football|soccer)(?: club| team)?\)$|\b(?:fotboll|fotball|fodbold|football)$", t["title"])
+            up = [y for y in wd.items(x, "P361") + wd.items(x, "P749") if y in whole and y != x]
+            if not up and section and x not in whole:
+                y = base.get((fold(base_title(t["title"])), t["country"])) or base.get((fold(t["page"]["name"]), t["country"]))
+                up = [y] if y and y != x else []
+            for y in up:
+                if self.alike(base_title(self.teams[y]["title"] or "") or self.teams[y].get("label") or "", x):
+                    found[y].add(x)
+        for y, xs in found.items():
+            x = min(xs, key=lambda i: (-int(wd.one(i, "sitelinks") or 0), i))
+            if x in self.same or y in self.same:
+                continue
+            self.same[y] = x
+            self.teams[x]["match_names"] |= self.teams[y]["match_names"]
+            self.teams.pop(y)
+        self.log(f"football teams joined to their sports club: {len(found):,}")
 
     def find_parents(self):
         """Second teams and youth teams belong to a club: by Wikidata's 'parent club', else by name."""
@@ -269,7 +311,7 @@ class Context:
             nation = nation or self.countries.by_name.get(fold(re.sub(r"(?i)\s*national.*$", "", name)))
             if side:
                 k = "national youth"
-            elif k == "national" or _NO_CLUB.search(name):
+            elif k == "national" or nation or _NO_CLUB.search(name):
                 k = "representative"
             self.teams[tid] = {"id": tid, "title": None, "kind": k, "country": nation, "page": None, "box": "name", "label": name, "match_names": {fold(name)}}
             self.new_teams.append(self.teams[tid])
@@ -278,14 +320,14 @@ class Context:
     # ---------------------------------------------------------------- what a club name means for one person
     def surroundings(self, p, wd, tm, nations):
         """The countries and teams that are certain for this person. An unlinked "Everton" on a Chilean's page isn't the English club."""
-        near, known = set(nations), set()
+        near, known, listed = set(nations), set(), set()
         for part in ("senior", "national", "youth", "college", "managed"):
             for s in (p or {}).get(part, []):
                 t = self.link_id(s["team"], s["name"])
                 if t:
                     near.add(self.teams[t]["country"])
         for r in (wd["P54"] + wd["P6087"]) if wd else ():
-            known.add(self.same.get(r[0], r[0]))
+            listed.add(self.same.get(r[0], r[0]))
         for r in (tm["seasons"] + tm["squads"]) if tm else ():
             known.add(self.tm_team.get(r["club_id"]))
         if p:
@@ -298,6 +340,8 @@ class Context:
         near.discard(None)
         if near & BRITISH:
             near |= BRITISH
+        # Wikidata's list was partly filled by matching names, so a club in a country nothing else points to proves nothing: Serbians of FK Sopot are listed at Poland's KP Sopot
+        known |= {t for t in listed & self.teams.keys() if not near or self.teams[t]["country"] in near}
         return near, known
 
     def lifetime(self, tid):
@@ -327,7 +371,7 @@ class Context:
         n, top = max(live or here)
         return top if n >= max(2, 0.85 * sum(n for n, _ in live or here)) else best
 
-    def resolve(self, title, name, local, around, note=None, year=None):
+    def resolve(self, title, name, local, around, note=None, year=None, national=False):
         """The team that a line in a career table means. Returns (team id, how we know), or (None, …) for women's football, futsal and the like."""
         tid = self.link_id(title, name, note)
         if tid:
@@ -337,7 +381,13 @@ class Context:
             if x and (WOMEN.search(x) or OTHER_CODE.search(x)):
                 return None, "other football"
         words = name or title or ""
+        if _NOT_A_TEAM.search(words):
+            return None, "not a team"
+        if title and re.search(r"(?i)unofficial|\bresults\b", title):         # [[Denmark national football team results (unofficial matches)|Denmark]]
+            return self.small_team(words + " unofficial"), "name only"
         k = fold(words)
+        if national and not title and (t := self.country_team.get(self.countries.by_name.get(k))):
+            return t, "usual meaning"
         if k in local:                                 # linked elsewhere on the same page, or named in Wikidata's list for him
             return local[k], "same page"
         nation, side = self.nation_side(words)
@@ -378,14 +428,17 @@ class Context:
                         votes[page][next(iter(free))] += 1
                 elif tid is None and y and mine:
                     free = {x for x, z in mine if z == y and x not in ids}
-                    if len(free) == 1 and self.alike(nm, x := next(iter(free))):
+                    if len(free) == 1 and self.alike(nm, x := next(iter(free))) and self.teams[x]["country"] in {self.teams[i]["country"] for i in ids if i}:
                         self.labels.add(fold(nm), [x])
                         bare[fold(nm)] += 1
         won = Counter()
         for page, c in votes.items():
             (x, n), total = c.most_common(1)[0], sum(c.values())
             old = self.by_title.get(page)
-            if n >= 0.75 * total and (n >= 3 or self.alike(page, x) or any(self.alike(w, x) for w in words[page])) and x != old:
+            if WOMEN.search(page) or OTHER_CODE.search(page) or re.search(r"(?i)^list of|unofficial|\bresults\b|\bseason\b", page) or n < 0.75 * total or x == old:
+                continue
+            shown = sum(k for w, k in words[page].items() if self.alike(w, x)) / sum(words[page].values())           # [[Soviet Second League|RShVSM Alma-Ata]] says nothing about the league
+            if self.alike(page, x, exact=True) or shown >= 0.75 and (n >= 3 or self.alike(page, x)):
                 self.by_title[page] = x
                 won["pages"] += 1
                 if old and old in self.teams and self.teams[old]["page"] is None and self.teams[x]["kind"] == self.teams[old]["kind"] == "club":      # the sports club's own entry says nothing more
@@ -399,10 +452,14 @@ class Context:
         self.first_years = None
         self.log(f"links understood from what Wikidata lists for the same players: {won['pages']:,} pages, {won['sports clubs']:,} of them whole sports clubs, {sum(bare.values()):,} names without a link")
 
-    def alike(self, name, tid):
-        """Do a written name and a team share a word that identifies it?"""
+    def alike(self, name, tid, exact=False):
+        """Can a written name stand for this team? "Dover" can stand for Dover Athletic, "Toronto Italia" can't stand for the Toronto Falcons."""
         mine = set(sports_words(name))
-        return bool(mine) and any(mine & set(sports_words(nm)) for nm in self.teams[tid]["match_names"])
+        for nm in self.teams[tid]["match_names"] if mine else ():
+            its = set(sports_words(nm))
+            if mine == its or not exact and its and (mine <= its or its <= mine):
+                return True
+        return False
 
     def learn(self):
         """What a bare club name and a category nearly always mean, from everyone's linked careers."""
@@ -611,11 +668,13 @@ class Context:
     # ---------------------------------------------------------------- Transfermarkt's numbers
     def link_transfermarkt(self, tm, register_teams):
         """Match Transfermarkt's club numbers to ours: by Wikidata, by the id register, then by name and country."""
-        by_tm = {}
+        by_tm, claims = {}, defaultdict(set)
         for t, f in self.wd.f.items():
             for v in f.get("P7223", []):
                 if v.isdigit() and (self.same.get(t, t) in self.teams):
-                    by_tm.setdefault(int(v), self.same.get(t, t))
+                    claims[int(v)].add(self.same.get(t, t))
+        for v, ts in claims.items():                   # two entries, one number: the club with a page, then the better known one
+            by_tm[v] = min(ts, key=lambda t: (self.teams[t]["page"] is None, -int(self.wd.one(t, "sitelinks") or 0), t))
         for num, q in register_teams.items():
             q = self.same.get(q, q)
             if q in self.teams:

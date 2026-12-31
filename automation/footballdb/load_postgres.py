@@ -79,6 +79,7 @@ def main():
         cur.execute(sql.SQL("ALTER SCHEMA {} RENAME TO {}").format(sql.Identifier(new), sql.Identifier(a.schema)))
         con.commit()
         size = cur.execute("SELECT sum(pg_total_relation_size(c.oid)) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = %s AND c.relkind = 'r'", (a.schema,)).fetchone()[0]
+        size = float(size)
         for t, _ in db.tables():
             cur.execute(sql.SQL("ANALYZE {}.{}").format(sql.Identifier(a.schema), sql.Identifier(t)))
         con.commit()

@@ -5,7 +5,7 @@ import lists
 import pages
 import squads
 import templates
-from wikitext import (categories, date, find_templates, height_cm, integer, key, links, plain, read_template, spans, strip_noise, title_of, years)
+from wikitext import (categories, date, dates, find_templates, height_cm, integer, key, links, plain, read_template, spans, strip_noise, title_of, years)
 
 
 def test_template_with_nested_templates_and_links():
@@ -172,3 +172,21 @@ def test_words_after_the_club_say_what_he_coached():
     d = {"managerclubs1": "[[FC Dynamo Kyiv|Dynamo Kyiv]] U19", "manageryears1": "2017–2025", "managerclubs2": "[[Club Atlético River Plate|River Plate]] Youth Team", "manageryears2": "2004–",
          "managerclubs3": "[[Chelsea F.C.|Chelsea]]", "manageryears3": "1996, 2006–2009", "managerclubs4": "[[Aston Villa F.C.|Aston Villa]] (assistant)", "manageryears4": "2001"}
     assert [(s["name"], s["start"], s["role"]) for s in pages._manager_spells(d)] == [("Dynamo Kyiv", 2017, "youth"), ("River Plate", 2004, "youth"), ("Chelsea", 1996, "manager"), ("Chelsea", 2006, "manager"), ("Aston Villa", 2001, "assistant")]
+
+
+@pytest.mark.parametrize("text, want", [
+    ("1959 (original club)<br>{{Start date|2020}} (current club)", ["1959-01-01", "2020-01-01"]),
+    ("1921 (as NK Pomorac); November 2014 (as NK Pomorac 1921)", ["1921-01-01", "2014-11-01"]),
+    ("{{Start date and age|df=yes|29 August 1926}}, as ''Associazione Calcio Fiorentina''<br>{{Start date and age|df=yes|1 August 2002}}, as ''Florentia Viola''", ["1926-08-29", "2002-08-01"]),
+    ("{{Start date and age|2009|6|2|df=y}}", ["2009-06-02"]), ("July 1, 1907", ["1907-07-01"]), ("", []),
+])
+def test_every_date_in_a_field(text, want):
+    assert [d for d, _ in dates(text)] == want
+
+
+def test_a_club_that_closed_and_came_back_is_open():
+    page = {"id": 1, "t": "Port Vale F.C.", "ns": 0, "rev": 1, "ts": "", "x": "{{Infobox football club\n| clubname = Port Vale\n| founded = 1876\n}}\n[[Category:Football clubs in England]]\n[[Category:Association football clubs established in 1876]]\n[[Category:Association football clubs disestablished in 1907]]"}
+    r = pages.read_club(page)
+    assert (r["founded"], r["dissolved"], r["defunct"]) == ("1876-01-01", None, False)
+    page["x"] = page["x"].replace("Football clubs in England", "Defunct football clubs in England")
+    assert pages.read_club(page)["dissolved"] == "1907-01-01"

@@ -92,13 +92,14 @@ def career(p, pid, wd, tm, ctx, issues, around):
         t = ctx.same.get(t, t)
         if t in ctx.teams:
             for nm in ctx.teams[t]["match_names"]:
-                local.setdefault(nm, t)
+                if t in around[1] or " " in nm:        # one word alone ("Sopot") doesn't prove a club in a country nothing else points to
+                    local.setdefault(nm, t)
 
     order, youth = [], []
     if p:
         for s in p["senior"] + [dict(x, national=True) for x in p["national"]]:
-            t, how = ctx.resolve(s["team"], s["name"], local, around, s.get("note"), s["start"])
-            if how == "name only" and (x := same_spell(s, wd, local, ctx)):
+            t, how = ctx.resolve(s["team"], s["name"], local, around, s.get("note"), s["start"], bool(s.get("national")))
+            if how == "name only" and (x := same_spell(s, wd, local, ctx, around[1])):
                 t, how = local.setdefault(fold(s["name"]), x), "Wikidata's list"
             info = ctx.teams.get(t)
             if not info or info["kind"] is None:      # a women's team or something that isn't a team
@@ -185,12 +186,12 @@ def career(p, pid, wd, tm, ctx, issues, around):
     return ev, order, youth
 
 
-def same_spell(s, wd, local, ctx):
+def same_spell(s, wd, local, ctx, known):
     """A club that is only a name on his page: the one team in Wikidata's list for him that began in the same year and shares a word, or has the very same number of matches."""
     found = set()
     for t, start, end, apps, *_ in wd["P54"] if wd and s["start"] else []:
         t = ctx.same.get(t, t)
-        if t in ctx.teams and ctx.teams[t]["kind"] and t not in local.values() and as_year(start) == s["start"]:
+        if t in known and ctx.teams[t]["kind"] and t not in local.values() and as_year(start) == s["start"]:
             if ctx.alike(s["name"], t) or s["apps"] and s["apps"] >= 5 and to_int(apps) == s["apps"] and (not s["end"] or as_year(end) in (None, s["end"])):
                 found.add(t)
     return next(iter(found)) if len(found) == 1 else None
@@ -210,8 +211,8 @@ def table_covers(e, first, last):
     return years[0] <= first and years[-1] >= end - 1 and all(b - a <= 2 for a, b in zip(years, years[1:]))
 
 
-def judge(pid, p, ev, ctx, issues, tm=None, born=None):
-    """Decide which teams stand, and with which numbers. Returns player_teams rows (dicts)."""
+def judge(pid, p, ev, ctx, issues, tm=None, born=None, footballer=True):
+    """Decide which teams stand, and with which numbers. Returns player_teams rows (dicts). footballer: something besides these lists says that he is one."""
     rows = []
     has_box = bool(p and p.get("senior"))
     has_nat = bool(p and p.get("national"))
@@ -237,9 +238,9 @@ def judge(pid, p, ev, ctx, issues, tm=None, born=None):
             complete = has_nat if national else has_box
             if backed and (not complete or "L" in e.src and listed_apps or "D" in e.src and "C" in e.src):
                 ok = True
-            elif not complete and e.src & {"D", "L", "T"}:
+            elif not complete and e.src & {"L", "T"} or not complete and footballer and "D" in e.src:
                 ok = True                             # there is no full career to check it against
-            elif not complete and "C" in e.src and kind in ("club", "national"):
+            elif not complete and footballer and "C" in e.src and kind in ("club", "national"):
                 ok = True
             elif "D" in e.src or "L" in e.src or "T" in e.src and kind == "club":
                 issues.add("player_teams", pid, t, "played for", "left out", "listed", "W", "".join(sorted(e.src)), 3 if kind in ("club", "national") and "D" in e.src and not {"C", "T"} & e.src or listed_apps else 2 if kind in ("club", "national") else 1)
@@ -295,6 +296,13 @@ def judge(pid, p, ev, ctx, issues, tm=None, born=None):
                 issues.add("player_teams", pid, t, "international_goals" if national else "league_goals", goals, gc[s], g_src, s, 2 if s != "D" else 1)
         if goals is not None and apps is not None and apps == 0 and goals > 0:
             goals = 0 if g_src != a_src else goals
+        # figures nobody can have: a career total or a typo. No number is better than a wrong one.
+        if not national and apps and first and apps > 70 * ((last or NOW) - first + 1):
+            issues.add("player_teams", pid, t, "league_appearances", None, apps, None, a_src, 2)
+            apps = goals = None
+        if goals and apps is not None and goals > 3 * apps + 3 or goals and goals > 700:
+            issues.add("player_teams", pid, t, "league_goals", None, goals, None, g_src, 2)
+            goals = None
         # --- all competitions
         all_apps = all_goals = assists = since = cover = None
         if national:
