@@ -20,7 +20,7 @@ _SQUAD_SKIP = re.compile(r"(?i)\b(?:reserves?|academy|youth|under|u-?\d\d|women|
 SIDE = re.compile(r"(?:[\s-](?:B|C|II|III|2|3)|\s\((?:A|B|C|R|res\.?|II)\))$|-[23]\b|\breserves?\b|\bU-?\s?(?:1\d|2[0-3])s?\b|\bunder-?\s?\d\d|\bacademy\b|\byouth\b|\bamateur(?:s|e)\b|\bprimavera\b|\bB[- ]team\b|^jong\b|\bsecond team\b|\bcastilla\b|\bjuvenil\b|\bnext gen\b|\bfuturo\b", re.I)
 _THIRD = re.compile(r"(?:[\s-](?:C|III|3)|\(C\))$|-3\b", re.I)
 _YOUNG = re.compile(r"\bU-?\s?1\d|\bunder-?\s?1\d|\byouth\b|\bacademy\b|\bprimavera\b|\bjuvenil\b", re.I)
-_ABOUT_TEAMS = re.compile(r"^(?:Histor(?:y|ies) of|[Ll]ists? of|(?:Football|Soccer) in|Oldest|World Team of|Foreign footballers in) | at the (?:FIFA|UEFA|AFC|CAF|\d{4}|Summer|Olympic|Africa|Copa) ?| in (?:European|African|Asian|South American|international|continental) football$|\b(?:clubs|teams) in | (?:derby|rivalry|bid|Bid|season|Stadium|Recreation Ground|representative matches)(?: \([^()]*\))?$| Derby \(| Player of the Year$| F\.C\. in Asia$| in the (?:First|Second|Premier) League$")
+_ABOUT_TEAMS = re.compile(r"^(?:Histor(?:y|ies) of|[Ll]ists? of|(?:Football|Soccer) in|Oldest|World Team of|Foreign footballers in) | at the (?:FIFA|UEFA|AFC|CAF|\d{4}|Summer|Olympic|Africa|Copa) ?| in (?:European|African|Asian|South American|international|continental) football$|\b(?:clubs|teams) in | (?:derby|rivalry|bid|Bid|season|Stadium|Recreation Ground|representative matches)(?: \([^()]*\))?$| Derby \(| Player of the Year$|^[A-Z]\w+ football clubs$| F\.C\. in Asia$| in the (?:First|Second|Premier) League$")
 _ABOUT_ONE = re.compile(r"^(?:History|List) of |(?: players| records and statistics)$| \(\d{4}[–-](?:\d{4}|present)\)$|^\d{4}(?:[–-]\d\d)? | season$")
 _NO_CLUB_CATS = re.compile(r"(?i)^\d{3,4} (?:births|deaths)$|(?:television series|radio comedy programmes|comedy programmes)$")
 _A_CLUB_OF = re.compile(r"\b(?:is|was|are|were) (?:an?|the|one of the) (?:[a-z][\w-]* ){0,3}?((?:[A-Z][\w'’.-]+ ){0,2}?[A-Z][\w'’.-]+) (?:[a-z][\w-]* ){0,4}?(?:football|soccer|sports|club|team|multi)")        # "is an Indian professional football club"
@@ -399,12 +399,12 @@ class Context:
                 stem = re.sub(r"(?i)-[23](?!\d)|\s+(?:II|III|B|C|2|U-?\d\d|(?:reserves?|under-\d\ds?|B team|II|development squad|junior squads)(?: and .*)?|academy|castilla|youth(?: academy| sector| team)?|atl[eè]tic|next gen|futuro|primavera|\(youth\)|juvenil(?: [a-c])?)$|^jong\s+", "", own)
                 words = " ".join(sports_words(stem))
                 parent = by_name.get((words, t["country"])) if stem != own else None
-                if stem != own and not parent and not t["country"]:
+                if stem != own and not parent and (not t["country"] or UK in wd.items(t["id"], "P17")):        # Swansea City's boys play in England
                     could = sorted((self.teams[x] for x in anywhere.get(words, ()) if UK not in wd.items(t["id"], "P17") or self.teams[x]["country"] in BRITISH), key=lambda c: -langs(c))
                     if len(could) == 1 or could and langs(could[0]) >= max(20, 2 * langs(could[1])):
                         parent = could[0]["id"]
             if parent:
-                t["parent"], t["country"] = parent, t["country"] or self.teams[parent]["country"]
+                t["parent"], t["country"] = parent, self.teams[parent]["country"] or t["country"]
                 if t["kind"] == "reserve":
                     self.sides[parent].append(t["id"])
 

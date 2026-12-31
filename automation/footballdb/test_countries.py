@@ -126,3 +126,4 @@ def test_a_clubs_country_is_todays():
     assert country_from_cats(["1922 establishments in Yugoslavia", "1922 establishments in Serbia", "Football clubs in Yugoslavia"], c, sure=True) is None
     assert country_of(["1922 establishments in Yugoslavia", "1922 establishments in Serbia", "Football clubs in Yugoslavia"], "", 7, c, NoWikidata(P17={7: [1246]})) == 1246
     assert country_of(["Football clubs in Yugoslavia"], "", 8, c, NoWikidata()) == 36704
+    assert country_of(["1955 establishments in Ukraine", "Football clubs in Crimea"], "", 9, c, NoWikidata(P17={9: [159, 212]})) == 212

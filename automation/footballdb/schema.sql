@@ -19,10 +19,10 @@ CREATE TABLE sources (
 CREATE TABLE countries (
   country_id    INTEGER PRIMARY KEY,
   name          TEXT NOT NULL UNIQUE,                   -- football nations: England, Scotland, Wales and Northern Ireland are separate
-  fifa_code     TEXT UNIQUE CHECK (length(fifa_code) = 3),
+  fifa_code     TEXT UNIQUE CHECK (length(fifa_code) = 3),   -- empty for the few that play outside FIFA (Greenland, Jersey, Isle of Man …)
   confederation TEXT CHECK (confederation IN ('UEFA','CONMEBOL','CONCACAF','CAF','AFC','OFC')),
   is_former     BOOLEAN NOT NULL DEFAULT FALSE,         -- Yugoslavia, Soviet Union, East Germany …
-  successor_id  INTEGER REFERENCES countries(country_id)
+  successor_id  INTEGER REFERENCES countries(country_id)      -- the country whose team took its place
 );
 
 CREATE TABLE competitions (
@@ -147,8 +147,8 @@ CREATE TABLE players (
   dob_precision      TEXT CHECK (dob_precision IN ('day','month','year')),
   date_of_death      DATE,
   birth_place        TEXT,
-  birth_country_id   INTEGER REFERENCES countries(country_id),
-  nationality_id     INTEGER REFERENCES countries(country_id),   -- the country he played for, otherwise his citizenship
+  birth_country_id   INTEGER REFERENCES countries(country_id),   -- today's country of his birthplace, where that is known
+  nationality_id     INTEGER REFERENCES countries(country_id),   -- the country he played for, otherwise his citizenship; today's name for it (a Soviet international from Kyiv: Ukraine). All his countries: player_nationalities
   position           TEXT CHECK (position IN ('Goalkeeper','Defender','Midfielder','Forward')),
   position_detail    TEXT,                              -- as described: 'Left winger, second striker'
   foot               TEXT CHECK (foot IN ('left','right','both')),
@@ -159,7 +159,7 @@ CREATE TABLE players (
   current_team_id    INTEGER REFERENCES teams(team_id),
   current_number     SMALLINT,
   national_team_id   INTEGER REFERENCES teams(team_id),  -- the senior national team he won most caps for
-  caps               SMALLINT,                          -- caps and goals for that team
+  caps               SMALLINT,                          -- caps and goals for that team; Yugoslavia, Serbia and Montenegro and Serbia are added up, as FIFA does
   international_goals SMALLINT,
   wikidata_id        TEXT,                              -- Q + player_id
   wikipedia_title    TEXT UNIQUE,

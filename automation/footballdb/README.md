@@ -52,6 +52,8 @@ corrections   what was put right by hand
 
 **Old and new clubs**: many clubs folded and began again under the same name, and each has its own row, because their players, dates and grounds differ (AC Cesena until 2018, Cesena FC since). `teams.lineage_id` joins them: a question about Cesena should take every team with the same `lineage_id`.
 
+**Countries** are football nations: England and Scotland are two, and a country that is gone (Yugoslavia, the Soviet Union) has its own row with `is_former` and a `successor_id`. A player's `nationality_id`, `birth_country_id` and a club's country are today's wherever a source names one: Oleg Blokhin won 112 caps for the Soviet Union (`national_team_id`) and is Ukrainian. `player_nationalities` lists every country he can be linked to.
+
 **Ready-made views**: `player_cards` (a career on one line), `team_players`, `team_managers`, `stadium_teams`, `season_squads`.
 
 ```sql
@@ -92,6 +94,8 @@ Sites whose terms forbid copying (FBref, Transfermarkt itself, Sofascore, FotMob
 * Youth, reserve, guest, trial, wartime and indoor football never count as playing for the club.
 * A link that leads to the wrong club is put right when the years rule it out (a spell in 2005 can't be at a club founded in 2018), or when the page's own category and Wikidata agree on another club.
 * The Transfermarkt copy sometimes files a player under the opponent of the day. Where its list of appearances and its line-up of the same match differ, the line-up decides.
+* Many pages add up caps for Yugoslavia, Serbia and Montenegro and Serbia in one line. They are three teams here, told apart by the table of caps by year; `players.caps` keeps the total, as FIFA counts it.
+* A nationality comes from the national team, Wikidata, Transfermarkt or a category such as "English men's footballers", never from a club's category.
 * The birth date is the one most sources give: the career box, Wikidata, Transfermarkt, the page title and the page's own "1972 births" category each have a vote.
 * Numbers come from the career box. When others disagree, the figure two sources share wins, and the clash is logged.
 * A manager counts as head coach only if the club's own list of managers doesn't say otherwise.

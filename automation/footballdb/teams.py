@@ -267,12 +267,15 @@ def country_of(cats, lead, qid, countries, wd):
     cid = country_from_cats(cats, countries, sure=True)
     if cid:
         return cid
-    for c in (wd.items(qid, "P17") if qid else []):
+    says = wd.items(qid, "P17") if qid else []
+    if len(says) > 1 and (cid := country_from_cats(cats, countries)) in says:   # Wikidata names two (Crimea): the one the page was founded in
+        return cid
+    for c in says:
         if c == UK:
             return uk_nation((lead or "") + " " + (wd.one(qid, "description") or ""), countries)
         if c in countries.row and not countries.row[c]["is_former"]:
             return c
-    cid = country_from_cats(cats, countries) or next((c for c in (wd.items(qid, "P17") if qid else []) if c in countries.row), None)
+    cid = country_from_cats(cats, countries) or next((c for c in says if c in countries.row), None)
     if cid:
         return cid
     if lead and re.search(r"(?i)\b(?:english|scottish|welsh|northern irish)\b.{0,60}(?:football|club)", lead[:300]) and (cid := uk_nation(lead, countries)):
