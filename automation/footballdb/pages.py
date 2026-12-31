@@ -1,0 +1,342 @@
+"""Turning one Wikipedia page into plain facts: a person, a club, a national team, a ground or a squad list.
+
+Input is a page record {id, ns, t: title, rev, ts, x: source text}. Output is a dict of simple values; club and team
+names stay as article titles here and are matched to ids later, in build.py. No network or database access.
+"""
+import re
+
+from names import fold as norm
+from templates import CLUB_BOX, NATIONAL_BOX, PERSON_BOX, VENUE_BOX
+from wikitext import (LINK, categories, date, find_templates, height_cm, integer, links, plain, strip_noise, title_of, years)
+
+# ---------- people ----------
+_LOAN = re.compile(r"\bloans?\b|\bcedido\b|\bon-?loan\b|\bdual[- ]?regist", re.I)
+_ROLES = [                                            # first match wins: what a "manager" line really was
+    ("assistant", r"assist|\basst|\ba'?s'?s't|\bass(?:it|\.|\b)|\bnumber two\b|\bno\. ?2\b|right[- ]hand|\bassociate|co-?trainer\b"),
+    ("goalkeeping coach", r"goalkeep|\bgk\b|\bgoalie|\bgoalk|\bkeepers?\b"),
+    ("executive", r"director|president|chair|\bceo\b|general manager|\bgm\b|executive|secretary|co-?ordinator|coordinat|advis|consult|ambassador|sport(?:s|ing)? manager|technical manager|head of|owner|board|administrat|team manager|football manager\)|chief|\bvice\b|\bvp\b|supervis|delegate|team leader|commercial"),
+    ("scout", r"scout|recruit|analyst|analysis|observer|opposition"),
+    ("coach", r"fitness|physical|physio|conditioning|set[- ]piece|first[- ]team coach|forwards? coach|defen[cs]\w+ coach|attack\w* coach|strik\w+ coach|technical coach|individual|skills? coach|video|\btrainer coach\b|\bstaff\b|\b(?:1st|first) team\b|develop|mental|collaborat|techni|tactic|transition|athletic|therap|massage|strength|specialist|mentor|trainee|\bintern\b|loans? (?:player )?(?:manager|coach)|\bloan player|^\s*(?:senior )?coach\s*$"),
+    ("youth", r"youth|academy|junior|juvenil|\bu-?\s?\d\d\b|under[- ]?\d\d|\bcadet|primavera|school|\bcantera|\binfant|berretti|\bboys\b"),
+    ("reserves", r"reserve|\bb[- ]team|\bii\b|second team|\b2nd team|amateurs"),
+    ("women", r"wom[ae]n|ladies|female|girls|fem[ei]n"),
+    ("caretaker", r"care-?\s?tak|carat|interim|\btemporary|\bacting\b|\bint\.|stand[- ]?in|provisional|ad interim|\bc\b"),
+    ("other sport", r"indoor|futsal|beach|(?:seven|five|7|5)-a-side"),
+    ("player-manager", r"play(?:er|ing)|joint|co-?manager|co-?coach|co-?head|dual"),
+]
+
+
+def role_of(extra):
+    """What the bracketed words after a managed club say he was: '(assistant)', '(caretaker)' … No words means head coach."""
+    for role, rx in _ROLES if extra else ():
+        if re.search(rx, extra, re.I):
+            return role
+    return "manager"
+
+
+def _role(label):
+    extra = " ".join(re.findall(r"\(([^()]*)\)", label)).strip()
+    return role_of(extra), extra
+
+
+def _numbered(d, base):
+    """[(number, value)] of clubs1, clubs2 … in order; a bare 'clubs' counts as number 0."""
+    out = [(int(m.group(1) or 0), v) for k, v in d.items() if (m := re.fullmatch(base + r"(\d*)", k)) and v]
+    return sorted(out)
+
+
+_NOISE_LINK = re.compile(r"^(?:Loan|Conscription|Military service|Draft|Indoor soccer|Guest|Player-coach|Player-manager|Caretaker|Interim|Assistant|Association football|Football player|Manager|Coach|Trial|On loan|Republic of Korea Auxiliary)", re.I)
+
+
+def _club(value):
+    """The club named in one infobox line: (article title or None, shown name, words in brackets)."""
+    found = [(t, lab) for t, lab in links(value) if not _NOISE_LINK.match(t)]
+    text = plain(value).strip()
+    text = re.sub(r"^[→\->\s⇒➡►↳]+", "", text).strip()
+    shown = re.sub(r"\s*\((?:[^()]*)\)\s*$", "", text).strip() if not found else (found[0][1] or found[0][0])
+    return (found[0][0] if found else None), shown.strip(" *,;"), text
+
+
+def _spells(d, prefix):
+    """years/clubs/caps/goals quadruples for one part of a career ('' = senior, 'youth', 'college', 'national')."""
+    team_key = "nationalteam" if prefix == "national" else prefix + "clubs" if prefix != "college" else "college"
+    y, c, g = (dict(_numbered(d, prefix + x)) for x in ("years", "caps", "goals"))
+    rows = []
+    for n, val in _numbered(d, team_key):
+        title, shown, text = _club(val)
+        if not title and not re.search(r"[^\W\d_]{2}", shown or ""):
+            continue
+        s, e, open_ = years(y.get(n, ""))
+        raw = plain(val)
+        row = {"n": n, "team": title, "name": shown, "start": s, "end": e, "open": open_, "apps": integer(c.get(n, "")), "goals": integer(g.get(n, ""))}
+        if raw.lstrip()[:1] in "→⇒➡►↳" and raw.strip() or _LOAN.search(text):
+            row["loan"] = True
+        extra = " ".join(re.findall(r"\(([^()]*)\)", text)) if not title or text != shown else ""
+        if title:                                     # words outside the link label only
+            extra = " ".join(re.findall(r"\(([^()]*)\)", text.replace(shown, "", 1)))
+        if extra and not re.fullmatch(r"(?i)\s*(?:on )?loan\s*", extra):
+            row["note"] = extra[:80]
+        rows.append(row)
+    return rows
+
+
+def _manager_spells(d):
+    clubs = _numbered(d, "managerclubs") or _numbered(d, "managerclub")
+    y = dict(_numbered(d, "manageryears"))
+    out = []
+    for n, val in clubs:
+        title, shown, text = _club(val)
+        if not title and not re.search(r"[^\W\d_]{2}", shown or ""):
+            continue
+        s, e, open_ = years(y.get(n, ""))
+        role, extra = _role(text.replace(shown, "", 1) if title else text)
+        out.append({"n": n, "team": title, "name": shown, "start": s, "end": e, "open": open_, "role": role, **({"note": extra[:80]} if extra else {})})
+    return out
+
+
+def base_title(t):
+    """'Dick Smith (footballer, died 1909)' -> 'Dick Smith'"""
+    return re.sub(r"\s*\([^()]*\)\s*$", "", t).strip() or t
+
+
+_PARTICLES = {"van", "von", "de", "der", "den", "da", "do", "dos", "das", "di", "del", "della", "la", "le", "el", "al", "bin", "ben", "ten", "ter", "af", "av", "du", "zu", "'t", "d'", "of", "e", "y", "st.", "st", "mac", "o'"}
+
+
+def split_name(shown, sortkey):
+    """(first, last) of the name people know, using the page's sort key: 'Kocsis, Sandor' + 'Sándor Kocsis' -> ('Sándor', 'Kocsis').
+    One-word names go in last: ('', 'Ronaldinho')."""
+    words = shown.split()
+    if len(words) < 2:
+        return "", shown
+    last = norm(sortkey.split(",")[0]).split() if sortkey and "," in sortkey else []
+    n = [norm(w) for w in words]
+    if last:
+        joined = " ".join(last)
+        for size in range(1, len(words)):             # surname at the end (Western order)
+            if " ".join(n[-size:]) == joined:
+                cut = len(words) - size
+                while cut > 1 and words[cut - 1].lower() in _PARTICLES and words[cut - 1][:1].islower():
+                    cut -= 1
+                return " ".join(words[:cut]), " ".join(words[cut:])
+        for size in range(1, len(words)):             # surname first (Korean, Chinese, Hungarian order)
+            if " ".join(n[:size]) == joined:
+                return " ".join(words[size:]), " ".join(words[:size])
+    if sortkey and "," not in sortkey and norm(sortkey) == norm(shown):
+        return "", shown                              # filed under the whole name: a nickname such as 'Dani Alves' is not, 'Juninho Paulista' is
+    cut = len(words) - 1
+    while cut > 1 and words[cut - 1].lower() in _PARTICLES:
+        cut -= 1
+    return " ".join(words[:cut]), " ".join(words[cut:])
+
+
+POSITIONS = [("Goalkeeper", r"goal-?\s?keep|\bgk\b|\bkeeper|goalie"),
+             ("Defender", r"defen[dcs]|full-?\s?back|cent(?:re|er)[- ]?(?:half|back)|(?:left|right|wing|half|half-)\s?-?back|sweeper|libero|stopper|\bcb\b|\blb\b|\brb\b|\bdf\b|\bback\b|central back|wingback|wing half"),
+             ("Midfielder", r"mid-?\s?field|playmaker|play-?maker|\bmf\b|\bdm\b|\bcm\b|\bam\b|half-?back|wing[- ]half|\bhalf\b|enganche|regista|trequartista|volante|number 10"),
+             ("Forward", r"forward|striker|winger|cent(?:re|er)[- ]forward|attack|\bfw\b|\bst\b|inside|outside|second striker|\bwing\b|poacher|\bcf\b|left wing|right wing")]
+
+
+def positions(text):
+    """The broad positions named in the infobox, in the order they are written."""
+    t = plain(text).lower()
+    t = re.sub(r"wing[- ]?half|half[- ]back", "midfielder", t)      # pre-war wing halves played in midfield
+    t = re.sub(r"wing[- ]?backs?", "defender", t)
+    t = re.sub(r"attacking[- ]mid", "mid", t)
+    t = re.sub(r"defensive mid", "mid", t)
+    found = []
+    for name, rx in POSITIONS:
+        if m := re.search(rx, t):
+            found.append((m.start(), name))
+    return [n for _, n in sorted(found)]
+
+
+def read_person(page):
+    """Everything the infobox, categories and footer templates say about a player or manager; None if there's no such infobox."""
+    x = strip_noise(page["x"])
+    boxes = find_templates(x, PERSON_BOX)
+    cats = categories(x)
+    if not boxes:
+        return None
+    d = {}
+    for _, more, _, _ in boxes:                       # a few pages split the career over two boxes
+        for k, v in more.items():
+            if v and not d.get(k):
+                d[k] = v
+    dob, prec = date(d.get("birthdate", ""))
+    dod, dod_prec = date(d.get("deathdate", ""))
+    if not dob:                                       # {{death date and age|died…|born…}} also holds the birth date
+        dob, prec = date(d.get("deathdate", ""), 1)
+    if not dob:
+        for c in cats:
+            if m := re.fullmatch(r"(\d{4}) births", c):
+                dob, prec = f"{m.group(1)}-01-01", "year"
+    sort = re.search(r"\{\{\s*DEFAULTSORT\s*[:|]\s*([^{}\n]+)\}\}", x, re.I)
+    shown = base_title(page["t"])
+    names = [s for s in plain(d.get("name", ""), keep_lines=True).split("\n") if s]
+    first, last = split_name(shown, sort.group(1).strip() if sort else "")
+    end = max((b[3] for b in boxes), default=0)
+    lead = plain(x[end:end + 1500])[:400]
+    p = {"page_id": page["id"], "title": page["t"], "rev": page["rev"], "ts": page["ts"], "known_as": shown, "first": first, "last": last,
+         "box_name": names[0] if names else None, "full_name": plain(d.get("fullname", "")) or plain(d.get("birthname", "")) or None,
+         "sort": sort.group(1).strip() if sort else None, "dob": dob, "dob_precision": prec, "birth_place": plain(d.get("birthplace", "")) or None,
+         "birth_links": [t for t, _ in links(d.get("birthplace", ""))][:4],
+         "dod": dod, "dod_precision": dod_prec, "height": height_cm(d.get("height", "")), "position_text": plain(d.get("position", ""))[:120] or None,
+         "positions": positions(d.get("position", "")), "youth": _spells(d, "youth"), "college": _spells(d, "college"), "senior": _spells(d, ""),
+         "national": _spells(d, "national"), "managed": _manager_spells(d), "current": _club(d["currentclub"])[:2] if d.get("currentclub") else None,
+         "number": integer(d.get("clubnumber", "")), "total_apps": integer(d.get("totalcaps", "")), "total_goals": integer(d.get("totalgoals", "")),
+         "club_update": date(d.get("clubupdate", "") or d.get("pcupdate", ""))[0], "nat_update": date(d.get("nationalteamupdate", "") or d.get("ntupdate", ""))[0],
+         "cats": cats, "lead": lead, "templates": footer_templates(x[end:])}
+    return p
+
+
+_TPL = re.compile(r"\{\{\s*([^{}|\n<>#:]{3,90}?)\s*(?=[|}\n])")
+
+
+def footer_templates(x):
+    """Names of the navigation boxes at the foot of a page: '… squad 1994 FIFA World Cup', 'AC Milan managers' …"""
+    out = []
+    for m in _TPL.finditer(x):
+        n = re.sub(r"\s+", " ", m.group(1).replace("_", " ")).strip()
+        if re.search(r"squad|managers|head coaches|coaches|winners|scorers|of the year|ballon|golden|hall of fame|award", n, re.I) and not re.match(r"(?i)cite|fs |nat fs|football squad (?:player|start|end|mid)|medal", n):
+            out.append(n[:1].upper() + n[1:])
+    return list(dict.fromkeys(out))
+
+
+# ---------- clubs and national teams ----------
+def _first(d, *keys):
+    for k in keys:
+        if d.get(k) and plain(d[k]):
+            return d[k]
+    return ""
+
+
+def _colour(v):
+    v = plain(v or "").strip("# ").upper()
+    return "#" + v if re.fullmatch(r"[0-9A-F]{6}", v) else "#" + "".join(c * 2 for c in v) if re.fullmatch(r"[0-9A-F]{3}", v) else None
+
+
+def split_names(value):
+    """Nicknames as a list: line breaks, commas, slashes and 'or' separate them; brackets hold translations."""
+    out = []
+    for line in plain(value, keep_lines=True).split("\n"):
+        for part in re.split(r"\s*[,;/•·]\s*|\s+or\s+", re.sub(r"\([^()]*\)", "", line)):
+            part = part.strip(" \"'“”‘’«»*.")
+            if 1 < len(part) <= 50:
+                out.append(part)
+    return list(dict.fromkeys(out))[:12]
+
+
+def read_club(page):
+    x = strip_noise(page["x"])
+    boxes = find_templates(x, CLUB_BOX)
+    if not boxes:
+        return None
+    d = boxes[0][1]
+    founded, f_prec = date(_first(d, "founded", "established"))
+    gone, g_prec = date(_first(d, "dissolved", "defunct"))
+    ground = _first(d, "ground", "stadium")
+    mgr = _first(d, "manager", "coach", "headcoach", "mgr")
+    names = [s for s in plain(d.get("clubname", "") or d.get("name", ""), keep_lines=True).split("\n") if s]
+    return {"page_id": page["id"], "title": page["t"], "rev": page["rev"], "ts": page["ts"], "name": names[0] if names else base_title(page["t"]),
+            "full_name": plain(d.get("fullname", "")) or None, "short_name": plain(d.get("shortname", "")) or None, "nicknames": split_names(d.get("nickname", "")),
+            "founded": founded, "founded_precision": f_prec, "dissolved": gone, "dissolved_precision": g_prec,
+            "grounds": links(ground)[:4], "ground_text": plain(ground)[:160] or None, "capacity": integer(d.get("capacity", "")),
+            "managers": links(mgr)[:3], "manager_text": plain(mgr)[:120] or None, "manager_title": plain(d.get("mgrtitle", "") or d.get("managertitle", ""))[:60] or None,
+            "owner": plain(d.get("owner", ""))[:160] or None, "chairman": plain(d.get("chairman", "") or d.get("president", ""))[:120] or None,
+            "league_raw": d.get("league", "")[:160], "league": (links(d.get("league", "")) or [[None, plain(d.get("league", ""))[:80] or None]])[0], "season_page": plain(d.get("current", ""))[:80] or None,
+            "home_shirt": _colour(d.get("body1")), "home_shorts": _colour(d.get("shorts1")), "home_socks": _colour(d.get("socks1")),
+            "website": re.sub(r"^https?://", "", plain(d.get("website", "")))[:120] or None, "cats": categories(x), "lead": plain(x[boxes[0][3]:boxes[0][3] + 1500])[:400],
+            "templates": footer_templates(x[boxes[0][3]:]), "stub_box": len(d) < 3}
+
+
+def read_national(page):
+    x = strip_noise(page["x"])
+    boxes = find_templates(x, NATIONAL_BOX)
+    if not boxes:
+        return None
+    d = boxes[0][1]
+    conf = _first(d, "confederation")
+    code = plain(d.get("fifatrigramme", "")).strip()
+    return {"page_id": page["id"], "title": page["t"], "rev": page["rev"], "ts": page["ts"], "name": plain(d.get("name", "")) or base_title(page["t"]),
+            "nicknames": split_names(d.get("nickname", "")), "association": plain(d.get("association", ""))[:120] or None, "fifa_code": code if re.fullmatch(r"[A-Z]{3}", code) else None,
+            "confederation": next((c for c in ("UEFA", "CONMEBOL", "CONCACAF", "CAF", "AFC", "OFC") if re.search(rf"\b{c}\b", plain(conf) + " " + conf)), None),
+            "coach": links(_first(d, "coach", "headcoach", "manager"))[:2], "captain": links(d.get("captain", ""))[:2], "grounds": links(_first(d, "homestadium", "stadium"))[:3],
+            "most_caps": plain(d.get("mostcaps", ""))[:120] or None, "top_scorer": plain(d.get("topscorer", ""))[:120] or None,
+            "first_game": date_first(d.get("firstgame", "")), "home_shirt": _colour(d.get("body1")), "home_shorts": _colour(d.get("shorts1")), "home_socks": _colour(d.get("socks1")),
+            "cats": categories(x), "lead": plain(x[boxes[0][3]:boxes[0][3] + 1500])[:400], "templates": footer_templates(x[boxes[0][3]:])}
+
+
+def date_first(v):
+    ys = re.findall(r"\b(1[89]\d\d|20\d\d)\b", plain(v))
+    return int(ys[-1]) if ys else None
+
+
+# ---------- grounds ----------
+def _span(text):
+    """The years in brackets after a tenant or former name: '(1998–present)' -> (1998, None, True)."""
+    m = re.findall(r"\(([^()]*\d{4}[^()]*)\)", text)
+    return years(m[-1]) if m else (None, None, False)
+
+
+def read_venue(page):
+    x = strip_noise(page["x"])
+    boxes = find_templates(x, VENUE_BOX)
+    if not boxes:
+        return None
+    d = boxes[0][1]
+    opened, o_prec = date(_first(d, "opened", "built", "inaugurated"))
+    closed, c_prec = date(_first(d, "closed", "demolished"))
+    demolished, _ = date(d.get("demolished", ""))
+    tenants = []
+    raw = _first(d, "tenants", "tenant")
+    lines = [ln for ln in re.split(r"<\s*/?\s*br\s*/?\s*>|\n|\{\{\s*(?:ubl|unbulleted list|plainlist|hlist|flatlist)\s*\||(?<=\}\})\s*,", raw, flags=re.I) if ln.strip()]
+    for ln in lines:
+        for piece in re.split(r"(?<=\))\s*,\s*(?=\[\[)|\|(?=\s*\[\[)", ln):
+            s, e, o = _span(plain(piece))
+            for t, lab in links(piece)[:3]:
+                tenants.append({"team": t, "name": lab, "start": s, "end": e, "open": o})
+    former = []
+    for ln in plain(_first(d, "formernames", "formername"), keep_lines=True).split("\n"):
+        nm = re.sub(r"\s*\([^()]*\)\s*", " ", ln).strip(" ,;")
+        if 2 < len(nm) <= 80:
+            s, e, _ = _span(ln)
+            former.append((nm, s, e))
+    c = re.search(r"\{\{\s*coord\s*\|([^{}]*)\}\}", x, re.I)
+    seats = plain(d.get("seatingcapacity", "") or d.get("capacity", ""), keep_lines=True)
+    return {"page_id": page["id"], "title": page["t"], "rev": page["rev"], "ts": page["ts"], "name": (plain(d.get("name", "") or d.get("stadiumname", ""), keep_lines=True).split("\n")[0] or base_title(page["t"])),
+            "full_name": plain(d.get("fullname", ""))[:160] or None, "nicknames": split_names(d.get("nickname", "")), "former": former[:12], "location": plain(_first(d, "location", "address"))[:200] or None,
+            "location_links": [t for t, _ in links(_first(d, "location"))][:4], "coords": coordinates(c.group(1)) if c else None, "capacity": venue_capacity(seats), "capacity_text": seats.replace("\n", "; ")[:200] or None,
+            "opened": opened, "opened_precision": o_prec, "closed": closed, "closed_precision": c_prec, "demolished": demolished, "surface": plain(d.get("surface", ""))[:120] or None,
+            "owner": plain(d.get("owner", ""))[:120] or None, "architect": plain(d.get("architect", ""))[:160] or None, "record_attendance": venue_capacity(re.sub(r"\([^()]*\)", "", plain(d.get("recordattendance", ""), keep_lines=True))),
+            "record_attendance_text": plain(d.get("recordattendance", ""))[:200] or None, "tenants": tenants[:25], "cats": categories(x), "lead": plain(x[boxes[0][3]:boxes[0][3] + 1500])[:400]}
+
+
+def venue_capacity(text):
+    """The football capacity when several are listed, otherwise the first believable number."""
+    best = None
+    for ln in text.split("\n"):
+        n = [int(re.sub(r"\D", "", m)) for m in re.findall(r"(?<![\d.])\d{1,3}(?:[, ]\d{3})+|(?<![\d.])\d{3,6}\b", ln)]
+        n = [v for v in n if 100 <= v <= 250000 and not 1850 <= v <= 2035]
+        if not n:
+            continue
+        if re.search(r"football|soccer", ln, re.I) and not re.search(r"american|college|gridiron|\bnfl\b", ln, re.I):
+            return n[0]
+        best = best or n[0]
+    return best
+
+
+def coordinates(args):
+    """{{coord|51|33|18|N|0|6|30|W}} or {{coord|51.5|-0.1}} -> (lat, lon)"""
+    a = [s.strip() for s in args.split("|") if s.strip()]
+    a = [s for s in a if re.fullmatch(r"-?\d+(?:\.\d+)?|[NSEW]", s)]
+    try:
+        ns = next((i for i, s in enumerate(a) if s in "NS"), None)
+        if ns is None:
+            lat, lon = float(a[0]), float(a[1])
+        else:
+            ew = next(i for i, s in enumerate(a) if s in "EW")
+            dms = lambda p: sum(float(v) / 60 ** i for i, v in enumerate(p[:3]))
+            lat = dms(a[:ns]) * (-1 if a[ns] == "S" else 1)
+            lon = dms(a[ns + 1:ew]) * (-1 if a[ew] == "W" else 1)
+    except (ValueError, IndexError, StopIteration):
+        return None
+    return (round(lat, 5), round(lon, 5)) if -90 <= lat <= 90 and -180 <= lon <= 180 else None

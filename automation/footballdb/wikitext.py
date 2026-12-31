@@ -1,0 +1,384 @@
+"""Reading Wikipedia's source text: templates, links, years, dates, numbers and heights.
+
+Pure functions with no network or database access, so every rule here is covered by test_wikitext.py.
+"""
+import html
+import re
+
+LINK = re.compile(r"\[\[([^\[\]|\n]*)(?:\|([^\[\]\n]*))?\]\]")
+_TOKEN = re.compile(r"\[\[[^\[\]\n]*\]\]|\{\{|\}\}|\|")
+_COMMENT = re.compile(r"<!--.*?-->", re.S)
+_REF = re.compile(r"<ref\b[^>]*?/\s*>|<ref\b[^>]*>.*?</ref\s*>", re.S | re.I)
+_NOWIKI = re.compile(r"</?nowiki\s*/?>", re.I)
+
+
+def strip_noise(text):
+    """Remove comments and footnotes. They can hold braces and pipes that would break the template reader."""
+    return _NOWIKI.sub("", _REF.sub("", _COMMENT.sub("", text)))
+
+
+# ---------- templates ----------
+def read_template(text, start):
+    """text[start:] begins with '{{'. Returns (name, [(key or None, value)], end), or None if it never closes."""
+    depth, pieces, last = 0, [], start + 2
+    for m in _TOKEN.finditer(text, start):
+        tok = m.group()
+        if tok == "{{":
+            depth += 1
+        elif tok == "}}":
+            depth -= 1
+            if depth == 0:
+                pieces.append(text[last:m.start()])
+                name = pieces[0].strip()
+                params = []
+                for p in pieces[1:]:
+                    k, eq, v = p.partition("=")
+                    # "=" only names a parameter when it comes before any nested template or link
+                    if eq and "{{" not in k and "[[" not in k and "<" not in k:
+                        params.append((k.strip(), v.strip()))
+                    else:
+                        params.append((None, p.strip()))
+                return name, params, m.end()
+        elif tok == "|" and depth == 1:
+            pieces.append(text[last:m.start()])
+            last = m.end()
+    return None
+
+
+def key(name):
+    """Parameter names are written many ways (national_caps1, nationalcaps1, National caps1): one spelling for all."""
+    return re.sub(r"[\s_\-]+", "", name).lower()
+
+
+def find_templates(text, name_rx):
+    """Every template whose name matches name_rx, outermost first: [(name, {key: value}, start, end)]."""
+    out, pos = [], 0
+    rx = re.compile(r"\{\{\s*(?:template\s*:\s*)?(?=(?:" + name_rx + r"))", re.I)
+    while True:
+        m = rx.search(text, pos)
+        if not m:
+            return out
+        t = read_template(text, m.start())
+        if not t:                                     # never closes: try to end it at a line holding only "}}"
+            stop = text.find("\n}}", m.start())
+            t = read_template(text[:stop + 3], m.start()) if stop > 0 else None
+            if not t:
+                pos = m.end()
+                continue
+        name, params, end = t
+        d, n = {}, 0
+        for k, v in params:
+            if k is None:
+                n += 1
+                k = str(n)
+            k = key(k)
+            if v or k not in d:                       # the last value wins, but an empty repeat doesn't erase a real one
+                d[k] = v
+        out.append((re.sub(r"\s+", " ", name.replace("_", " ")).strip(), d, m.start(), end))
+        pos = end
+
+
+# ---------- text ----------
+_KEEP_FIRST = {"nowrap", "nobold", "small", "smaller", "abbr", "big", "larger", "nobr", "no wrap", "resize", "normal", "noitalic", "nobreak", "center", "allow wrap", "wrap", "midsize", "sort", "tooltip", "bold", "italic correction", "nowr"}
+_LISTS = {"ubl", "unbulleted list", "hlist", "flatlist", "plainlist", "br entries", "bulleted list", "plain list", "flat list", "ublist", "ubli", "br list", "unbulleted", "cslist", "comma separated entries", "blist", "collapsible list", "br separated entries", "brentries"}
+_DASH = {"snd", "spnd", "ndash", "en dash", "–", "spaced ndash", "spaced en dash", "dash", "endash", "nsndns", "spndash", "snds", "mdash", "em dash"}
+_SPACE = {"nbsp", "spaces", "space", "pad", "thinsp", "thin space", "sp", "break", "br", "clear", "ns"}
+
+
+def _one(name, params):
+    n = re.sub(r"\s+", " ", name.replace("_", " ")).strip().lower()
+    pos = [v for k, v in params if k is None or re.fullmatch(r"\d+", k)]
+    if n in _KEEP_FIRST:
+        if n == "sort" and len(pos) > 1:
+            return pos[1]
+        if n == "resize" and len(pos) > 1:
+            return pos[1]
+        return pos[0] if pos else ""
+    if n in _LISTS:
+        vals = pos if pos else [v for k, v in params if v and not re.search(r"style|class|title|indent|framestyle", k or "", re.I)]
+        return "\n".join(re.sub(r"^\s*[*#]+\s*", "", ln) for v in vals for ln in v.split("\n"))
+    if n in _DASH:
+        return "–"
+    if n in _SPACE:
+        return "\n" if n in ("break", "br", "clear") else " "
+    if n in ("circa", "c.", "ca", "circa.", "c"):
+        return "c. " + " – ".join(pos[:2])
+    if n in ("lang", "langx") and len(pos) > 1:
+        return pos[1]
+    if n.startswith("lang-") and pos:
+        return pos[0]
+    if n in ("sortname", "sort name", "sn") and len(pos) > 1:
+        return f"{pos[0]} {pos[1]}"
+    if n in ("nihongo", "transl", "transliteration", "transl.") and pos:
+        return pos[0] if n == "nihongo" else pos[-1]
+    if n in ("ill", "interlanguage link", "interlanguage link multi", "link-interwiki", "illm", "ill-wd2"):
+        lt = next((v for k, v in params if k in ("lt", "display")), None)
+        return lt or (pos[0] if pos else "")
+    if n in ("flag", "flagu", "flagcountry", "flag decoration name", "country", "fb", "fbu", "fbw", "fb-rt", "flagg") and pos:
+        return pos[0]
+    if n in ("!", "pipe"):
+        return "|"
+    if n in ("=",):
+        return "="
+    if n in ("'", "'s", "’"):
+        return "'s" if n == "'s" else "'"
+    if n in ("start date", "start date and age", "start-date", "start-date and age", "start date and years ago", "end date", "end date and age", "film date", "date", "start and end dates", "founded date and age", "foundation date and age"):
+        return "/".join(p for p in pos[:3] if p)
+    if n in ("birth date", "birth date and age", "death date", "death date and age", "birth year and age", "birth-date", "birth-date and age", "dob", "bda", "dda"):
+        return "/".join(p for p in pos[:3] if p)
+    if n in ("url", "official url", "official website") and pos:
+        return pos[0]
+    if n in ("formatnum", "val", "number", "gaps", "fmt") and pos:
+        return pos[0]
+    if m := re.match(r"(?:formatnum|lc|uc|lcfirst|ucfirst)\s*:\s*(.+)", name, re.S | re.I):      # {{formatnum: 61905}}
+        return m.group(1)
+    if n in ("convert", "cvt") and pos:
+        return " ".join(pos[:2])
+    if n in ("height",):
+        return " ".join(f"{v} {k}" for k, v in params if k in ("m", "cm", "ft", "in", "meters", "feet", "inches"))
+    if n in ("frac", "fraction") and pos:
+        return pos[0]
+    return ""
+
+
+def expand(text, depth=0):
+    """Replace templates with the text they show (or nothing), innermost first."""
+    if "{{" not in text or depth > 8:
+        return text
+    out, pos = [], 0
+    while True:
+        i = text.find("{{", pos)
+        if i < 0:
+            out.append(text[pos:])
+            break
+        t = read_template(text, i)
+        if not t:
+            out.append(text[pos:i])
+            pos = i + 2
+            continue
+        name, params, end = t
+        out.append(text[pos:i])
+        out.append(expand(_one(name, params), depth + 1))
+        pos = end
+    return "".join(out)
+
+
+_TAG_BREAK = re.compile(r"<\s*/?\s*br\s*/?\s*>|</?(?:p|li|ul|ol|div)\b[^>]*>", re.I)
+_TAG = re.compile(r"</?[a-zA-Z][^<>]*>")
+_EXT = re.compile(r"\[(?:https?:)?//[^\s\]]+\s*([^\]]*)\]")
+
+
+def plain(text, keep_lines=False):
+    """What a reader sees: links become their label, templates their text, tags and quote marks go."""
+    t = expand(strip_noise(text or ""))
+    t = _TAG_BREAK.sub("\n", t)
+    t = _TAG.sub("", t)
+    t = LINK.sub(lambda m: (m.group(2) if m.group(2) else m.group(1).lstrip(":")), t)
+    t = _EXT.sub(r"\1", t)
+    t = re.sub(r"'{2,}", "", t)
+    t = html.unescape(t).replace("\u00a0", " ").replace("\u200e", "").replace("\u200b", "").replace("\u00ad", "").replace("\ufeff", "")
+    if keep_lines:
+        return "\n".join(x for x in (re.sub(r"[ \t]+", " ", ln).strip(" *#;:") for ln in t.split("\n")) if x)
+    return re.sub(r"\s+", " ", t).strip()
+
+
+def title_of(target):
+    """A link target as an article title: no section, spaces for underscores, first letter upper-case."""
+    t = html.unescape(target).replace("_", " ").split("#")[0]
+    t = re.sub(r"\s+", " ", t).strip().lstrip(":").strip()
+    return t[:1].upper() + t[1:] if t else ""
+
+
+def links(text):
+    """[(article title, label)] for every article link, including {{ill|…}} links; files and categories are left out."""
+    out = []
+    t = strip_noise(text or "")
+    for m in LINK.finditer(t):
+        tgt = title_of(m.group(1))
+        if not tgt or re.match(r"(?i)(file|image|category|template|wikipedia|help|portal|wikt|w|d|s|wikidata|[a-z]{2,3}(-[a-z]+)?):", tgt):
+            continue
+        out.append((tgt, plain(m.group(2) or m.group(1)), m.start()))
+    for name, d, s, _ in find_templates(t, r"ill\s*\||interlanguage link|ill-wd2|illm"):
+        if d.get("1"):
+            out.append((title_of(d["1"]), plain(d.get("lt") or d.get("display") or d["1"]), s))
+    if "ortname" in t:                                # {{sortname|Tom|Parker|Tom Parker (footballer)}} is a link too
+        for name, d, s, _ in find_templates(t, r"sort ?name\s*\|"):
+            shown = f"{plain(d.get('1', ''))} {plain(d.get('2', ''))}".strip()
+            if shown and not d.get("nolink"):
+                out.append((title_of(d.get("3") or shown + (f" ({d['dab']})" if d.get("dab") else "")), shown, s))
+    out.sort(key=lambda x: x[2])
+    return [(a, b) for a, b, _ in out]
+
+
+def categories(text):
+    return [title_of(m.group(1)) for m in re.finditer(r"\[\[\s*[Cc]ategory\s*:\s*([^\]|\n]+)(?:\|[^\]\n]*)?\]\]", text)]
+
+
+# ---------- numbers ----------
+def integer(text):
+    """First whole number in a cell ('606', '{{0}}5', '1,006', '12 (3)', '37+'), or None ('?', '', '—')."""
+    t = plain(text)
+    m = re.search(r"(?<![\d.])(\d{1,3}(?:[,\u202f\u2009 ]\d{3})+|\d+)(?![\d]*\.\d)", t)
+    if not m or re.match(r"^\s*\?", t):
+        return None
+    n = int(re.sub(r"\D", "", m.group(1)))
+    return n if n < 10_000_000 else None
+
+
+# ---------- years ----------
+_DASHES = r"[\u2013\u2014\u2012\u2010\u2011\u2212\-~\u2192/]|\bto\b|\buntil\b"
+_YEAR = r"(?:1[89]\d\d|20\d\d)"
+_NOW = r"(?:present|current|now|date|today|ongoing)"
+
+
+def years(text):
+    """'2003–2004' -> (2003, 2004, False); '2021–' -> (2021, None, True); '1976' -> (1976, 1976, False);
+    '2001–2003, 2005' -> (2001, 2005, False). Nothing readable -> (None, None, False)."""
+    t = plain(text)
+    t = re.sub(r"(?i)\bc(?:irca|a)?\.?\s*(?=\d)", "", t)
+    t = re.sub(r"(\d{4})s\b", r"\1", t)
+    if not t or not re.search(r"\d{4}|\d{2}\?\?", t):
+        return None, None, False
+    # drop months and days: "July 2010 – January 2011"
+    t = re.sub(r"(?i)\b(?:\d{1,2}(?:st|nd|rd|th)?\s+)?(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s*(?:\d{1,2},?\s+)?(?=\d{4})", "", t)
+    t = re.sub(r"(?i)\b(?:spring|summer|autumn|fall|winter|early|late|mid|season)\b-?\s*", "", t)
+    spans = []
+    rx = re.compile(rf"(?P<a>{_YEAR})\s*(?:(?P<d>{_DASHES})\s*(?P<b>{_YEAR}|\d\d(?!\d)|{_NOW}|\?+)?)?|(?P<u>\?+|\d\d\?\?)\s*(?:{_DASHES})\s*(?P<b2>{_YEAR})|(?<!\d)(?:^|\s)(?:{_DASHES})\s*(?P<b3>{_YEAR})", re.I)
+    for m in rx.finditer(t):
+        if m.group("a"):
+            a = int(m.group("a"))
+            if not m.group("d"):
+                spans.append((a, a, False))
+                continue
+            b = m.group("b")
+            if not b:
+                spans.append((a, None, True))
+            elif b[0] == "?":
+                spans.append((a, None, False))
+            elif re.fullmatch(_NOW, b, re.I):
+                spans.append((a, None, True))
+            elif len(b) == 2:
+                e = a // 100 * 100 + int(b)
+                if e < a:
+                    e += 100
+                spans.append((a, e, False))
+            else:
+                spans.append((a, int(b), False))
+        elif m.group("b2") or m.group("b3"):
+            spans.append((None, int(m.group("b2") or m.group("b3")), False))
+    if not spans:
+        return None, None, False
+    starts = [s for s, _, _ in spans if s]
+    ends = [e for _, e, _ in spans if e]
+    is_open = any(o for _, _, o in spans[-1:])
+    return (min(starts) if starts else None), (None if is_open or not ends else max(ends)), is_open
+
+
+# ---------- dates ----------
+MONTHS = {m: i + 1 for i, m in enumerate("january february march april may june july august september october november december".split())}
+MONTHS.update({k[:3]: v for k, v in list(MONTHS.items())})
+MONTHS["sept"] = 9
+
+
+def _iso(y, m=None, d=None):
+    try:
+        y = int(y)
+        m = int(m) if m else None
+        d = int(d) if d else None
+    except (TypeError, ValueError):
+        return None
+    if not 1000 < y < 2100:
+        return None
+    if m and not 1 <= m <= 12:
+        return None
+    if d and not 1 <= d <= [31, 29 if y % 4 == 0 and (y % 100 or y % 400 == 0) else 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][(m or 1) - 1]:
+        return None
+    if m and d:
+        return f"{y:04d}-{m:02d}-{d:02d}", "day"
+    if m:
+        return f"{y:04d}-{m:02d}-01", "month"
+    return f"{y:04d}-01-01", "year"
+
+
+def date(text, which=0):
+    """(ISO date, 'day'|'month'|'year') or (None, None). which=1 reads the second date of {{death date and age|…}} (the birth)."""
+    t = strip_noise(text or "")
+    for name, d, _, _ in find_templates(t, r"(?:birth|death|b-da|bda|dob|dda|start|end|d-da|foundation|founded|date)"):
+        n = name.lower()
+        pos = [plain(d[str(i)]) for i in range(1, 9) if str(i) in d]
+        nums = [p for p in pos if re.fullmatch(r"\d{1,4}", p)]
+        if len(nums) == len(pos) and nums:
+            block = nums[which * 3:which * 3 + 3]
+            if block and len(block[0]) == 4:
+                r = _iso(*block)
+                if r:
+                    return r
+        if pos:
+            r = date_text(pos[which] if len(pos) > which else "")
+            if r[0]:
+                return r
+        if "based on age" in n and pos:
+            return None, None
+    return date_text(plain(t)) if which == 0 else (None, None)
+
+
+def date_text(t):
+    """'24 June 1987', 'June 24, 1987', '1987-06-24', 'June 1987', '1987'"""
+    t = t.strip()
+    m = re.search(r"\b(\d{4})[-/](\d{1,2})[-/](\d{1,2})\b", t)
+    if m and (r := _iso(*m.groups())):
+        return r
+    m = re.search(r"\b(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?([A-Za-z]{3,9})\.?,?\s+(\d{4})\b", t)
+    if m and m.group(2).lower() in MONTHS and (r := _iso(m.group(3), MONTHS[m.group(2).lower()], m.group(1))):
+        return r
+    m = re.search(r"\b([A-Za-z]{3,9})\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})\b", t)
+    if m and m.group(1).lower() in MONTHS and (r := _iso(m.group(3), MONTHS[m.group(1).lower()], m.group(2))):
+        return r
+    m = re.search(r"\b([A-Za-z]{3,9})\.?\s+(\d{4})\b", t)
+    if m and m.group(1).lower() in MONTHS and (r := _iso(m.group(2), MONTHS[m.group(1).lower()])):
+        return r
+    m = re.search(r"\b(1[0-9]\d\d|20\d\d)\b", t)
+    if m and (r := _iso(m.group(1))):
+        return r
+    return None, None
+
+
+# ---------- height ----------
+def height_cm(text):
+    """Centimetres from {{height|m=1.70}}, '1.70 m', '183 cm', '6 ft 1 in', 5'11\". Out-of-range values are dropped."""
+    t = strip_noise(text or "")
+    val = None
+    for name, d, _, _ in find_templates(t, r"height|convert|cvt|infobox person/height"):
+        n = name.lower()
+        num = lambda k: float(m.group()) if (m := re.search(r"\d+(?:\.\d+)?", plain(d.get(k, "")))) else None
+        if n.startswith("height") or n.startswith("infobox"):
+            m_, cm, ft, inch = num("m") or num("meters"), num("cm"), num("ft") or num("feet"), num("in") or num("inches") or 0
+            if m_:
+                val = m_ * 100
+            elif cm:
+                val = cm
+            elif ft:
+                val = ft * 30.48 + inch * 2.54
+        else:
+            a, unit = num("1"), plain(d.get("2", "")).lower()
+            if a and unit in ("m", "metre", "metres"):
+                val = a * 100
+            elif a and unit == "cm":
+                val = a
+            elif a and unit in ("ft", "foot", "feet"):
+                val = a * 30.48 + (num("3") or 0) * 2.54
+            elif a and unit in ("ftin", "ft in"):
+                val = a * 30.48
+        if val:
+            break
+    if val is None:
+        p = plain(t).replace(",", ".")
+        if m := re.search(r"\b([12]\.\d{1,3})\s*(?:m\b|metres|meters|$|\()", p):
+            val = float(m.group(1)) * 100
+        elif m := re.search(r"\b(1\d\d|2[0-2]\d)\s*cm", p):
+            val = float(m.group(1))
+        elif m := re.search(r"\b([4-7])\s*(?:ft|feet|foot|'|\u2032|\u2019)\.?\s*(\d{1,2}(?:\.\d+)?)?\s*(?:(\u00bd|1/2))?", p):
+            val = int(m.group(1)) * 30.48 + (float(m.group(2)) if m.group(2) else 0) * 2.54 + (1.27 if m.group(3) else 0)
+        elif m := re.search(r"\b([12]\.\d\d)\b", p):
+            val = float(m.group(1)) * 100
+    return round(val) if val and 140 <= val <= 215 else None

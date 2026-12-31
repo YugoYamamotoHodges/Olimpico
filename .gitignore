@@ -5,3 +5,6 @@ node_modules
 automation/node_modules
 automation/state
 __pycache__/
+automation/footballdb/football-data/
+*.duckdb
+*.sqlite

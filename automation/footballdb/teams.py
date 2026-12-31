@@ -1,0 +1,212 @@
+"""Teams, countries, competitions and grounds: who is who, what kind of team it is, and which country it belongs to."""
+import json
+import re
+from collections import Counter, defaultdict
+
+from names import fold, norm
+from pages import base_title
+from titles import name_id
+
+WOMEN = re.compile(r"\bwom[ae]n|\bladies\b|\bw\.?f\.?c\b|\(w\)|femen[iì]|f[eé]min|femin|\bgirls|\bdam(?:er|fotboll|lag)\b|kvinne|frauen|\bvrouwen|\bž?fk ljuboten|calcio femminile|\bWFC\b|\blfc\b(?=.*ladies)", re.I)
+OTHER_CODE = re.compile(r"futsal|beach soccer|indoor soccer|rugby|cricket|hockey|basketball|gridiron|american football|australian rules|gaelic|arena soccer|\bfive-a-side|mini-?football|esports|paralympic|deaf|\bcerebral|blind", re.I)
+RESERVE = re.compile(r"(?:\b(?:reserves?|castilla|atl[eè]tic b|b team|second team|amateure|next gen|futuro|promesas|b-team|juvenil a?)\b|\s(?:II|III|B|C|2|3)$|^jong |\s\(?(?:II|B)\)?(?: \(.*\))?$|\bU-?2[0-3]$|\bunder-?2[0-3]s?$|\bvilla?real b\b)", re.I)
+RESERVE_NAMES = {"Barcelona Atlètic", "FC Barcelona Atlètic", "Sevilla Atlético", "Atlético Madrileño", "Atlético Madrid B", "Bilbao Athletic", "Real Madrid Castilla", "Real Sociedad B", "Valencia CF Mestalla", "Atlético Malagueño", "Sporting de Gijón B", "RCD Mallorca B", "Deportivo Fabril", "Celta Fortuna", "Celta de Vigo B", "Betis Deportivo Balompié", "Milan Futuro", "Juventus Next Gen", "Atalanta U23", "Inter Milan U23", "Recreativo Granada", "CA Osasuna B", "Athletic Bilbao B", "Real Valladolid Promesas"}
+YOUTH = re.compile(r"\b(?:academy|youth|juniors? academy|u-?1\d|under-?1\d|cadets?|juvenil(?:es)?|primavera|la masia|la f[aá]brica|jugend|nachwuchs|schoolboys?|development squad|under-?\d\ds? and academy|formation|cantera)\b", re.I)
+COLLEGE = re.compile(r"\bmen's soccer\b|college soccer|\bncaa\b", re.I)
+NAT_YOUTH = re.compile(r"under-?\s?\d\d|\bu-?\d\d\b|youth|olympic|schoolboy|\bjunior|amateur|military|\bB\b|\bB'|\bA'|'B'|\bC team|student|university|\blocal\b|\bXI\b", re.I)
+SENIOR = re.compile(r"^(.+?) (?:men's )?national (?:association )?(?:men's )?(?:football|soccer) team$", re.I)
+
+FORMER = {"Soviet Union", "Yugoslavia", "Czechoslovakia", "East Germany", "Serbia and Montenegro", "Saarland", "Netherlands Antilles", "South Vietnam", "South Yemen", "North Yemen", "North Vietnam", "Bohemia", "CIS", "Zaire", "United Arab Republic", "West Germany", "Mandatory Palestine", "Ireland (1882–1950)", "Unified Team"}
+
+
+class Wiki:
+    """Wikidata's answers for teams, grounds, places and classes, held in memory."""
+
+    def __init__(self, con, kinds=("team", "venue", "other")):
+        self.f, self.d = defaultdict(lambda: defaultdict(list)), defaultdict(lambda: defaultdict(list))
+        marks = ",".join("?" * len(kinds))
+        for i, p, v in con.execute(f"SELECT f.id, f.prop, f.value FROM facts f JOIN done d ON d.id = f.id WHERE d.kind IN ({marks})", kinds):
+            if v not in self.f[i][p]:
+                self.f[i][p].append(v)
+        for i, p, t, s, e, how, rank in con.execute(f'SELECT f.id, f.prop, f.target, f.start, f."end", f.how, f.rank FROM dated f JOIN done d ON d.id = f.id WHERE d.kind IN ({marks})', kinds):
+            if rank != "deprecated" and t:
+                self.d[i][p].append((t, s, e, how, rank))
+
+    def one(self, i, prop):
+        v = self.f[i].get(prop) if i in self.f else None
+        return v[0] if v else None
+
+    def label(self, i):
+        return self.one(i, "label") or self.one(i, "label_mul")
+
+    def items(self, i, prop):
+        return [int(v[1:]) for v in (self.f[i].get(prop, []) if i in self.f else []) if v[:1] == "Q" and v[1:].isdigit()]
+
+    def num(self, i, prop):
+        try:
+            return int(float(self.one(i, prop)))
+        except (TypeError, ValueError):
+            return None
+
+    def year(self, i, prop):
+        v = self.one(i, prop)
+        return iso_date(v)
+
+
+def iso_date(v):
+    """'1899-11-29T00:00:00Z' -> ('1899-11-29', 'day'); 1 January means that only the year is known."""
+    m = re.match(r"^(\d{4})-(\d\d)-(\d\d)", v or "")
+    if not m or m.group(1) == "0000":
+        return None, None
+    y, mo, d = m.groups()
+    if mo in ("00", "01") and d in ("00", "01"):
+        return f"{y}-01-01", "year"
+    return f"{y}-{mo}-{d}", "day" if d not in ("00", "01") else "month"
+
+
+def as_year(v):
+    m = re.match(r"^(\d{4})", v or "")
+    return int(m.group(1)) if m and 1850 <= int(m.group(1)) <= 2030 else None
+
+
+def team_kind(title, name, box, cats, classes):
+    """club, reserve, youth, college, national, national youth, representative, other — or None for women's teams, which stay out of this database."""
+    cat = " | ".join(cats)
+    cls = " | ".join(classes)
+    t = base_title(title or name or "")
+    if WOMEN.search(title or "") or WOMEN.search(cls) or re.search(r"(?i)women's (?:association )?(?:football|soccer)(?: clubs)? (?:clubs|teams)|\bwomen's national", cat) and not re.search(r"(?i)\bmen's", cat):
+        return None
+    if OTHER_CODE.search(title or "") or OTHER_CODE.search(cls) or box != "national" and re.search(r"(?i)futsal clubs|beach soccer clubs|indoor soccer (?:teams|clubs)|american football teams|rugby|major arena soccer|major indoor soccer|gaelic", cat) and not re.search(r"(?i)(?<!futsal )(?<!beach )association football clubs|football clubs in|soccer clubs in", cat):
+        return "other"
+    if box == "national" or SENIOR.match(t) or re.search(r"(?i)national .*(?:football|soccer) team|national football .* team", t):
+        rest = re.sub(r"(?i)national (?:association )?(?:football|soccer) team|men's", "", t)
+        if NAT_YOUTH.search(rest) or NAT_YOUTH.search(t.split("national")[-1]) or re.search(r"(?i)under-\d\d|youth|olympic|amateur|military|student", cls):
+            return "national youth"
+        return "national" if SENIOR.match(t) else "representative"
+    if re.search(r"(?i)college|university sport", cls) and COLLEGE.search(t + cat) or COLLEGE.search(t):
+        return "college"
+    if YOUTH.search(t) and not re.search(r"(?i)football clubs in", cat) or re.search(r"(?i)\byouth team|football academy|academies", cls + cat) and not re.search(r"(?i)football clubs in|soccer clubs in", cat):
+        return "youth"
+    if t in RESERVE_NAMES or RESERVE.search(t) or re.search(r"(?i)reserve team|reserve side", cls) or re.search(r"(?i)reserve teams?\b", cat):
+        return "reserve"
+    if re.search(r"(?i)representative teams|all-star|\bXI\b", cat + t):
+        return "representative"
+    return "club"
+
+
+class Countries:
+    """Football nations, keyed by the Wikidata number of the country itself."""
+
+    def __init__(self):
+        self.row, self.by_name = {}, {}
+
+    def add(self, cid, name, code=None, conf=None, former=False):
+        if cid not in self.row:
+            self.row[cid] = {"country_id": cid, "name": name, "fifa_code": code, "confederation": conf, "is_former": former, "successor_id": None}
+            self.by_name.setdefault(fold(name), cid)
+        return cid
+
+    def alias(self, name, cid):
+        self.by_name.setdefault(fold(name), cid)
+
+    def find(self, text):
+        """The country a phrase names, reading from the end: 'Ashington, Northumberland, England' -> England."""
+        if not text:
+            return None
+        t = re.sub(r"(?i)\(?(?:now|present[- ]day|modern[- ]day|today(?:'s)?|current(?:ly)?)\s+(?:in |part of )?([^(),]+)\)?", r", \1", text)
+        for part in reversed([p for p in re.split(r"[,()/;]| in (?=[A-Z])", t) if p.strip()]):
+            k = fold(re.sub(r"(?i)^\s*(?:the|republic of (?!ireland|the congo|korea))\s+", "", part))
+            if k in self.by_name:
+                return self.by_name[k]
+        return None
+
+
+COUNTRY_ALIASES = {
+    "England": ["ENG"], "Republic of Ireland": ["Ireland", "Irish Free State"], "United States": ["USA", "U.S.", "United States of America", "US", "Puerto Rico (US)"], "South Korea": ["Korea Republic", "Korea, South", "Korea"], "North Korea": ["Korea DPR", "Korea, North"],
+    "Ivory Coast": ["Côte d'Ivoire", "Cote d'Ivoire"], "DR Congo": ["Democratic Republic of the Congo", "Zaire", "Congo DR", "Democratic Republic of Congo", "Congo-Kinshasa", "Belgian Congo"], "Congo": ["Republic of the Congo", "Congo-Brazzaville", "Congo Republic"],
+    "Czech Republic": ["Czechia", "Czech Rep.", "Bohemia", "Moravia"], "Turkey": ["Türkiye", "Turkiye"], "China": ["China PR", "People's Republic of China"], "Bosnia and Herzegovina": ["Bosnia-Herzegovina", "Bosnia", "SR Bosnia and Herzegovina"], "North Macedonia": ["Macedonia", "FYR Macedonia", "Republic of Macedonia", "SR Macedonia"],
+    "Cape Verde": ["Cabo Verde", "Cape Verde Islands"], "Eswatini": ["Swaziland"], "Myanmar": ["Burma"], "Timor-Leste": ["East Timor"], "Gambia": ["The Gambia"], "Netherlands": ["The Netherlands", "Holland"], "United Arab Emirates": ["UAE"], "Soviet Union": ["USSR", "Russian SFSR", "Ukrainian SSR", "Georgian SSR", "Soviet"],
+    "Yugoslavia": ["SFR Yugoslavia", "Kingdom of Yugoslavia", "FPR Yugoslavia", "SFRY"], "Serbia and Montenegro": ["FR Yugoslavia"], "Serbia": ["SR Serbia"], "Croatia": ["SR Croatia"], "Slovenia": ["SR Slovenia"], "Montenegro": ["SR Montenegro"], "East Germany": ["GDR"], "Germany": ["West Germany", "Nazi Germany", "German Empire", "Weimar Republic"],
+    "Curaçao": ["Curacao"], "São Tomé and Príncipe": ["Sao Tome and Principe"], "Saint Kitts and Nevis": ["St. Kitts & Nevis", "St Kitts and Nevis"], "Saint Lucia": ["St. Lucia"], "Saint Vincent and the Grenadines": ["St. Vincent & Grenadines"], "Hong Kong": ["British Hong Kong", "Hongkong"], "Chinese Taipei": ["Taiwan"], "Palestine": ["State of Palestine", "Mandatory Palestine"],
+    "Vietnam": ["South Vietnam"], "Russia": ["Russian Empire"], "Austria": ["Austria-Hungary"], "Italy": ["Kingdom of Italy"], "Brunei": ["Brunei Darussalam"], "Trinidad and Tobago": ["Trinidad"], "Benin": ["Dahomey"], "Burkina Faso": ["Upper Volta"], "Zimbabwe": ["Rhodesia"], "Zambia": ["Northern Rhodesia"], "Ghana": ["Gold Coast"], "Sri Lanka": ["Ceylon"], "Suriname": ["Dutch Guiana"], "Guyana": ["British Guiana"],
+    "Northern Ireland": ["N. Ireland"], "New Zealand": ["NZ"], "Kyrgyzstan": ["Kyrgyz Republic"], "Iran": ["Pahlavi Iran", "Imperial State of Iran"], "Syria": ["Syrian Arab Republic"], "Tahiti": ["French Polynesia"], "Macau": ["Macao"], "Guinea-Bissau": ["Portuguese Guinea"], "Angola": ["Portuguese Angola"], "Mozambique": ["Portuguese Mozambique"],
+}
+
+
+def build_countries(nationals, titles, wd):
+    """One row per football nation, taken from the senior men's national teams."""
+    c, team_country = Countries(), {}
+    seniors = []
+    for n in nationals:
+        t = base_title(n["title"])
+        m = SENIOR.match(t)
+        if not m or WOMEN.search(n["title"]) or NAT_YOUTH.search(m.group(1)) or OTHER_CODE.search(n["title"]):
+            continue
+        tid = titles.id_of(n["title"])
+        ids = wd.items(tid, "P1532") or wd.items(tid, "P17")
+        seniors.append((n, tid, m.group(1).strip(), ids))
+    # full FIFA members first, so that they claim the country before unofficial teams of the same place
+    for n, tid, name, ids in sorted(seniors, key=lambda s: (not (s[0]["fifa_code"] and s[0]["confederation"]), len(s[2]))):
+        name = {"China PR": "China", "Czechia": "Czech Republic", "Türkiye": "Turkey"}.get(name, name)
+        official = bool(n["fifa_code"] and (n["confederation"] or name in FORMER))
+        if not official or not ids:
+            continue
+        cid = ids[0]
+        if cid in c.row or fold(name) in c.by_name:   # a second team for one country (Serbia and Montenegro …) needs its own number
+            alt = [i for i in ids[1:] if i not in c.row]
+            cid = alt[0] if alt and fold(name) not in c.by_name else None
+            if cid is None:
+                cid = c.by_name.get(fold(name)) or tid
+                if cid not in c.row:
+                    c.add(cid, name, n["fifa_code"] if n["fifa_code"] not in {r["fifa_code"] for r in c.row.values()} else None, n["confederation"], name in FORMER)
+                team_country[tid] = cid
+                continue
+        used = {r["fifa_code"] for r in c.row.values()}
+        c.add(cid, name, n["fifa_code"] if n["fifa_code"] not in used else None, n["confederation"], name in FORMER)
+        team_country[tid] = cid
+    for name, others in COUNTRY_ALIASES.items():
+        cid = c.by_name.get(fold(name))
+        if cid:
+            for o in others:
+                c.alias(o, cid)
+    return c, team_country
+
+
+_CAT_COUNTRY = re.compile(r"^(?:Defunct |Former |Professional |Amateur |Multi-sport )?(?:association )?(?:football|soccer|sports?) (?:clubs|teams|venues|stadiums) in (?:the )?(.+)$|^\d{4}s? (?:dis)?establishments in (?:the )?(.+)$|^(?:Football|Soccer|Sport|Sports venues|Stadiums|Multi-purpose stadiums|Indoor arenas|Association football) in (?:the )?(.+)$", re.I)
+
+
+def country_from_cats(cats, countries):
+    votes = Counter()
+    for c in cats:
+        if m := _CAT_COUNTRY.match(c):
+            place = next(g for g in m.groups() if g)
+            cid = countries.by_name.get(fold(place))
+            if cid:
+                votes[cid] += 1
+    return votes.most_common(1)[0][0] if votes else None
+
+
+UK = 145
+_UK_WORDS = [("Northern Ireland", r"northern ireland|northern irish"), ("Scotland", r"scotland|scottish"), ("Wales", r"\bwales\b|\bwelsh\b"), ("England", r"\bengland\b|\benglish\b")]
+
+
+def uk_nation(text, countries):
+    """Wikidata only knows 'United Kingdom'; football has four nations there."""
+    best = None
+    for name, rx in _UK_WORDS:
+        if m := re.search(rx, text or "", re.I):
+            if best is None or m.start() < best[0]:
+                best = (m.start(), name)
+    return countries.by_name.get(fold(best[1])) if best else None
+
+
+def country_of(cats, lead, qid, countries, wd):
+    cid = country_from_cats(cats, countries)
+    if cid:
+        return cid
+    for c in (wd.items(qid, "P17") if qid else []):
+        if c == UK:
+            return uk_nation((lead or "") + " " + (wd.one(qid, "description") or ""), countries)
+        if c in countries.row:
+            return c
+    return uk_nation(lead, countries) if lead and re.search(r"(?i)\b(?:english|scottish|welsh|northern irish)\b.{0,60}(?:football|club)", lead[:300]) else None

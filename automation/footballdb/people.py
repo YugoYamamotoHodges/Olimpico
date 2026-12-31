@@ -1,0 +1,336 @@
+"""One person at a time: put Wikipedia, Wikidata and Transfermarkt side by side and decide what goes in the database.
+
+The rules, in one place:
+  * A club goes in when Wikipedia's infobox or season table lists it, or Transfermarkt has him playing a match for it.
+    A club that only Wikidata or a category mentions goes in only if a second record backs it; otherwise it's written to data_issues.
+  * Numbers come from the infobox. When it disagrees with the others, the figure two sources share wins, and the clash is logged.
+  * Youth football never counts as "played for".
+"""
+import re
+from collections import Counter, defaultdict
+from datetime import date as today_date
+
+from names import fold, norm
+from pages import positions
+from teams import as_year, iso_date
+
+LOAN = "Q2914547"
+NOT_REAL = re.compile(r"\b(?:guest|war ?time|trial|triall?ist|friendl|testimonial|unofficial|exhibition|tour|amateur trial)\b", re.I)
+INDOOR = re.compile(r"\b(?:indoor|futsal|beach)\b", re.I)
+WD_POSITION = {"Q201330": "Goalkeeper", "Q336286": "Defender", "Q193592": "Midfielder", "Q280658": "Forward", "Q8025128": "Midfielder", "Q90173132": "Defender", "Q268258": "Forward"}
+TM_POSITION = {"Goalkeeper": "Goalkeeper", "Defender": "Defender", "Midfield": "Midfielder", "Attack": "Forward"}
+CAT_POSITION = [("Goalkeeper", r"goalkeepers"), ("Defender", r"defenders|fullbacks|sweepers|central defenders"), ("Midfielder", r"midfielders"), ("Forward", r"forwards|wingers|strikers")]
+NOW = 2026
+SENIOR_TYPES = ("club", "reserve", "college", "other", "representative")
+
+
+def add_up(values):
+    """Sum of the known values; None when nothing is known."""
+    v = [x for x in values if x is not None]
+    return sum(v) if v else None
+
+
+def to_int(v):
+    try:
+        n = int(float(v))
+        return n if 0 <= n < 5000 else None
+    except (TypeError, ValueError):
+        return None
+
+
+class Issues:
+    """Collects disagreements: what was used, what was rejected."""
+
+    def __init__(self):
+        self.rows = []
+
+    def add(self, table, row, team, field, used, rejected, used_from, other_from, severity):
+        self.rows.append((table, row, team, field, None if used is None else str(used)[:200], None if rejected is None else str(rejected)[:200], used_from, other_from, severity))
+
+
+def vote(cands, order, close=0):
+    """cands: {source: value}. The value two sources share wins; otherwise the first source in order. Returns (value, source, [disagreeing sources])."""
+    have = [(s, cands[s]) for s in order if cands.get(s) is not None]
+    if not have:
+        return None, None, []
+    best = have[0]
+    if len(have) > 1:
+        score = {s: sum(abs(v - w) <= close if isinstance(v, (int, float)) else v == w for _, w in have) for s, v in have}
+        top = max(score.values())
+        if top > 1 and score[best[0]] < top:
+            best = next((s, v) for s, v in have if score[s] == top)
+    far = [s for s, v in have if (abs(v - best[1]) > close if isinstance(v, (int, float)) else v != best[1])]
+    return best[1], best[0], far
+
+
+class Evidence:
+    """Everything known about one player at one team."""
+    __slots__ = ("team", "src", "spells", "wd", "seasons", "totals", "tm", "tm_squads", "ins", "outs", "lists", "numbers", "youth", "notes", "caps")
+
+    def __init__(self, team):
+        self.team, self.src, self.spells, self.wd, self.seasons, self.totals = team, set(), [], [], [], []
+        self.tm, self.tm_squads, self.lists, self.numbers, self.youth, self.notes, self.caps = [], [], [], [], False, set(), []
+        self.ins, self.outs = [], []                   # exact dates he joined and left, from Transfermarkt's list of transfers
+
+
+def career(p, pid, wd, tm, ctx, issues, around):
+    """Returns {team_id: Evidence}, [ordered spells], [youth spells]"""
+    ev = {}
+    get = lambda t: ev.setdefault(t, Evidence(t))
+    local = {}
+    if p:
+        for part in ("senior", "national", "youth", "college"):
+            for s in p.get(part, []):
+                t = ctx.link_id(s["team"], s["name"])
+                if t:
+                    local.setdefault(fold(s["name"]), t)
+        for r in p.get("seasons", []):
+            t = ctx.link_id(r["team"], r["name"])
+            if t:
+                local.setdefault(fold(r["name"]), t)
+    for t, *_ in wd["P54"] if wd else []:
+        if t in ctx.teams:
+            for nm in ctx.teams[t]["match_names"]:
+                local.setdefault(nm, t)
+
+    order, youth = [], []
+    if p:
+        for s in p["senior"] + [dict(x, national=True) for x in p["national"]]:
+            t, how = ctx.resolve(s["team"], s["name"], local, around, s.get("note"))
+            info = ctx.teams.get(t)
+            if not info or info["kind"] is None:      # a women's team or something that isn't a team
+                continue
+            row = {"team": t, "start": s["start"], "end": s["end"], "open": s["open"], "loan": bool(s.get("loan")), "apps": s["apps"], "goals": s["goals"], "note": s.get("note"), "how": how, "src": {"W"}, "start_date": None, "end_date": None}
+            for a, b in (("apps", 1500), ("goals", 1200)):
+                if row[a] is not None and row[a] > b:
+                    row[a] = None
+            if row["start"] and row["end"] and row["end"] < row["start"]:
+                issues.add("players", pid, t, "years", None, f"{row['start']}–{row['end']}", None, "W", 1)
+                row["end"] = None
+            order.append(row)
+            e = get(t)
+            e.src.add("W")
+            e.spells.append(row)
+        for part in ("youth", "college"):
+            for s in p[part]:
+                t = ctx.link_id(s["team"], s["name"])
+                if t and ctx.teams[t]["kind"] is None:
+                    continue
+                youth.append({"team": t, "name": s["name"], "start": s["start"], "end": s["end"] if not s["open"] else None, "college": part == "college"})
+                if t:
+                    get(t).youth = True
+        for r in p.get("seasons", []):
+            if (r["league_apps"] or 0) > 75 or (r["apps"] or 0) > 110 or (r["league_goals"] or 0) > 90:
+                continue                              # a year or a total has slipped into the wrong column
+            t, _ = ctx.resolve(r["team"], r["name"], local, around)
+            if t in ctx.teams and ctx.teams[t]["kind"]:
+                e = get(t)
+                e.src.add("S")
+                e.seasons.append(r)
+        for r in p.get("season_totals", []):
+            t = ctx.link_id(r["team"], r["name"]) or local.get(fold(r["name"]))
+            if t:
+                get(t).totals.append(r)
+        for r in p.get("caps_by_year", []):
+            t = ctx.team_id(r["team"]) or local.get(fold(r["name"] or ""))
+            if not t:                                 # tables with no team column belong to his one senior national team
+                nat = [x["team"] for x in order if ctx.teams[x["team"]]["kind"] == "national"]
+                t = nat[0] if len(set(nat)) == 1 else None
+            if t and ctx.teams[t]["kind"] == "national":
+                e = get(t)
+                e.src.add("S")
+                e.caps.append(r)
+        for c in p.get("cats", []):
+            t = ctx.cat_team.get(c)
+            if t:
+                get(t).src.add("C")
+        for t, row in ctx.listed.get(p["title"], ()):
+            get(t).src.add("L")
+            get(t).lists.append(row)
+    if wd:
+        for t, start, end, apps, goals, number, how, rank in wd["P54"]:
+            info = ctx.teams.get(t)
+            if not info or info["kind"] is None or rank == "deprecated":
+                continue
+            e = get(t)
+            e.src.add("D")
+            e.wd.append({"start": as_year(start), "end": as_year(end), "start_date": exact(start), "end_date": exact(end), "apps": to_int(apps), "goals": to_int(goals), "number": to_int(number), "loan": how == LOAN})
+    if tm:
+        for r in tm["seasons"]:
+            t = ctx.tm_team.get(r["club_id"])
+            if t:
+                e = get(t)
+                e.src.add("T")
+                e.tm.append(r)
+        for r in tm["squads"]:
+            t = ctx.tm_team.get(r["club_id"])
+            if t:
+                get(t).tm_squads.append(r)
+        for r in tm["moves"]:
+            for num, side in ((r["to_club_id"], "ins"), (r["from_club_id"], "outs")):
+                t = ctx.tm_team.get(num)
+                if t and ctx.teams[t]["kind"] in ("club", "reserve", "college") and r["date"] <= ctx.today:
+                    e = get(t)
+                    e.src.add("T")
+                    getattr(e, side).append(r["date"])
+    return ev, order, youth
+
+
+def exact(v):
+    d, prec = iso_date(v)
+    return d if prec == "day" or d and d[5:] == "07-01" else None
+
+
+def table_covers(e, first, last):
+    """Does the season table hold every season of his time there?"""
+    if not e.seasons or not first:
+        return False
+    years = sorted({r["start"] for r in e.seasons})
+    end = last or NOW - 1
+    return years[0] <= first and years[-1] >= end - 1 and all(b - a <= 2 for a, b in zip(years, years[1:]))
+
+
+def judge(pid, p, ev, ctx, issues, tm=None):
+    """Decide which teams stand, and with which numbers. Returns player_teams rows (dicts)."""
+    rows = []
+    has_box = bool(p and p.get("senior"))
+    has_nat = bool(p and p.get("national"))
+    moves = len(tm["moves"]) if tm else 0
+    second = {ctx.teams[t].get("parent") for t, e in ev.items() if e.spells and ctx.teams[t]["kind"] in ("reserve", "youth")}
+    for t, e in ev.items():
+        info = ctx.teams[t]
+        kind = info["kind"]
+        national = kind in ("national", "national youth")
+        real = [s for s in e.spells if not (s["note"] and (NOT_REAL.search(s["note"]) or INDOOR.search(s["note"])))]
+        tm_apps = add_up(r["apps"] for r in e.tm)
+        listed_apps = max([r["apps"] for r in e.lists if r.get("apps") is not None] or [0])
+        support = len({"A" if s in "WSC" else s for s in e.src})
+        # --- does it stand?
+        ok = bool(real) or "S" in e.src or bool(tm_apps)
+        if not ok and e.spells:                       # only a guest, trial or indoor spell
+            continue
+        if not ok:
+            if (e.youth or t in second) and not listed_apps:       # only in their academy or second team: not a senior player there
+                continue
+            backed = support >= 2 or ("C" in e.src and len(e.src) >= 2)
+            complete = has_nat if national else has_box
+            if backed and (not complete or "L" in e.src and listed_apps or "D" in e.src and "C" in e.src):
+                ok = True
+            elif not complete and e.src & {"D", "L", "T"}:
+                ok = True                             # there is no full career to check it against
+            elif not complete and "C" in e.src and kind in ("club", "national"):
+                ok = True
+            elif "D" in e.src or "L" in e.src or "T" in e.src and kind == "club":
+                issues.add("player_teams", pid, t, "played for", "left out", "listed", "W", "".join(sorted(e.src)), 3 if kind in ("club", "national") and "D" in e.src and not {"C", "T"} & e.src or listed_apps else 2 if kind in ("club", "national") else 1)
+        if not ok:
+            continue
+        if moves >= 3 and kind == "club" and t in ctx.on_tm and not e.src - {"W", "S"} and e.spells and 2000 <= (e.spells[0]["start"] or 0) < int(ctx.today[:4]):
+            issues.add("player_teams", pid, t, "played for", "listed", "not among his transfers", "W", "T", 3)
+        # --- years
+        w_first = min([s["start"] for s in real if s["start"]] or [0]) or None
+        w_last = max([s["end"] or 0 for s in real] or [0]) or None
+        is_open = any(s["open"] for s in real)
+        d_first = min([s["start"] for s in e.wd if s["start"]] or [0]) or None
+        d_last = max([s["end"] or 0 for s in e.wd] or [0]) or None
+        s_first = min([r["start"] for r in e.seasons] or [0]) or min([r["year"] for r in e.caps] or [0]) or None
+        s_last = (max([r["start"] for r in e.seasons] or [0]) or max([r["year"] for r in e.caps] or [0])) or None
+        t_first = min([int(r["first_date"][:4]) for r in e.tm + e.tm_squads if r.get("first_date")] + [int(d[:4]) for d in e.ins] or [0]) or None
+        t_last = max([int(r["last_date"][:4]) for r in e.tm + e.tm_squads if r.get("last_date")] + [int(d[:4]) for d in e.outs] or [0]) or None
+        l_first = min([r["start"] for r in e.lists if r.get("start")] or [0]) or None
+        l_last = max([r["end"] or 0 for r in e.lists] or [0]) or None
+        first = w_first or s_first or d_first or l_first or t_first
+        last = None if is_open else (w_last or (d_last if d_first else None) or l_last or (s_last + (0 if e.caps else 1) if s_last else None) or t_last)
+        if first and last and last < first:
+            last = None
+        if w_first and d_first and abs(w_first - d_first) > 2 and len(e.wd) >= len(real):
+            issues.add("player_teams", pid, t, "first_year", w_first, d_first, "W", "D", 1)
+        # --- league matches (or caps)
+        w_apps = None if any(s["apps"] is None for s in real) else add_up(s["apps"] for s in real)
+        w_goals = None if any(s["goals"] is None for s in real) else add_up(s["goals"] for s in real)
+        d_apps = None if any(s["apps"] is None for s in e.wd) else add_up(s["apps"] for s in e.wd)
+        d_goals = None if any(s["goals"] is None for s in e.wd) else add_up(s["goals"] for s in e.wd)
+        whole = table_covers(e, w_first, None if is_open else w_last)
+        if national:
+            s_apps, s_goals = add_up(r["apps"] for r in e.caps), add_up(r["goals"] for r in e.caps)
+        else:
+            s_apps = add_up(r["league_apps"] for r in e.seasons) if whole else None
+            s_goals = add_up(r["league_goals"] for r in e.seasons) if whole else None
+        cand = {"W": w_apps, "S": s_apps, "D": d_apps}
+        if national and ctx.tm_caps.get(pid) and ctx.tm_caps[pid][0] == t:
+            cand["T"] = ctx.tm_caps[pid][1]
+        apps, a_src, a_far = vote(cand, "WSTD" if national else "WSD", 1)
+        gc = {"W": w_goals, "S": s_goals, "D": d_goals}
+        if "T" in cand:
+            gc["T"] = ctx.tm_caps[pid][2]
+        goals, g_src, g_far = vote(gc, "WSTD" if national else "WSD")
+        if apps is None and e.seasons and not national:   # partial table: a lower bound is no use as a total, except to show he played
+            pass
+        for s in a_far:
+            gap = abs(cand[s] - apps)
+            if gap > 2 and (s != "D" or gap > 0.1 * max(apps, 10)):
+                issues.add("player_teams", pid, t, "caps" if national else "league_appearances", apps, cand[s], a_src, s, 2 if s != "D" else 1)
+        for s in g_far:
+            if abs(gc[s] - goals) > 1 and (s != "D" or abs(gc[s] - goals) > 0.1 * max(goals, 10)):
+                issues.add("player_teams", pid, t, "international_goals" if national else "league_goals", goals, gc[s], g_src, s, 2 if s != "D" else 1)
+        if goals is not None and apps is not None and apps == 0 and goals > 0:
+            goals = 0 if g_src != a_src else goals
+        # --- all competitions
+        all_apps = all_goals = assists = since = cover = None
+        if national:
+            all_apps, all_goals = apps, goals
+            cover = "whole spell" if apps is not None else None
+        else:
+            sub = [r for r in e.totals if r["apps"] is not None]
+            sum_apps, sum_goals = add_up(r["apps"] for r in e.seasons), add_up(r["goals"] for r in e.seasons)
+            full_rows = all(r["apps"] is not None for r in e.seasons) if e.seasons else False
+            agree = whole and full_rows and s_apps is not None and (w_apps is None or abs(s_apps - w_apps) <= max(3, 0.03 * w_apps))
+            tm_full = tm_whole_spell(e, first, last, ctx)
+            tm_goals, tm_ast = add_up(r["goals"] for r in e.tm), add_up(r["assists"] for r in e.tm)
+            if agree:
+                all_apps, all_goals, cover = sum_apps, sum_goals, "whole spell"
+            elif sub and w_apps is not None and abs(sum(r["league_apps"] or 0 for r in sub) - w_apps) <= 3:
+                all_apps, all_goals, cover = add_up(r["apps"] for r in sub), add_up(r["goals"] for r in sub), "whole spell"
+            elif tm_full and tm_apps is not None and (w_apps is None or tm_apps >= w_apps - 2):
+                all_apps, all_goals, cover = tm_apps, tm_goals, "whole spell"
+            else:
+                best = max([(sum_apps or 0, sum_goals), (tm_apps or 0, tm_goals)], key=lambda x: x[0])
+                if best[0]:
+                    all_apps, all_goals, cover = best[0], best[1], "part of it"
+            if all_apps is not None and apps is not None and all_apps < apps:
+                all_apps, all_goals = (None, None) if cover == "part of it" else (all_apps, all_goals)
+                cover = None if all_apps is None else "part of it"
+            if tm_ast is not None:
+                assists, since = tm_ast, min(int(r["season"]) for r in e.tm)
+            table_ast = add_up(r["assists"] for r in e.seasons)
+            if table_ast is not None and (assists is None or table_ast > assists) and all(r["assists"] is not None for r in e.seasons):
+                assists, since = table_ast, min(r["start"] for r in e.seasons)
+        # --- did he actually play?
+        played = None
+        if any(x for x in (apps, all_apps, tm_apps, listed_apps, s_apps, d_apps)):
+            played = True
+        elif not national and e.seasons and whole and all(r["apps"] == 0 for r in e.seasons):
+            played = False
+        elif not national and tm and not e.tm and tm_silent(t, first, last, ctx):
+            played = False
+        elif national and apps == 0:
+            played = False
+        rows.append({"player_id": pid, "team_id": t, "first_year": first, "last_year": last, "is_current": is_open, "spells": max(1, len(real) or len(e.wd)), "only_on_loan": bool(real) and all(s["loan"] for s in real),
+                     "league_appearances": apps, "league_goals": goals, "all_appearances": all_apps, "all_goals": all_goals, "all_assists": assists, "totals_cover": cover, "assists_since": since, "main_number": None, "has_played": played,
+                     "sources": "".join(s for s in "WSCLDT" if s in e.src), "n_sources": len(e.src), "confirmed": support >= 2 or ("C" in e.src and bool(e.src & {"W", "S"}))})
+    return rows
+
+
+def tm_whole_spell(e, first, last, ctx):
+    """Do the match records (2012–13 onward, some leagues only) hold every match of his time there?"""
+    if not first or first < 2012 or not e.tm:
+        return False
+    years = {int(r["season"]) for r in e.tm}
+    need = set(range(first, (last or NOW))) - ({first} if first not in years and first + 1 in years else set())
+    return bool(years) and all(ctx.tm_season.get((e.team, y)) == "all" for y in need | years)
+
+
+def tm_silent(team, first, last, ctx):
+    """The match records are complete for every season he can have been there, and he isn't in one of them: he never played."""
+    if not first or first < 2012:
+        return False
+    return all(ctx.tm_season.get((team, y)) == "all" for y in range(max(first - 1, 2012), min(last or NOW, NOW - 1) + 1))

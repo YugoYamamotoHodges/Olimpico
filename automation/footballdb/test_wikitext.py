@@ -1,0 +1,148 @@
+"""Rules for reading Wikipedia text. Run: python -m pytest -q"""
+import pytest
+
+import pages
+import squads
+import templates
+from wikitext import (categories, date, find_templates, height_cm, integer, key, links, plain, read_template, strip_noise, title_of, years)
+
+
+def test_template_with_nested_templates_and_links():
+    t = "{{Infobox football biography\n| name = A [[B|C]]\n| height = {{height|m=1.70}}\n| years1 = 2001–2003\n| clubs1 = [[Foo F.C.|Foo]] {{small|(loan)}}\n}} tail"
+    name, params, end = read_template(t, 0)
+    assert name == "Infobox football biography"
+    assert dict(params)["clubs1"] == "[[Foo F.C.|Foo]] {{small|(loan)}}"
+    assert t[end:] == " tail"
+
+
+def test_unclosed_template_is_ended_at_a_closing_line():
+    t = "{{Infobox football biography\n| name = X\n| height = {{height|m=1.70}\n| years1 = 2001\n}}\n'''X''' is a {{foo}} player"
+    found = find_templates(t, "infobox football biography")
+    assert found == [] or found[0][1].get("name") == "X"
+
+
+def test_parameter_names_are_unified():
+    assert key("national_caps1") == key("nationalcaps1") == key("National caps1") == "nationalcaps1"
+
+
+def test_empty_repeat_does_not_erase_value():
+    _, d, _, _ = find_templates("{{Infobox football biography|caps1=5|caps1=}}", "infobox")[0]
+    assert d["caps1"] == "5"
+
+
+def test_comments_and_refs():
+    assert strip_noise("a<!-- {{ -->b<ref name=\"x\" />c<ref>{{cite|x}}</ref>d") == "abcd"
+
+
+@pytest.mark.parametrize("text,want", [
+    ("2003–2004", (2003, 2004, False)), ("2004–2021", (2004, 2021, False)), ("2021–", (2021, None, True)),
+    ("2021–present", (2021, None, True)), ("1976", (1976, 1976, False)), ("1998–99", (1998, 1999, False)),
+    ("1999–00", (1999, 2000, False)), ("2001–2003, 2005", (2001, 2005, False)), ("–1998", (None, 1998, False)),
+    ("????–1998", (None, 1998, False)), ("1998–????", (1998, None, False)), ("c. 1920–1925", (1920, 1925, False)),
+    ("{{circa|1920}}–1925", (1920, 1925, False)), ("July 2010 – January 2011", (2010, 2011, False)),
+    ("2010{{ndash}}2012", (2010, 2012, False)), ("2010&ndash;2012", (2010, 2012, False)), ("2010 – 2012", (2010, 2012, False)),
+    ("2010-2012", (2010, 2012, False)), ("", (None, None, False)), ("?", (None, None, False)),
+    ("2010→2011", (2010, 2011, False)), ("1956–1973<ref>x</ref>", (1956, 1973, False)), ("1990s", (1990, 1990, False)),
+    ("{{nowrap|2010–2012}}", (2010, 2012, False)), ("2019–2020, 2022–", (2019, None, True)), ("2015 – ", (2015, None, True)),
+])
+def test_years(text, want):
+    assert years(text) == want
+
+
+@pytest.mark.parametrize("text,want", [
+    ("606", 606), ("1,006", 1006), ("", None), ("?", None), ("—", None), ("{{0}}5", 5), ("37+", 37), ("12<ref>3</ref>", 12),
+    ("0", 0), ("(3)", 3), ("'''45'''", 45), ("12 (3)", 12), ("49 {{small|(1)}}", 49), ("N/A", None),
+])
+def test_integer(text, want):
+    assert integer(text) == want
+
+
+@pytest.mark.parametrize("text,want", [
+    ("{{birth date|1937|10|11|df=y}}", ("1937-10-11", "day")), ("{{birth date and age|df=yes|1987|6|24}}", ("1987-06-24", "day")),
+    ("{{Birth date and age|1987|06|24}}", ("1987-06-24", "day")), ("24 June 1987", ("1987-06-24", "day")),
+    ("June 24, 1987", ("1987-06-24", "day")), ("{{birth year and age|1987}}", ("1987-01-01", "year")),
+    ("{{birth year and age|1987|6}}", ("1987-06-01", "month")), ("{{circa}} 1900", ("1900-01-01", "year")), ("", (None, None)),
+    ("{{birth-date|24 June 1987}}", ("1987-06-24", "day")), ("1987", ("1987-01-01", "year")), ("{{Birth date|1900|2|30}}", ("1900-01-01", "year")),
+    ("{{start date and age|1886}}", ("1886-01-01", "year")), ("{{Start date and age|1899|11|29|df=y}}", ("1899-11-29", "day")),
+])
+def test_date(text, want):
+    assert date(text) == want
+
+
+def test_death_date_and_age():
+    t = "{{death date and age|2023|10|21|1937|10|11|df=y}}"
+    assert date(t) == ("2023-10-21", "day")
+    assert date(t, 1) == ("1937-10-11", "day")
+
+
+@pytest.mark.parametrize("text,want", [
+    ("{{height|m=1.70}}", 170), ("{{height|ft=5|in=8}}", 173), ("1.70 m", 170), ("183 cm", 183), ("6 ft 1 in", 185),
+    ("{{convert|1.88|m|ftin|abbr=on}}", 188), ("{{convert|6|ft|1|in|m}}", 185), ("5'11\"", 180), ("1,83 m", 183), ("", None),
+    ("{{height|cm=183}}", 183), ("17 m", None), ("{{convert|183|cm|ftin}}", 183), ("{{height|m=1.92|precision=0}}<ref>x</ref>", 192),
+    ("1.80", 180), ("{{height|ft=5|in=10+1/2}}", 178),
+])
+def test_height(text, want):
+    assert height_cm(text) == want
+
+
+def test_links_and_labels():
+    t = "→ [[Foo F.C.|Foo]] (loan), [[bar_Town#History|Bar]], [[File:x.jpg]], {{ill|Baz FC|de|Baz}}"
+    assert links(t) == [("Foo F.C.", "Foo"), ("Bar Town", "Bar"), ("Baz FC", "Baz FC")]
+
+
+def test_sortname_is_a_link():
+    assert links("{{sortname|Tom|Parker|Tom Parker (footballer)}}") == [("Tom Parker (footballer)", "Tom Parker")]
+    assert links("{{sortname|Bob|Young|nolink=1}}") == []
+    assert plain("{{sortname|Bob|Young|nolink=1}}") == "Bob Young"
+
+
+def test_plain():
+    assert plain("'''[[A|B]]''' {{small|(loan)}}<br />{{nowrap|C D}} &amp; E<ref>x</ref>") == "B (loan) C D & E"
+    assert plain("{{ubl|A|B [[C]]}}", keep_lines=True) == "A\nB C"
+    assert plain("{{plainlist|\n* A\n* B\n}}", keep_lines=True) == "A\nB"
+
+
+def test_title_and_categories():
+    assert title_of("juventus_FC#Squad") == "Juventus FC"
+    assert categories("[[Category:Arsenal F.C. players|Henry]] [[category:1977 births]]") == ["Arsenal F.C. players", "1977 births"]
+
+
+# ---------- names the templates go by ----------
+@pytest.mark.parametrize("text, kind", [
+    ("{{Football club infobox\n| clubname = FC Koper", {"club"}),
+    ("{{Infobox football club 2\n|", {"club"}),
+    ("{{Infobox football club\n|", {"club"}),
+    ("{{Infobox football club season\n|", {"season"}),
+    ("{{Brazil football club season2\n|", {"season"}),
+    ("{{Infobox football team\n|", {"club"}),
+    ("{{Infobox footballer\n|", {"person"}),
+    ("{{Football player infobox\n|", {"person"}),
+    ("{{infobox_football_biography|", {"person"}),
+    ("{{Infobox gridiron football biography\n|", set()),
+    ("{{National football team\n|", {"national"}),
+    ("{{European national under-21 football team\n|", {"national"}),
+    ("{{National football team women\n|", set()),
+    ("{{Infobox Sports Centre\n|", {"venue"}),
+    ("{{Infobox NFL team\n|", set()),
+    ("{{Infobox football league season\n|", {"competition"}),
+])
+def test_template_names(text, kind):
+    assert templates.kinds(text) == kind
+
+
+def test_numbers_inside_formatnum():
+    assert plain("{{formatnum: 61905}} (Liverpool v [[Wolves]])") == "61905 (Liverpool v Wolves)"
+    assert integer("{{formatnum:78886|R}}") == 78886
+
+
+def test_record_attendance_skips_the_match_date():
+    page = {"id": 1, "t": "Ground", "ns": 0, "rev": 1, "ts": "", "x": "{{Infobox stadium\n| name = Ground\n| record_attendance = {{formatnum: 61,905}} (A v B, 2 February 1952)\n}}"}
+    assert pages.read_venue(page)["record_attendance"] == 61905
+    page["x"] = "{{Infobox stadium\n| name = Ground\n| record_attendance = (A v B, 2 February 1952)\n}}"
+    assert pages.read_venue(page)["record_attendance"] is None
+
+
+def test_sortable_squad_rows():
+    page = {"id": 1, "t": "2022 Oakland Roots SC season", "ns": 0, "rev": 1, "ts": "", "x": "==Squad==\n{{Fs player sort|no=4|nat=USA|pos=DF|first=Max|last=Ornstil}}\n{{Fs player sort|no=5|nat=USA|pos=DF|first=Tom|last=Lee|dab=soccer}}\n{{fb ss player 3|p=[[Iker Casillas|Casillas]]|n=1|pos=GK}}\n"}
+    rows = [r for s in squads.read_squads(page) for r in s["rows"]]
+    assert [(r["no"], r["title"], r["name"]) for r in rows] == [(4, "Max Ornstil", "Max Ornstil"), (5, "Tom Lee (soccer)", "Tom Lee"), (1, "Iker Casillas", "Casillas")]

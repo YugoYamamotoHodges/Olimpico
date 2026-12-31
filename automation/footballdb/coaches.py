@@ -1,0 +1,142 @@
+"""A manager's career: head-coach spells with exact dates and records where a source has them, everything else as staff."""
+import re
+
+from pages import role_of
+from people import INDOOR, exact, to_int
+from teams import as_year
+
+HEAD = ("manager", "caretaker", "player-manager")
+OLD_TITLE = re.compile(r"^(?:senior |first[- ]team |club |football )?(?:secretary|coach|trainer|general manager|team manager|manager|technical (?:director|manager|advis[eo]r)|director of football|executive|sport(?:s|ing) (?:director|manager)|co-?ordinator)", re.I)
+
+
+def _year(s):
+    return int(s[:4]) if s else None
+
+
+def _match(spells, team, start, end, slack=1):
+    """The spell at this team that starts within a year of the given start, or overlaps it."""
+    same = [s for s in spells if s["team"] == team]
+    if start:
+        near = [s for s in same if s["start"] and abs(s["start"] - start) <= slack]
+        if near:
+            return min(near, key=lambda s: (abs(s["start"] - start), abs((s["end"] or 2027) - (end or 2027))))
+        over = [s for s in same if s["start"] and s["start"] <= start <= (s["end"] or 2027)]
+        if over:
+            return over[0]
+        return None
+    return same[0] if len(same) == 1 else None
+
+
+def managing(p, mid, title, wd, ctx, issues, around):
+    """Returns (head-coach spells, staff spells) as dicts, in order."""
+    heads, staff = [], []
+    local = {}
+    for s in (p or {}).get("managed", []):
+        t = ctx.link_id(s["team"], s["name"])
+        if t:
+            local.setdefault(ctx.fold(s["name"]), t)
+    for s in (p or {}).get("managed", []):
+        note = s.get("note") or ""
+        role = role_of(note) if note else s["role"]
+        t, how = ctx.resolve(s["team"], s["name"], local, around)
+        if not t or ctx.teams[t]["kind"] is None or role in ("women", "other sport") or INDOOR.search(note):
+            continue
+        if role == "manager" and ctx.not_on_list(t, title, p.get("known_as"), s["start"], s["end"]):
+            role = "not on the club's list of managers"
+            issues.add("manager_spells", mid, t, "managed", "left out", f"{s['start']} to {s['end'] or ''}", "L", "W", 2)
+        if role in HEAD:
+            heads.append({"team": t, "start": s["start"], "end": s["end"], "open": s["open"], "role": role, "src": {"W"}, "from": None, "to": None, "from_p": None, "to_p": None, "wdl": None})
+        else:
+            staff.append({"team": t, "name": s["name"], "role": role if role not in ("executive", "coach") else (note or role)[:40], "start": s["start"], "end": s["end"], "open": s["open"]})
+    has_box = bool(heads or staff)
+
+    def add(team, start, end, open_, role, src, **more):
+        heads.append({"team": team, "start": start, "end": end, "open": open_, "role": role, "src": {src}, "from": None, "to": None, "from_p": None, "to_p": None, "wdl": None, **more})
+        return heads[-1]
+
+    def dates(s, f, fp, t, tp):
+        if f and (s["from"] is None or fp == "day" and s["from_p"] != "day") and (not s["start"] or abs(_year(f) - s["start"]) <= 1):
+            s["from"], s["from_p"] = f, fp
+        if t and (s["to"] is None or tp == "day" and s["to_p"] != "day") and (not s["end"] or abs(_year(t) - s["end"]) <= 1):
+            s["to"], s["to_p"] = t, tp
+
+    # his own statistics table: exact dates, matches won, drawn and lost
+    for r in (p or {}).get("manager_record", []):
+        t, how = ctx.resolve(r["team"], r["name"], local, around)
+        if not t or how == "name only" or ctx.teams[t]["kind"] is None:
+            continue
+        note = (r.get("note") or "").lower()
+        if any(w in note for w in ("assistant", "youth", "u1", "u2", "women")):
+            continue
+        s = _match(heads, t, _year(r["from"]), _year(r["to"]))
+        if not s:
+            if any(x["team"] == t and x["start"] and abs(x["start"] - _year(r["from"])) <= 1 for x in staff):
+                continue
+            s = add(t, _year(r["from"]), _year(r["to"]), r["open"], "caretaker" if "caretaker" in note or "interim" in note else "manager", "S")
+        s["src"].add("S")
+        dates(s, r["from"], r["from_precision"], r["to"], r["to_precision"])
+        w = tuple(r.get(k) for k in ("played", "won", "drawn", "lost"))
+        if w[0] is not None and s["wdl"] is None and (None in w or w[1] + w[2] + w[3] == w[0]):
+            s["wdl"] = w
+    # manager lists and navigation boxes of the clubs
+    for t, r in ctx.managed_lists.get(title, ()):
+        s = _match(heads, t, r["start"], r["end"])
+        if s:
+            s["src"].add("L")
+            if r.get("caretaker") and s["role"] == "manager" and (r["end"] or 0) - (r["start"] or 0) <= 1 and "S" not in s["src"]:
+                s["role"] = "caretaker"
+        else:
+            s = add(t, r["start"], r["end"], r["open"], "caretaker" if r.get("caretaker") else "manager", "L")
+            same = next((x for x in staff if x["team"] == t and x["start"] and r["start"] and abs(x["start"] - r["start"]) <= 1), None)
+            if same and not r.get("caretaker") and OLD_TITLE.search(same["role"]):       # "secretary", "coach": what the club's list calls its manager
+                staff.remove(same)
+                s["src"].add("W")
+        if r.get("from"):
+            dates(s, r["from"], r["from_precision"], r["to"], r["to_precision"])
+        w = tuple(r.get(k) for k in ("played", "won", "drawn", "lost"))
+        if s["wdl"] is None and None not in w and w[1] + w[2] + w[3] == w[0]:
+            s["wdl"] = w
+    # Wikidata, from both ends: "coach of" on the person and "head coach" on the team
+    wrows = [(t, st, en) for t, st, en, how, rank in (wd["P6087"] if wd else []) if rank != "deprecated"] + ctx.head_coach_of.get(mid, [])
+    for t, st, en in dict.fromkeys(wrows):
+        if t not in ctx.teams or ctx.teams[t]["kind"] is None:
+            continue
+        s = _match(heads, t, as_year(st), as_year(en))
+        if s:
+            s["src"].add("D")
+            dates(s, exact(st), "day", exact(en), "day")
+        elif not has_box and as_year(st):
+            s = add(t, as_year(st), as_year(en), False, "manager", "D")
+            dates(s, exact(st), "day", exact(en), "day")
+        elif has_box and as_year(st) and not any(x["team"] == t for x in staff):
+            issues.add("manager_spells", mid, t, "managed", "left out", f"{st[:10]} to {(en or '')[:10]}", "W", "D", 2)
+    # match reports since 2012
+    for t, r in ctx.tm_managers.get(mid, ()):
+        s = _match(heads, t, _year(r["first"]), _year(r["last"]))
+        if s:
+            s["src"].add("T")
+            if s["wdl"] is None and r["first"] > "2012-09-15" and s["start"] and s["start"] >= 2012 and ctx.tm_league.get(t):
+                s["wdl"] = (r["games"], r["won"], r["drawn"], r["lost"])
+        elif r["games"] >= 3 and not any(x["team"] == t for x in staff):
+            s = add(t, _year(r["first"]), _year(r["last"]), False, "manager", "T")
+            s["from"], s["to"], s["from_p"], s["to_p"] = r["first"], r["last"], "month", "month"
+    for s in heads:
+        if s["from"] and s["to"] and s["to"] < s["from"]:
+            s["to"], s["to_p"] = None, None
+        if s["start"] and s["end"] and s["end"] < s["start"]:
+            s["end"] = None
+        if s["from"] is None and s["start"]:
+            s["from"], s["from_p"] = f"{s['start']}-01-01", "year"
+        if s["to"] is None and s["end"] and not s["open"]:
+            s["to"], s["to_p"] = f"{s['end']}-01-01", "year"
+        if s["from"] and s["to"] and s["to"] < s["from"]:       # same year, one of the two only known as a year
+            s["to"], s["to_p"] = s["from"], "year"
+        now = ctx.current_manager.get(s["team"])
+        s["current"] = bool(s["open"]) and (not now or mid in now)
+        if s["open"] and now and mid not in now:
+            issues.add("manager_spells", mid, s["team"], "is_current", "no", "yes", "club page", "W", 2)
+        groups = len({"A" if c in "WS" else c for c in s["src"]})
+        s["confirmed"] = groups >= 2
+    heads.sort(key=lambda s: (s["from"] or "9999", s["to"] or "9999"))
+    staff.sort(key=lambda s: (s["start"] or 9999, s["end"] or 9999))
+    return heads, staff

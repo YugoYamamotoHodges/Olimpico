@@ -1,0 +1,119 @@
+"""Knowing which page a link really means: redirects, page numbers and Wikidata numbers.
+
+Everything in the database is joined on ids, and this is where a link such as [[Paris Saint-Germain F.C.]] becomes Q483020.
+"""
+import glob
+import io
+import json
+import os
+import re
+from collections import Counter, defaultdict
+
+import zstandard as zstd
+
+from names import fold
+
+NO_WIKIDATA = 10_000_000_000          # + Wikipedia page number: the page isn't linked to Wikidata yet
+ONLY_TRANSFERMARKT = 20_000_000_000   # + Transfermarkt number: no page anywhere
+ONLY_A_NAME = 30_000_000_000          # + a hash of the name: a small club that is only ever mentioned by name
+
+
+def read_file(path):
+    with open(path, "rb") as fh:
+        for line in io.TextIOWrapper(zstd.ZstdDecompressor().stream_reader(fh, read_across_frames=True), encoding="utf8", newline="\n"):
+            yield json.loads(line)
+
+
+def read_facts(folder, suffix):
+    """Every record in the .people.zst or .facts.zst files, one at a time."""
+    for path in sorted(glob.glob(os.path.join(folder, "*" + suffix))):
+        yield from read_file(path)
+
+
+def name_id(text):
+    """A steady number for something known only by name (FNV-1a over the folded name, so it's the same on every machine)."""
+    h = 0xCBF29CE484222325
+    for b in fold(text).encode("utf8"):
+        h = (h ^ b) * 0x100000001B3 & 0xFFFFFFFFFFFFFFFF
+    return ONLY_A_NAME + h % 9_000_000_000
+
+
+class Titles:
+    def __init__(self):
+        self.page = {}                 # title -> page number, for every page we hold
+        self.kind = {}                 # title -> person, club, national, venue, …
+        self.redirect = {}             # title -> where it leads
+        self.names = defaultdict(list)  # title -> other titles that lead to it (nicknames, old names, spellings)
+        self.qid = {}                  # page number -> Wikidata number
+        self.by_qid = {}               # Wikidata number -> title
+
+    def add(self, title, page_id, kind):
+        self.page[title] = page_id
+        self.kind[title] = kind
+
+    def load_redirects(self, folder, wanted, keep_names_for):
+        """Only the redirects that matter: from a title we saw in a link, or to a page we hold."""
+        for path in sorted(glob.glob(os.path.join(folder, "*.redir.tsv"))):
+            with open(path, encoding="utf8") as f:
+                for line in f:
+                    a, _, b = line.rstrip("\n").partition("\t")
+                    if not b or a.startswith("Template:"):
+                        continue
+                    b = b.split("#")[0].strip()
+                    b = b[:1].upper() + b[1:]
+                    if b in keep_names_for:
+                        self.names[b].append(a)
+                        self.redirect[a] = b
+                    elif a in wanted:
+                        self.redirect[a] = b
+
+    def load_qids(self, folder):
+        held = {str(p) for p in self.page.values()}
+        for path in glob.glob(os.path.join(folder, "*qids.tsv")):
+            with open(path, encoding="utf8") as f:
+                for line in f:
+                    a, _, b = line.partition("\t")
+                    if a in held:
+                        self.qid[int(a)] = int(b[1:])
+        for t, pid in self.page.items():
+            if pid in self.qid:
+                self.by_qid.setdefault(self.qid[pid], t)
+
+    def final(self, title):
+        """Follow redirects (at most four) to the page a link really opens."""
+        if not title:
+            return None
+        for _ in range(4):
+            if title in self.page or title not in self.redirect:
+                break
+            title = self.redirect[title]
+        return title
+
+    def id_of(self, title):
+        """The Wikidata number behind a title, or a number of our own when the page has none; None for pages we don't hold."""
+        t = self.final(title)
+        pid = self.page.get(t)
+        return None if pid is None else self.qid.get(pid) or NO_WIKIDATA + pid
+
+
+class Majority:
+    """Learns, from thousands of examples, what a category or a bare name nearly always refers to."""
+
+    def __init__(self):
+        self.seen, self.total = defaultdict(Counter), Counter()
+
+    def add(self, key, values):
+        self.total[key] += 1
+        for v in set(values):
+            self.seen[key][v] += 1
+
+    def best(self, key, share, least):
+        if self.total[key] < least or not self.seen[key]:
+            return None
+        v, n = self.seen[key].most_common(1)[0]
+        return v if n >= share * self.total[key] else None
+
+
+def sports_words(t):
+    """Drop the club words that carry no identity: 'FC Bayern Munich' and 'Bayern Munich F.C.' compare equal."""
+    return re.sub(r"\b(?:fc|afc|cf|sc|ac|ssc|as|us|ss|cd|ud|sd|rcd|rc|sv|vfb|vfl|tsg|fk|nk|hnk|gnk|sk|bk|if|ff|il|ik|club|football|futbol|futebol|calcio|clube|de|the|1|association|team)\b", " ", fold(t)).split()
