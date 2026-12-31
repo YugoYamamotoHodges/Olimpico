@@ -7,9 +7,13 @@ from names import fold, norm
 from pages import base_title
 from titles import name_id
 
-WOMEN = re.compile(r"\bwom[ae]n|\bladies\b|\bw\.?f\.?c\b|\(w\)|femen[iì]|f[eé]min|femin|\bgirls|\bdam(?:er|fotboll|lag)\b|kvinne|frauen|\bvrouwen|\bž?fk ljuboten|calcio femminile|\bWFC\b|\blfc\b(?=.*ladies)", re.I)
-OTHER_CODE = re.compile(r"futsal|beach soccer|indoor soccer|rugby|cricket|hockey|basketball|gridiron|american football|australian rules|gaelic|arena soccer|\bfive-a-side|mini-?football|esports|paralympic|amputee|walking football|\bsocca\b|homeless world cup|goalball|calcio a (?:5|cinque)|f[uú]tbol (?:de )?(?:sala|playa|7)|futebol de (?:salão|praia)|deaf|\bcerebral|blind", re.I)
-RESERVE = re.compile(r"(?:\b(?:reserves?|castilla|atl[eè]tic b|b team|second team|amateure|next gen|futuro|promesas|b-team|juvenil a?)\b|\s(?:II|III|B|C|2|3)$|^jong |\s\(?(?:II|B)\)?(?: \(.*\))?$|\bU-?\s?2[0-3]s?$|\bunder-?\s?2[0-3]s?$|\bvilla?real b\b)", re.I)
+WOMEN = re.compile(r"\bwom[ae]n|\bladies\b|\bw\.?f\.?c\b|\(w\)|femen[iìí]|f[eé]min|femin|\bgirls|\bdam(?:er|fotboll|lag)\b|kvinne|frauen|\bvrouwen|\bž?fk ljuboten|calcio femminile|\bWFC\b|\blfc\b(?=.*ladies)", re.I)
+# other kinds of football, and other sports whose name can also be part of a football club's: Rugby Town, Lima Cricket and Football Club, a sports club with a hockey side
+_NOT_ELEVEN = r"futsal|beach soccer|indoor soccer|arena soccer|\bfive-a-side|mini-?football|esports(?! de )|paralympic|amputee|walking football|\bsocca\b|homeless world cup|goalball|calcio a (?:5|cinque)|f[uú]tbol (?:de )?(?:sala|playa|7)|futebol de (?:salão|praia)|deaf|\bcerebral|blind(?!heim)"
+_OTHER_SPORT = r"rugby|cricket|hockey|basketball|gridiron|american football|australian rules|gaelic|volleyball|handball"
+NOT_ELEVEN, OTHER_CODE = re.compile(_NOT_ELEVEN, re.I), re.compile(_NOT_ELEVEN + "|" + _OTHER_SPORT, re.I)
+FOOTBALL_CLUB = re.compile(r"(?i)(?<!futsal )(?<!beach )(?<!indoor )(?<!rules )(?<!gaelic )(?<!american )(?<!women's )(?:association football clubs|(?:football|soccer) clubs (?:in|established|based))")
+RESERVE = re.compile(r"(?:\b(?:reserves?|castilla|atl[eè]tic b|b team|second team|amateure|next gen|futuro|promesas|b-team|juvenil a?)\b|\s(?:II|III|B|C|2|3)$|-[23](?!\d)|^jong |\s\(?(?:II|B)\)?(?: \(.*\))?$|\bU-?\s?2[0-3]s?$|\bunder-?\s?2[0-3]s?$|\bvilla?real b\b)", re.I)
 RESERVE_NAMES = {"Barcelona Atlètic", "FC Barcelona Atlètic", "Sevilla Atlético", "Atlético Madrileño", "Atlético Madrid B", "Bilbao Athletic", "Real Madrid Castilla", "Real Sociedad B", "Valencia CF Mestalla", "Atlético Malagueño", "Sporting de Gijón B", "RCD Mallorca B", "Deportivo Fabril", "Celta Fortuna", "Celta de Vigo B", "Betis Deportivo Balompié", "Milan Futuro", "Juventus Next Gen", "Atalanta U23", "Inter Milan U23", "Recreativo Granada", "CA Osasuna B", "Athletic Bilbao B", "Real Valladolid Promesas"}
 YOUTH = re.compile(r"\b(?:academy|youth|juniors? academy|u-?1\d|under-?1\d|cadets?|juvenil(?:es)?|primavera|la masia|la f[aá]brica|jugend|nachwuchs|schoolboys?|development squad|under-?\d\ds? and academy|formation|cantera)\b", re.I)
 COLLEGE = re.compile(r"\bmen's soccer\b|college soccer|\bncaa\b", re.I)
@@ -85,7 +89,8 @@ def team_kind(title, name, box, cats, classes, about=""):
         return None
     if WOMEN.search(title or "") or WOMEN.search(cls) or re.search(r"(?i)women's (?:association )?(?:football|soccer)(?: clubs)? (?:clubs|teams)|\bwomen's national", cat) and not re.search(r"(?i)\bmen's", cat):
         return None
-    if OTHER_CODE.search(title or "") or OTHER_CODE.search(cls) or box != "national" and re.search(r"(?i)futsal clubs|beach soccer clubs|indoor soccer (?:teams|clubs)|american football teams|rugby|major arena soccer|major indoor soccer|gaelic", cat) and not re.search(r"(?i)(?<!futsal )(?<!beach )association football clubs|football clubs in|soccer clubs in", cat):
+    club = box != "national" and FOOTBALL_CLUB.search(cat)
+    if NOT_ELEVEN.search(f"{title or ''} | {cls}") or not club and (OTHER_CODE.search(f"{title or ''} | {cls}") or box != "national" and re.search(r"(?i)futsal clubs|beach soccer clubs|indoor soccer (?:teams|clubs)|american football teams|rugby|major arena soccer|major indoor soccer|gaelic", cat)):
         return "other"
     if box == "national" or SENIOR.match(t) or re.search(r"(?i)national .*(?:football|soccer) team|national football .* team", t):
         rest = re.sub(r"(?i)national (?:association )?(?:football|soccer) team|men's", "", t)
@@ -94,6 +99,8 @@ def team_kind(title, name, box, cats, classes, about=""):
         return "national" if SENIOR.match(t) else "representative"
     if re.search(r"(?i)college|university sport", cls) and COLLEGE.search(t + cat) or COLLEGE.search(t) or box == "wikidata" and re.search(r"(?i)universit|college|school", " | ".join(classes)) and not re.search(r"(?i)football club|soccer club|football team", " | ".join(classes)):
         return "college"                              # "Georgetown University" in Wikidata's list means its student team
+    if re.search(r"(?i)\b(?:reserves?|under-2\ds?|b team|II) (?:and|&) academy\b", t):       # one page for the second team and the boys: whoever is listed there as a senior played for the second team
+        return "reserve"
     if YOUTH.search(t) and not re.search(r"(?i)football clubs in", cat) or re.search(r"(?i)\byouth team|football academy|academies", cls + cat) and not re.search(r"(?i)football clubs in|soccer clubs in", cat):
         return "youth"
     if t in RESERVE_NAMES or RESERVE.search(t) or re.search(r"(?i)reserve team|reserve side", cls) or re.search(r"(?i)reserve teams?\b", cat):

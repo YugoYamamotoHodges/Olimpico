@@ -41,7 +41,7 @@ def managing(p, mid, title, wd, ctx, issues, around):
     for s in (p or {}).get("managed", []):
         note = s.get("note") or ""
         role = role_of(note) if note else s["role"]
-        t, how = ctx.resolve(s["team"], s["name"], local, around, year=s["start"])
+        t, how = ctx.resolve(s["team"], s["name"], local, around, year=s["start"], until=NOW if s["open"] else s["end"])
         if not t or ctx.teams[t]["kind"] is None or role in ("women", "other sport") or INDOOR.search(note):
             continue
         if role == "manager" and ctx.not_on_list(t, title, p.get("known_as"), s["start"], s["end"]):
@@ -65,7 +65,7 @@ def managing(p, mid, title, wd, ctx, issues, around):
 
     # his own statistics table: exact dates, matches won, drawn and lost
     for r in (p or {}).get("manager_record", []):
-        t, how = ctx.resolve(r["team"], r["name"], local, around, year=_year(r["from"]))
+        t, how = ctx.resolve(r["team"], r["name"], local, around, year=_year(r["from"]), until=_year(r["to"]))
         if not t or how == "name only" or ctx.teams[t]["kind"] is None:
             continue
         note = (r.get("note") or "").lower()
@@ -101,7 +101,7 @@ def managing(p, mid, title, wd, ctx, issues, around):
             s["wdl"] = w
     # Wikidata, from both ends: "head coach" on the team, and "coach of" on the person, which by itself may mean any coach
     named = ctx.head_coach_of.get(mid, [])
-    said = [(ctx.same.get(t, t), st, en, how) for t, st, en, how, rank in (wd["P6087"] if wd else []) if rank != "deprecated"]
+    said = [(ctx.in_time(ctx.same.get(t, t), as_year(st), as_year(en)), st, en, how) for t, st, en, how, rank in (wd["P6087"] if wd else []) if rank != "deprecated"]
     for t, st, en, how in dict.fromkeys([(*x, "Q3246315") for x in named] + said):
         if t not in ctx.teams or ctx.teams[t]["kind"] is None:
             continue

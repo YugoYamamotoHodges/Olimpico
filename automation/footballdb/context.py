@@ -17,11 +17,23 @@ _SQUAD_SKIP = re.compile(r"(?i)\b(?:reserves?|academy|youth|under|u-?\d\d|women|
 SIDE = re.compile(r"(?:[\s-](?:B|C|II|III|2|3)|\s\((?:A|B|C|R|res\.?|II)\))$|-[23]\b|\breserves?\b|\bU-?\s?(?:1\d|2[0-3])s?\b|\bunder-?\s?\d\d|\bacademy\b|\byouth\b|\bamateur(?:s|e)\b|\bprimavera\b|\bB[- ]team\b|^jong\b|\bsecond team\b|\bcastilla\b|\bjuvenil\b|\bnext gen\b|\bfuturo\b", re.I)
 _THIRD = re.compile(r"(?:[\s-](?:C|III|3)|\(C\))$|-3\b", re.I)
 _YOUNG = re.compile(r"\bU-?\s?1\d|\bunder-?\s?1\d|\byouth\b|\bacademy\b|\bprimavera\b|\bjuvenil\b", re.I)
-_NOT_A_TEAM = re.compile(r"(?i)^(?:unknown\b.*|no (?:club|team)|retired|banned|suspended|injured|inactive|free agents?|unattached|career total:?|total:?|without (?:a )?(?:club|team)|released|world war.*|n/?a|none|\W*|\d+)$")
+_NOT_A_TEAM = re.compile(r"(?i)^(?:unknown\b.*|no (?:club|team|league)\b.*|(?:did|does) ?n[o'’]t play.*|retired|banned|suspended|injured|inactive|free agents?|unattached|(?:.*\s)?totals?:?|without (?:a )?(?:club|team)|released|world war.*|n/?a|none|"
+                         r"various(?: clubs| teams)?|played in .*|(?:sub|under|u)[\s-]?\d\d|\(\d+\).*|(?:notes?|last updated?|correct as of)\b.*|\d{4}\s?[–-]\s?(?:\d{2,4}|present)\b.*|\d{4} in .*|\d{4} .*\b(?:universiade|olympics|cup|championships?|games|league|season|soccer team|football team)|.{71,}|\W*|\d+)$")
+# only for names without a link: "Persian Gulf Cup" and "Chelsea U19 Head Coach" are no clubs either
+_NO_NAME = re.compile(r"(?i)\b(?:league|championships?|cup|division|universiade)$|\bcoach(?:ing)?\b(?! works)|\bassistan(?:t|ce)\b|\bmanager\b|\bdirector\b|\binstructor\b")
 _NO_CLUB = re.compile(r"\btrials?\b|\s(?:v|vs|versus)\.?\s|\bunofficial\b|\brepresentative|\bselect(?:ion|ed)?\b|\ball-?\s?stars?\b|\bXI\b|\bpro-?\s?40\b|\bproject-?\s?40\b", re.I)
 # "Ukraine-21", "England U18", "Brazil Olympic", "Italy B": a country's younger or second team
 _NATION_SIDE = re.compile(r"(?i)[\s-]*(?:\((?P<c>[^()]*)\)|(?:national\s+)?(?:u|under)?[\s-]?(?P<age>1[4-9]|2[0-3])s?|(?P<w>olympics?|youth|amateurs?|b|a'|schoolboys?|students?|universit(?:y|ies)|military|juniors?))(?:\s+(?:national\s+)?(?:football\s+)?team)?$")
 _COMP_WORDS = re.compile(r"(?i)(FIFA World Cup|UEFA Euro(?:pean)?(?: Championship| Nations' Cup)?|European Nations' Cup|Copa Am[eé]rica|South American Championship|Africa(?:n)? Cup of Nations|AFC Asian Cup|CONCACAF (?:Gold Cup|Championship|Nations Cup)|FIFA Confederations Cup|King Fahd Cup|OFC Nations Cup|Summer Olympics|UEFA Nations League Finals|CONCACAF Nations League Finals|Asian Games|FIFA Arab Cup|Arabian Gulf Cup)")
+
+
+def tidy(name):
+    """What is left of a club's name without the slips of the pen: '[[Al-Salt SC|Al-Salt (loan)]]', 'rowspan="6" Doncaster Rovers', 'Wivenhoe Town - loan', 'fr:FC Blida'."""
+    n = re.sub(r"\[\[(?:[^\[\]|]*\|)?([^\[\]|]*)(?:\]+|$)", r"\1", name or "")
+    n = re.sub(r"(?i)^\W*(?:row|col)span\s*=\s*\"?\d+\"?\W*", "", n)
+    n = re.sub(r"(?i)\s*\((?:loan|guest|indoor|trial)\)\s*$|[\s–(\[-]+(?:on )?loan[)\]. ]*$", "", n)
+    n = re.sub(r"^[a-z]{2}:(?=\S)", "", n)
+    return re.sub(r"\s+", " ", re.sub(r"[\[\]{}|<>]+", " ", n)).strip(" ?!*•·,;:")
 
 
 class Context:
@@ -36,6 +48,8 @@ class Context:
         self.numbers = defaultdict(list)               # person title -> [(team id, season, start year, number, source)]
         self.squads = defaultdict(list)                # person title -> [(team id, tournament, year, number, club title, caps)]
         self.tm_team, self.tm_league, self.tm_caps, self.tm_managers = {}, {}, {}, defaultdict(list)
+        self.tm_year = {}                              # Transfermarkt number -> {season: team id}, for the few numbers that stand for two clubs, one after the other
+        self.line, self.lineage = {}, {}               # clubs of one name, one after the other
         self.tm_season, self.on_tm = {}, set()         # (team, season) -> "all" when every match has a record of who played; teams with a Transfermarkt number
         self.today = datetime.date.today().isoformat()
         self.current_manager, self.head_coach_of = {}, defaultdict(list)
@@ -55,6 +69,7 @@ class Context:
                     t.add(r["title"], r["page_id"], r["k"])
         self.people = []                               # compact view of every person, for the votes below
         self.first_years = []                          # when each of those spells began, in the same order
+        self.spans = []                                # first and last year of the club spells, as one number
         self.born = {}                                 # exact birth dates given on the pages
         self.divisions = Counter()                     # (league page, the words used for it, club page) in the season tables
         it = sys.intern
@@ -68,6 +83,7 @@ class Context:
             if p.get("dob") and p.get("dob_precision") == "day":
                 self.born[p["title"]] = p["dob"]
             self.first_years.append([(s["start"], s["apps"]) for s in p["senior"] + p["national"]])
+            self.spans.append(tuple((s["start"] or 0) * 10000 + (9999 if s["open"] else s["end"] or s["start"] or 0) for s in p["senior"]))
         self.log(f"read {len(self.people):,} people and " + ", ".join(f"{len(v):,} {k}" for k, v in self.facts.items()))
 
     def link(self, pages_dir, extra_wanted=()):
@@ -101,7 +117,7 @@ class Context:
             want.update(x["team"] for x in r["tenants"])
         want.update(page for page, _, _ in self.divisions)
         want.discard(None)
-        want.update({c[: c.rfind(" players")] for _, _, cats, _, _ in self.people for c in cats if c.endswith(" players")})
+        want.update({re.sub(r" (?:players|footballers)$", "", c) for _, _, cats, _, _ in self.people for c in cats if c.endswith((" players", " footballers"))})
         self.titles.load_redirects(pages_dir, want, self.titles.page)
         self.titles.load_qids(pages_dir)
         self.log(f"redirects kept: {len(self.titles.redirect):,}; pages with a Wikidata number: {sum(1 for p in self.titles.page.values() if p in self.titles.qid):,} of {len(self.titles.page):,}")
@@ -117,7 +133,7 @@ class Context:
         for kind in ("club", "national"):
             for r in self.facts[kind]:
                 tid = ti.id_of(r["title"])
-                if tid in self.teams:
+                if tid in self.teams or _NOT_A_TEAM.search(r["title"]):       # "2009 Club León season"
                     continue
                 classes = [wd.label(c) or "" for c in wd.items(tid, "P31")]
                 k = team_kind(r["title"], r["name"], kind, r["cats"], classes)
@@ -167,6 +183,7 @@ class Context:
             if self.teams[tid]["title"]:
                 self.by_title[title] = tid
         self.join_sections()
+        self.find_lines()
         self.find_parents()
         self.nation_sides = {}                         # (country, "21" / "olympic" / "b" …) -> that national side
         for t in sorted(self.teams.values(), key=lambda t: (t["page"] is None, -int(wd.one(t["id"], "sitelinks") or 0), t["id"])):
@@ -177,38 +194,102 @@ class Context:
                     self.nation_sides.setdefault((t["country"], m.group(1) or m.group(2) or m.group(3).lower()), t["id"])
         self.log(f"teams known only to Wikidata: {added:,}; second entries for a club we have: {len(self.same):,}; clubs whose second team has a record of its own: {len(self.sides):,}")
 
+    def sections(self):
+        """{sports club: its football team} where both have a record. Wikidata says that the team is part of the club, or the team's page is titled like a department
+        ("ÍR (men's football)", "Strømsgodset Toppfotball") and shares a name with the sports club."""
+        wd, whole, sporty = self.wd, set(), set()
+        for t in self.teams.values():
+            if t["kind"] in ("club", "other"):
+                words = " | ".join(wd.label(c) or "" for c in wd.items(t["id"], "P31"))
+                if re.search(r"(?i)multi-?\s?sports? club|sports organi[sz]ation", words) or re.search(r"(?i)\bsports club\b", words) and not re.search(r"(?i)football", words) or len(wd.items(t["id"], "P641")) > 1 or re.search(r"\(sports club\)$", t["title"] or ""):
+                    whole.add(t["id"])
+                elif re.search(r"(?i)\bsports club\b", words):
+                    sporty.add(t["id"])
+        by_name = defaultdict(set)
+        for i in whole | sporty:
+            for nm in self.teams[i]["match_names"]:
+                by_name[(nm, self.teams[i]["country"])].add(i)
+        found = defaultdict(set)
+        for x, t in self.teams.items():
+            if t["kind"] != "club" or not t["page"] or x in whole:
+                continue
+            up = {y for y in wd.items(x, "P361") + wd.items(x, "P749") if y in whole and (self.kin(y, x) or 2736 in wd.items(y, "P641") and y in wd.items(x, "P361"))}
+            if not up and re.search(r"(?i)\((?:men's |association )?(?:football|soccer)(?: club| team)?\)$|\b(?:fotboll|(?:topp)?fotball|fodbold|football)$", t["title"]):
+                full = t["page"].get("full_name")
+                up = {y for nm in t["match_names"] for y in by_name[(nm, t["country"])] if y in whole} or (by_name[(fold(full), t["country"])] if full else set())
+            for y in up:
+                found[y].add(x)
+        return {y: min(xs, key=lambda i: (-int(wd.one(i, "sitelinks") or 0), i)) for y, xs in found.items() if len(xs) == 1 or all(self.kin(y, x) for x in xs)}
+
     def join_sections(self):
         """Fenerbahçe S.K. is a sports club, Fenerbahçe S.K. (football) its football team. Players' pages link to either; both mean the team."""
-        wd, whole = self.wd, {}
-        for t in self.teams.values():
-            words = " | ".join(wd.label(c) or "" for c in wd.items(t["id"], "P31"))
-            if t["kind"] in ("club", "other") and (re.search(r"(?i)multi-?\s?sports? club|sports organi[sz]ation", words) or re.search(r"(?i)\bsports club\b", words) and not re.search(r"(?i)football", words) or len(wd.items(t["id"], "P641")) > 1 or re.search(r"\(sports club\)$", t["title"] or "")):
-                whole[t["id"]] = t
-        found = defaultdict(set)                       # sports club -> its football teams
-        base = {}
-        for i, t in whole.items():
-            for nm in {base_title(t["title"] or ""), t.get("label") or "", (t["page"] or {}).get("name") or ""}:
-                if nm:
-                    base.setdefault((fold(nm), t["country"]), i)
-        for x, t in self.teams.items():
-            if t["kind"] != "club" or not t["page"]:
-                continue
-            section = re.search(r"(?i)\((?:men's |association )?(?:football|soccer)(?: club| team)?\)$|\b(?:fotboll|fotball|fodbold|football)$", t["title"])
-            up = [y for y in wd.items(x, "P361") + wd.items(x, "P749") if y in whole and y != x]
-            if not up and section and x not in whole:
-                y = base.get((fold(base_title(t["title"])), t["country"])) or base.get((fold(t["page"]["name"]), t["country"]))
-                up = [y] if y and y != x else []
-            for y in up:
-                if self.alike(base_title(self.teams[y]["title"] or "") or self.teams[y].get("label") or "", x):
-                    found[y].add(x)
-        for y, xs in found.items():
-            x = min(xs, key=lambda i: (-int(wd.one(i, "sitelinks") or 0), i))
-            if x in self.same or y in self.same:
+        found = self.sections()
+        for y, x in found.items():
+            if x in self.same or y in self.same or x in found:
                 continue
             self.same[y] = x
             self.teams[x]["match_names"] |= self.teams[y]["match_names"]
             self.teams.pop(y)
         self.log(f"football teams joined to their sports club: {len(found):,}")
+
+    def find_lines(self):
+        """Clubs that carried one name one after the other: AC Cesena until 2018, Cesena FC since. Players' pages often link to the wrong one of them, and the years of a spell tell.
+        self.line: team id -> {team id: (first year, last year)} of the whole line; self.lineage: team id -> the best known club of its line."""
+        wd = self.wd
+        def names(t):
+            shown = {base_title(t["title"]) if t["title"] else "", (t["page"] or {}).get("name") or t.get("label") or ""}
+            return {" ".join(w for w in sports_words(re.sub(r"\([^()]*\)", " ", nm)) if not re.fullmatch(r"(?:18|19|20)\d\d", w)) for nm in shown} - {""}
+        clubs = {i: t for i, t in self.teams.items() if t["kind"] == "club" and t["box"] != "name" and t["country"]}
+        life = {}
+        for i, t in clubs.items():
+            m = re.search(r"\((\d{4})[–-](\d{4})\)$", t["title"] or "")          # "Minnesota United FC (2010–2016)"
+            life[i] = [int(m.group(1)), int(m.group(2))] if m else [self.lifetime(i)[0] or 0, self.lifetime(i)[1] or 9999]
+        after, by_name = set(), defaultdict(set)       # (the older club, the one that took its place)
+        for i, t in clubs.items():
+            for nm in names(t):
+                by_name[(nm, t["country"])].add(i)
+            for prop in ("P1365", "P1366"):            # replaces, replaced by
+                for j in wd.items(i, prop):
+                    j = self.same.get(j, j)
+                    if j in clubs and j != i and clubs[j]["country"] == t["country"] and self.kin(i, j):
+                        after.add((j, i) if prop == "P1365" else (i, j))
+        for a, b in after:                             # the new club counts the old one's years as its own; as a club of its own it began when the other ended
+            if life[a][1] < 9999 and life[b][0] <= life[a][1] and life[b][1] > life[a][1]:
+                life[b][0] = life[a][1]
+        for g in by_name.values():
+            for a in g if len(g) > 1 else ():
+                for b in g:
+                    if a != b and life[a][0] < life[b][0] and life[b][0] >= life[a][1] - 1:
+                        after.add((a, b))
+                        life[b][0] = max(life[b][0], life[a][1])
+        group = {}
+        for a, b in after:
+            g = group.get(a, {a}) | group.get(b, {b})
+            for i in g:
+                group[i] = g
+        self.line = {i: {j: tuple(life[j]) for j in g} for i, g in group.items()}
+        self.lineage = {}
+        known = lambda i: (-int(wd.one(i, "sitelinks") or 0), i)
+        for g in {id(g): g for g in group.values()}.values():
+            chain = []
+            for i in sorted(g, key=known):             # two clubs that exist side by side (UD and SD Logroñés) can't both be the old one's heir
+                if all(life[i][1] <= life[j][0] + 1 or life[i][0] >= life[j][1] - 1 for j in chain):
+                    chain.append(i)
+            self.lineage.update({i: chain[0] for i in chain if len(chain) > 1})
+        self.log(f"clubs that share their name with an earlier or later club: {len(self.line):,}, in {len(set(self.lineage.values())):,} lines")
+
+    def in_time(self, tid, start, end=None):
+        """The club of that name which existed in these years: [[Cesena FC]] from 2005 to 2007 can only mean the old AC Cesena."""
+        line = self.line.get(tid)
+        if not line or not start:
+            return tid
+        end = max(end or start, start)
+        fits = [i for i, (a, b) in line.items() if a <= end and b >= start]
+        if tid in fits or not fits:
+            return tid
+        if len(fits) > 1:
+            fits = [i for i in fits if line[i][0] <= start <= line[i][1]]
+        return fits[0] if len(fits) == 1 else tid
 
     def find_parents(self):
         """Second teams and youth teams belong to a club: by Wikidata's 'parent club', else by name."""
@@ -230,7 +311,7 @@ class Context:
             own = base_title(t["title"]) if t["title"] else t.get("label") or ""
             parent = next((x for prop in ("P749", "P361", "P831") for x in wd.items(t["id"], prop) if x in self.teams and self.teams[x]["kind"] == "club"), None)
             if not parent:
-                stem = re.sub(r"(?i)\s+(?:II|III|B|C|2|U-?\d\d|reserves?(?: and academy)?|castilla|under-\d\ds?(?: and academy)?|academy|youth(?: academy| sector| team)?|atl[eè]tic|next gen|futuro|primavera|\(youth\)|juvenil a?)$|^jong\s+", "", own)
+                stem = re.sub(r"(?i)-[23](?!\d)|\s+(?:II|III|B|C|2|U-?\d\d|reserves?(?: and academy)?|castilla|under-\d\ds?(?: and academy)?|academy|youth(?: academy| sector| team)?|atl[eè]tic|next gen|futuro|primavera|\(youth\)|juvenil a?)$|^jong\s+", "", own)
                 parent = by_name.get((" ".join(sports_words(stem)), t["country"])) if stem != own else None
             if parent:
                 t["parent"] = parent
@@ -258,7 +339,7 @@ class Context:
         if tid and self.teams[tid]["kind"] == "club":
             t = self.teams[tid]
             for words in (name, note):
-                if words and SIDE.search(words) and not SIDE.search(base_title(t["title"]) if t["title"] else t.get("label") or ""):
+                if words and SIDE.search(words) and fold(words) not in t["match_names"] and not SIDE.search(base_title(t["title"]) if t["title"] else t.get("label") or ""):       # "Willem II" is the club itself
                     return self.side_of(tid, words)
         return tid
 
@@ -303,11 +384,13 @@ class Context:
 
     def small_team(self, name, title=None):
         """A club without a page: gets a steady number made from its name."""
-        name = re.sub(r"\s*\((?:loan|guest|indoor|trial)\)\s*$", "", name or "").strip() or "?"
+        name = tidy(name) or "?"
+        nation, side = self.nation_side(name)
+        if side:                                       # "Russia U-15" and "Russia U15", "Macedonia U18" and "North Macedonia U18"
+            title, name = None, f"{self.countries.row[nation]['name']} {'U' + side if side.isdigit() else side.upper() if len(side) == 1 else side.capitalize()}"
         tid = name_id(title or name)
         if tid not in self.teams:
             k = team_kind(name, name, "national" if re.search(r"(?i)\bU-?\d\d$|national", name) else "club", [], [])
-            nation, side = self.nation_side(name)
             nation = nation or self.countries.by_name.get(fold(re.sub(r"(?i)\s*national.*$", "", name)))
             if side:
                 k = "national youth"
@@ -329,7 +412,7 @@ class Context:
         for r in (wd["P54"] + wd["P6087"]) if wd else ():
             listed.add(self.same.get(r[0], r[0]))
         for r in (tm["seasons"] + tm["squads"]) if tm else ():
-            known.add(self.tm_team.get(r["club_id"]))
+            known.add(self.tm_club(r["club_id"], int(r["season"])))
         if p:
             for c in p.get("cats", []):
                 known.add(self.cat_team.get(c) or self.cat_managed.get(c))
@@ -371,18 +454,26 @@ class Context:
         n, top = max(live or here)
         return top if n >= max(2, 0.85 * sum(n for n, _ in live or here)) else best
 
-    def resolve(self, title, name, local, around, note=None, year=None, national=False):
+    def resolve(self, title, name, local, around, note=None, year=None, national=False, until=None):
         """The team that a line in a career table means. Returns (team id, how we know), or (None, …) for women's football, futsal and the like."""
+        tid, how = self._resolve(title, name, local, around, note, year, national)
+        return (self.in_time(tid, year, until) if tid else tid), how
+
+    def _resolve(self, title, name, local, around, note, year, national):
         tid = self.link_id(title, name, note)
         if tid:
             return tid, "link"
         near, known = around
+        if name and "[[" in name and not title and (m := re.search(r"\[\[([^\[\]|]+)(?:\|([^\[\]]*))?", name)):       # a link somebody forgot to close
+            return self._resolve(m.group(1).strip(), tidy(m.group(2) or m.group(1)), local, around, note, year, national)
         for x in (title, name):
             if x and (WOMEN.search(x) or OTHER_CODE.search(x)):
                 return None, "other football"
         words = name or title or ""
         if _NOT_A_TEAM.search(words):
             return None, "not a team"
+        if _NO_NAME.search(words):
+            return (self.small_team(words + " XI"), "name only") if national and re.search(r"(?i)\bleague$", words) else (None, "not a team")
         if title and re.search(r"(?i)unofficial|\bresults\b", title):         # [[Denmark national football team results (unofficial matches)|Denmark]]
             return self.small_team(words + " unofficial"), "name only"
         k = fold(words)
@@ -484,14 +575,13 @@ class Context:
         self.shown = shown
         generic = re.compile(r"(?i)\b(?:league|liga|serie|ligue|premier|division|championship|cup|games|olympics|expatriate|bundesliga|eredivisie|ekstraklasa|allsvenskan|eliteserien|superliga|segunda|primera|division|copa|euro|\d{4}|college|draft|football conference|a-league|usl|mls|soccer players|people|sportspeople|men's footballers|women|rugby|cricket|futsal|beach soccer|gaelic|hurling|hockey|basketball|baseball|softball|volleyball|handball|water polo|lacrosse|netball|american football|canadian football|australian rules|arena football|of football)\b")
         for c in cats.total:
-            if not c.endswith((" players", " international footballers")):
-                continue
-            base = re.sub(r" (?:players|(?:men's )?(?:under-\d\d |youth |b |olympic )?international footballers)$", "", c)
-            direct = self.team_id(base) if c.endswith(" players") else None
+            base = re.sub(r" (?:players|footballers)$", "", c)
+            nation = re.search(r"(?i)\binternational (?:footballers|soccer players)$", c)
+            direct = None if nation else self.team_id(base)            # "FC Bayern Munich footballers", "Arsenal F.C. players"
             best = cats.best(c, 0.5, 3)
             if direct and (not best or best == direct or self.teams[direct]["kind"] is not None):
                 self.cat_team[c] = direct
-            elif best and not generic.search(c):
+            elif best and not generic.search(c[: nation.start()] if nation else c) and (nation or c.endswith(" players") or self.alike(base, best)):       # "Andorran footballers" says nothing about the club most of them had
                 self.cat_team[c] = best
         for c in mcats.total:
             base = re.sub(r" (?:managers|head coaches|coaches)$", "", c)
@@ -699,13 +789,64 @@ class Context:
         for c, t in by_tm.items():                     # clubs that only appear in transfers
             if c not in self.tm_team and c not in (75, 123, 515, 2077, 2113) and self.teams[t]["kind"]:       # unknown, retired, no club, banned, career break
                 self.tm_team[c] = t
-        self.on_tm = set(self.tm_team.values())
+        self.log(f"Transfermarkt clubs matched: {len(self.tm_team):,} of {len(seen):,}; named ones missing: {[m for m in missing if isinstance(m, str)][:15]}")
+
+    def tm_club(self, number, year=None):
+        """Our team for a Transfermarkt club number, in the season that began in this year."""
+        years = self.tm_year.get(number)
+        if years and year:
+            return years[min(years, key=lambda y: (abs(y - year), y))]
+        t = self.tm_team.get(number)
+        return self.in_time(t, year, year + 1) if t and year else t
+
+    def tm_split(self, tm, number_of):
+        """Transfermarkt can have one number for a club that folded and the one that took its place, while Wikipedia has a page for each (Beerschot, Kerkyra,
+        Belenenses and B-SAD). The pages of the men who played there in a season say which of the two it was. number_of: person id -> his Transfermarkt number."""
+        careers = {}
+        for (title, sen, *_), when in zip(self.people, self.spans):
+            n = number_of.get(self.titles.id_of(title))
+            if n and when:
+                careers[n] = [(t, y // 10000, y % 10000) for (page, nm), y in zip(sen, when) if y >= 10000 and (t := self.link_id(page, nm)) and self.teams[t]["kind"] == "club"]
+        self.spans = None
+        votes, men = defaultdict(Counter), Counter()
+        def vote(player, club, year, fits):
+            c = int(club) if str(club).isdigit() else None
+            here = {t for t, a, b in careers.get(int(player), ()) if fits(a, b)} if c in self.tm_team else None
+            if here:
+                men[(c, year)] += 1
+                votes[(c, year)].update(here)
+        for player, club, y in tm.execute("SELECT player_id, club_id, season FROM seasons WHERE apps > 0 UNION SELECT player_id, club_id, season FROM squads"):
+            y = int(y)
+            vote(player, club, y, lambda a, b: a <= y + 1 and b >= y)
+        for player, club, d in tm.execute("SELECT player_id, to_club_id, date FROM transfers WHERE date IS NOT NULL AND date <= ?", (self.today,)):
+            y = int(d[:4])
+            vote(player, club, y - (int(d[5:7]) < 6), lambda a, b: a == y)
+        sure = defaultdict(dict)
+        for (c, y), v in votes.items():
+            base = self.tm_team[c]
+            if self.teams[base]["kind"] != "club":
+                continue
+            other, n = max(((t, n) for t, n in v.items() if t != base), key=lambda x: (x[1], -x[0]), default=(None, 0))
+            if n >= 3 and n >= 0.6 * men[(c, y)] and n > 2 * v[base]:
+                sure[c][y] = other
+            elif v[base] >= 2 and v[base] > 2 * n:
+                sure[c][y] = base
+        self.tm_year = {c: ys for c, ys in sure.items() if sum(t != self.tm_team[c] for t in ys.values()) >= 1 and any(self.kin(self.tm_team[c], t) or sum(x == t for x in ys.values()) >= 3 for t in set(ys.values()) if t != self.tm_team[c])}
+        for c, ys in self.tm_year.items():
+            for t in set(ys.values()):
+                if self.tm_team[c] in self.tm_league:
+                    self.tm_league.setdefault(t, self.tm_league[self.tm_team[c]])
+        self.log(f"Transfermarkt numbers that stand for two clubs: {len(self.tm_year)}: " + "; ".join(sorted(f"{self.name_of(self.tm_team[c])} is {'/'.join(sorted({self.name_of(t) + ' ' + str(min(y for y, x in ys.items() if x == t)) for t in ys.values()}))}" for c, ys in self.tm_year.items()))[:1500])
+        self.on_tm = set(self.tm_team.values()) | {t for ys in self.tm_year.values() for t in ys.values()}
         for c, y, lg, n, known, other, other_known in tm.execute("SELECT club_id, season, league_id, league_games, league_known, other_games, other_known FROM club_seasons"):
-            t = self.tm_team.get(int(c))
+            t = self.tm_club(int(c), int(y))
             if t and lg and n >= 26 and known == n:
                 whole = other_known == other and not (lg == "GB1" and int(y) < 2022)      # the copy has no English League Cup matches before 2022
                 self.tm_season[(t, int(y))] = "all" if whole else "league"
-        self.log(f"Transfermarkt clubs matched: {len(self.tm_team):,} of {len(seen):,}; named ones missing: {[m for m in missing if isinstance(m, str)][:15]}")
+
+    def kin(self, a, b):
+        """Do two teams share a name? The club that folded and its successor nearly always do."""
+        return any(self.alike(nm, b) for nm in self.teams[a]["match_names"])
 
 
 def tournament_name(t):

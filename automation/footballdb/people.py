@@ -13,6 +13,7 @@ from datetime import date as today_date
 from names import fold, norm
 from pages import positions
 from teams import as_year, iso_date
+from titles import sports_words
 
 LOAN = "Q2914547"
 NOT_REAL = re.compile(r"\b(?:guest|war ?time|trial|triall?ist|friendl|testimonial|unofficial|exhibition|tour|amateur trial)\b", re.I)
@@ -95,16 +96,17 @@ def career(p, pid, wd, tm, ctx, issues, around, born=None):
                 if t in around[1] or " " in nm:        # one word alone ("Sopot") doesn't prove a club in a country nothing else points to
                     local.setdefault(nm, t)
 
-    order, youth = [], []
+    order, youth, instead = [], [], {}               # instead: a club another source means when it speaks of the club on his page
     if p:
+        table = []                                     # [row of the season table, its club]
         for s in p["senior"] + [dict(x, national=True) for x in p["national"]]:
-            t, how = ctx.resolve(s["team"], s["name"], local, around, s.get("note"), s["start"], bool(s.get("national")))
+            t, how = ctx.resolve(s["team"], s["name"], local, around, s.get("note"), s["start"], bool(s.get("national")), NOW if s["open"] else s["end"])
             if how == "name only" and (x := same_spell(s, wd, local, ctx, around[1])):
                 t, how = local.setdefault(fold(s["name"]), x), "Wikidata's list"
             info = ctx.teams.get(t)
             if not info or info["kind"] is None:      # a women's team or something that isn't a team
                 continue
-            row = {"team": t, "start": s["start"], "end": s["end"], "open": s["open"], "loan": bool(s.get("loan")), "apps": s["apps"], "goals": s["goals"], "note": s.get("note"), "how": how, "src": {"W"}, "start_date": None, "end_date": None}
+            row = {"team": t, "start": s["start"], "end": s["end"], "open": s["open"], "loan": bool(s.get("loan")), "apps": s["apps"], "goals": s["goals"], "note": s.get("note"), "how": how, "shown": s["name"], "src": {"W"}, "start_date": None, "end_date": None}
             for a, b in (("apps", 1500), ("goals", 1200)):
                 if row[a] is not None and row[a] > b:
                     row[a] = None
@@ -116,7 +118,15 @@ def career(p, pid, wd, tm, ctx, issues, around, born=None):
                 get(t).youth = True
                 continue
             order.append(row)
-            e = get(t)
+        for r in p.get("seasons", []):
+            if (r["league_apps"] or 0) > 75 or (r["apps"] or 0) > 110 or (r["league_goals"] or 0) > 90:
+                continue                              # a year or a total has slipped into the wrong column
+            t, _ = ctx.resolve(r["team"], r["name"], local, around, year=r["start"])
+            if t in ctx.teams and ctx.teams[t]["kind"]:
+                table.append([r, t])
+        moved = one_club(order, table, tm, ctx)
+        for row in order:
+            e = get(row["team"])
             e.src.add("W")
             e.spells.append(row)
         for part in ("youth", "college"):
@@ -129,18 +139,14 @@ def career(p, pid, wd, tm, ctx, issues, around, born=None):
                     get(t).youth = True
                     if up := ctx.teams[t].get("parent"):   # linked to the academy's own page: he was a youth player of that club
                         get(up).youth = True
-        for r in p.get("seasons", []):
-            if (r["league_apps"] or 0) > 75 or (r["apps"] or 0) > 110 or (r["league_goals"] or 0) > 90:
-                continue                              # a year or a total has slipped into the wrong column
-            t, _ = ctx.resolve(r["team"], r["name"], local, around, year=r["start"])
-            if t in ctx.teams and ctx.teams[t]["kind"]:
-                e = get(t)
-                e.src.add("S")
-                e.seasons.append(r)
+        for r, t in table:
+            e = get(t)
+            e.src.add("S")
+            e.seasons.append(r)
         for r in p.get("season_totals", []):
             t = ctx.link_id(r["team"], r["name"]) or local.get(fold(r["name"]))
             if t:
-                get(t).totals.append(r)
+                get(moved.get(t, t)).totals.append(r)
         for r in p.get("caps_by_year", []):
             t = ctx.team_id(r["team"]) or local.get(fold(r["name"] or ""))
             if not t:                                 # tables with no team column belong to his one senior national team
@@ -160,9 +166,14 @@ def career(p, pid, wd, tm, ctx, issues, around, born=None):
                 continue
             get(t).src.add("L")
             get(t).lists.append(row)
+    boxed = {o["team"] for o in order}
     if wd:
+        listed = {ctx.in_time(ctx.same.get(x[0], x[0]), as_year(x[1]), as_year(x[2])) for x in wd["P54"]}
         for t, start, end, apps, goals, number, how, rank in wd["P54"]:
-            t = ctx.same.get(t, t)
+            t = ctx.in_time(ctx.same.get(t, t), as_year(start), as_year(end))
+            if t in ctx.teams and boxed and t not in boxed and as_year(start) and ctx.teams[t]["kind"] == "club":       # the club that folded there, its successor here
+                twin = {o["team"] for o in order if o["start"] == as_year(start) and o["team"] not in listed and ctx.teams[o["team"]]["kind"] == "club" and ctx.kin(t, o["team"])}
+                t = twin.pop() if len(twin) == 1 else t
             info = ctx.teams.get(t)
             if not info or info["kind"] is None or rank == "deprecated":
                 continue
@@ -175,24 +186,81 @@ def career(p, pid, wd, tm, ctx, issues, around, born=None):
                 n = goals = None
             e.wd.append({"start": a, "end": b, "start_date": exact(start), "end_date": exact(end), "apps": n, "goals": to_int(goals), "number": to_int(number), "loan": how == LOAN})
     if tm:
+        clubs = {ctx.tm_club(r["club_id"], int(r["season"])) for r in tm["seasons"]}
         for r in tm["seasons"]:
-            t = ctx.tm_team.get(r["club_id"])
+            t, y = ctx.tm_club(r["club_id"], int(r["season"])), int(r["season"])
+            if t and boxed and t not in boxed and t not in instead and ctx.teams[t]["kind"] == "club":
+                twin = {o["team"] for o in order if o["team"] not in clubs and covers(o, y) and ctx.teams[o["team"]]["kind"] == "club" and ctx.kin(t, o["team"])}
+                if len(twin) == 1:
+                    instead[t] = twin.pop()
+        for r in tm["seasons"]:
+            t = instead.get(ctx.tm_club(r["club_id"], int(r["season"])), ctx.tm_club(r["club_id"], int(r["season"])))
             if t:
                 e = get(t)
                 e.src.add("T")
                 e.tm.append(r)
         for r in tm["squads"]:
-            t = ctx.tm_team.get(r["club_id"])
+            t = instead.get(ctx.tm_club(r["club_id"], int(r["season"])), ctx.tm_club(r["club_id"], int(r["season"])))
             if t:
                 get(t).tm_squads.append(r)
         for r in tm["moves"]:
             for num, side in ((r["to_club_id"], "ins"), (r["from_club_id"], "outs")):
-                t = ctx.tm_team.get(num)
+                y, m = int(r["date"][:4]), int(r["date"][5:7])
+                t = ctx.tm_club(num, y - (m < 6 if side == "ins" else m < 9))
+                t = instead.get(t, t)
                 if t and ctx.teams[t]["kind"] in ("club", "reserve", "college") and r["date"] <= ctx.today:
                     e = get(t)
                     e.src.add("T")
                     getattr(e, side).append(r["date"])
     return ev, order, youth
+
+
+def covers(o, y, early=1):
+    """Does this spell of the career box hold the season that began in year y? A man who came in January has a spell from the next year on."""
+    return bool(o["start"]) and o["start"] - early <= y <= (NOW if o["open"] else o["end"] or o["start"])
+
+
+def one_club(order, table, tm, ctx):
+    """The career box and the season table of a page speak of the same clubs. When a row of the table leads to a club that the box doesn't have that year, while the box has a club of
+    that name which the table lacks, one club is meant: the link goes astray ([[Plymouth Argyle|Charlton Athletic]]) or leads to the club that folded instead of its successor.
+    The one that existed that year stands, otherwise the box's. Changes order and table in place; returns {club: the club it became}."""
+    club = lambda t: ctx.teams[t]["kind"] == "club"
+    def alive(t, y):
+        first, last = ctx.lifetime(t)
+        return (first or 0) <= y <= (last or 9999)
+    # a number that stands for two clubs on Transfermarkt: the players of that season have settled which one it was
+    for c in {r["club_id"] for r in tm["seasons"]} & ctx.tm_year.keys() if tm else ():
+        both = {ctx.tm_team[c], *ctx.tm_year[c].values()}
+        for o in order:
+            meant = {ctx.tm_club(c, int(r["season"])) for r in tm["seasons"] if r["club_id"] == c and r["apps"] and covers(o, int(r["season"]), 0)} if o["team"] in both else ()
+            if len(meant) == 1 and o["team"] not in meant:
+                o["team"] = meant.pop()
+    moved, years = {}, {}
+    for r, t in table:
+        years.setdefault(t, set()).add(r["start"])
+    strays = {}
+    for x in table:
+        r, t = x
+        if r["start"] and club(t) and not any(o["team"] == t and covers(o, r["start"]) for o in order):
+            strays.setdefault(t, []).append(x)
+    for t, rows in strays.items():
+        free = [o for o in order if o["team"] != t and club(o["team"]) and all(covers(o, x[0]["start"]) and x[0]["start"] not in years.get(o["team"], ()) for x in rows)]
+        name = rows[0][0]["name"]
+        same = [o for o in free if ctx.alike(name, o["team"]) or sports_words(name) and sports_words(name) == sports_words(o["shown"])]
+        if not same and all(x[0]["league_apps"] is not None for x in rows):
+            apps, goals = sum(x[0]["league_apps"] for x in rows), sum(x[0]["league_goals"] or 0 for x in rows)
+            same = [o for o in free if apps >= 5 and o["apps"] == apps and o["goals"] == goals]
+        if len({o["team"] for o in same}) != 1:
+            continue
+        u, y = same[0]["team"], rows[0][0]["start"]
+        if alive(t, y) and not alive(u, y):
+            for o in same:
+                o["team"] = t
+        else:
+            moved[t] = u
+            for x in rows:
+                x[1] = u
+    return moved
 
 
 def same_spell(s, wd, local, ctx, known):

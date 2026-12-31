@@ -30,6 +30,7 @@ START = time.time()
 FEMALE = ("Q6581072", "Q1052281", "Q43445")
 _NEUTRAL_BOX = re.compile(r"(?i)football (?:official|biography)|soccer|\bCOA\b|medal|module|embed|emblem|korean name|chinese")      # boxes that don't say what somebody does for a living
 _WOMAN_CAT = re.compile(r"(?i)women's (?:association )?foot|women's soccer|female (?:association )?foot|women's international foot|Women's Super League|NWSL|\bW\.?F\.?C\.? players|Damallsvenskan|Frauen|women's footballers|\(women\) players|\bLadies\b")
+_WOMAN_PLAYER = re.compile(r"(?i)sportswomen|women's (?:association )?footballers|women's soccer players|women's (?:international|association football (?:goalkeepers|defenders|midfielders|forwards|fullbacks|wingers))|female (?:players|association footballers)|\(women\) players|women players")
 _MAN_CAT = re.compile(r"(?i)\bmen's (?:association )?foot|\bmen's soccer|\bmen's international foot")
 _FOOTBALLER = re.compile(r"(?i)footballers(?! who switched)|soccer players|association football (?:goalkeepers|defenders|midfielders|forwards|players|wingers|fullbacks|central defenders|sweepers)|FIFA World Cup players")
 
@@ -113,9 +114,10 @@ def exact_day(year, transfer, wikidata):
     return wikidata
 
 
-def pick_dob(pid, cands, issues, table, busy=None):
+def pick_dob(pid, cands, issues, table, busy=None, began=None, births=None):
     """The birth date that most sources share, full dates before bare years. busy: a year in the middle of his career; nobody plays at 8 or at 65, so a date
-    that says so belongs to somebody else or is a slip."""
+    that says so belongs to somebody else or is a slip. births: the year in the page's own category "1971 births", a second opinion on the box above it, which
+    passers-by like to change. began: when his first senior spell started; a date that makes him a child then counts for less."""
     have = [(s, d, p) for s, (d, p) in cands.items() if d]
     if busy:
         odd = [h for h in have if not 10 <= busy - int(h[1][:4]) <= 60]
@@ -124,16 +126,29 @@ def pick_dob(pid, cands, issues, table, busy=None):
             issues.add(table, pid, None, "date_of_birth", have[0][1] if have else None, d, f"career around {busy}", s, 2)
     if not have:
         return None, None
-    days = [(s, d) for s, d, p in have if p == "day"]
-    if days:
-        c = Counter(d for _, d in days)
-        top = max(c.values())
-        d = next(d for s, d in days if c[d] == top)
-        for s, x in days:
-            if x != d:
-                issues.add(table, pid, None, "date_of_birth", d, x, "".join(a for a, b in days if b == d), s, 2 if x[:4] != d[:4] else 1)
-        return d, "day"
-    return min(have, key=lambda h: {"month": 0, "year": 1}[h[2]])[1:]
+    votes = Counter(int(d[:4]) for _, d, _ in have)
+    if births:
+        votes[births] += 1
+    if began:
+        for y in votes:
+            votes[y] -= 1.5 * (not 13 <= began - y <= 45)
+    best = [h for h in have if h[2] == "day"] or have
+    top = max(votes[int(h[1][:4])] for h in best)
+    best = [h for h in best if votes[int(h[1][:4])] == top]
+    same = Counter(d for _, d, _ in best)
+    _, d, prec = max(best, key=lambda h: (same[h[1]], h[2] == "month"))
+    by = "".join(s for s, x, _ in have if x == d) + ("C" if births == int(d[:4]) else "")
+    for s, x, p in have:
+        if x != d and (p == "day" == prec or x[:4] != d[:4]):
+            issues.add(table, pid, None, "date_of_birth", d, x, by, s, 2 if x[:4] != d[:4] else 1)
+    if births and births != int(d[:4]):
+        issues.add(table, pid, None, "date_of_birth", d, births, by, "C", 1)
+    return d, prec
+
+
+def births_in(cats):
+    """1971 from the category "1971 births"."""
+    return next((int(m.group(1)) for c in cats if (m := re.match(r"(\d{4}) births$", c))), None)
 
 
 BUILDER = None
@@ -188,6 +203,7 @@ class Builder:
                     self.reg.setdefault(int(r["key_transfermarkt"]), int(r["key_wikidata"][1:]))
         self.tm_players = {r["player_id"]: dict(r) for r in self.tm.execute("SELECT * FROM players")}
         self.link_tm_players()
+        ctx.tm_split(tm_plain, self.tm_of)
         self.link_tm_managers()
 
     def link_tm_players(self):
@@ -294,7 +310,7 @@ class Builder:
         spell_no = Counter()
         prev = {}
         for r in self.tm.execute("SELECT * FROM managers ORDER BY club_id, manager, first_date"):
-            t = ctx.tm_team.get(int(r["club_id"]))
+            t = ctx.tm_club(int(r["club_id"]), int(r["season"]))
             if not t or not r["manager"]:
                 continue
             nm = fold(r["manager"])
@@ -325,9 +341,11 @@ class Builder:
 
     def is_woman(self, p, wd):
         g = one(wd, "P21")
+        cats = " | ".join(p["cats"]) if p else ""
+        if _MAN_CAT.search(cats) and not _WOMAN_PLAYER.search(cats):       # "Italian men's footballers": Wikidata has a few men down as women
+            return False
         if g in FEMALE:
             return True
-        cats = " | ".join(p["cats"]) if p else ""
         if g == "Q6581097" or _MAN_CAT.search(cats):
             return False
         if _WOMAN_CAT.search(cats):
@@ -396,10 +414,9 @@ class Builder:
     def person(self, pid, p, wd, n, tm_id=None):
         ctx, issues, out = self.ctx, self.issues, self.out
         if self.is_woman(p, wd):
-            n["women, left out"] += 1
-            return
-        t = tm_id or self.tm_of.get(pid)
-        tm = self.tm_rows(t, self.tm_more.get(pid, ())) if t in self.tm_players else None
+            return self.woman(pid, p, wd, n)
+        number = tm_id or self.tm_of.get(pid)           # his number on Transfermarkt
+        tm = self.tm_rows(number, self.tm_more.get(pid, ())) if number in self.tm_players else None
         tp = tm["player"] if tm else None
         nations = self.nation_from_cats(p["cats"]) if p else []
         nations += [c for c in (int(x[1:]) for x in (wd["f"].get("P27", []) if wd else []) if x[1:].isdigit()) if c in ctx.countries.row]
@@ -408,7 +425,8 @@ class Builder:
             or sorted(int(r["season"]) for r in (tm["seasons"] if tm else [])) or sorted(y for x in (wd["P54"] if wd else []) if (y := as_year(x[1])))
         titled = re.search(r"\(.*\bborn (\d{4})\)", p["title"]) if p else None
         dob, prec = pick_dob(pid, {"W": (p["dob"], p["dob_precision"]) if p else (None, None), "D": wd_date(wd, "P569"), "T": (tp["dob"], "day") if tp and tp["dob"] else (None, None),
-                                   "title": (f"{titled.group(1)}-01-01", "year") if titled else (None, None)}, issues, "players", years_seen[len(years_seen) // 2] if years_seen else None)
+                                   "title": (f"{titled.group(1)}-01-01", "year") if titled else (None, None)}, issues, "players", years_seen[len(years_seen) // 2] if years_seen else None,
+                             min((x["start"] for x in p["senior"] if x["start"]), default=None) if p else None, births_in(p["cats"]) if p else None)
         born = int(dob[:4]) if dob else None
         ev, order, youth = career(p, pid, wd, tm, ctx, issues, around, born)
         cats = " | ".join(p["cats"]) if p else ""
@@ -482,11 +500,30 @@ class Builder:
         base = {"first_name": first or None, "last_name": last, "known_as": shown, "full_name": (p.get("full_name") if p else None) or one(wd, "P1477"), "search_name": norm(shown), "date_of_birth": dob, "dob_precision": prec, "date_of_death": dod,
                 "birth_place": birth_place[:120] if birth_place else None, "birth_country_id": birth_country, "nationality_id": nationality, "languages": langs, "sources": src, "n_sources": len(src), **ids}
         if is_player:
-            self.player(pid, p, wd, tm, tp, t, base, rows, order, youth, ev, main_nat, citizens, cats)
+            self.player(pid, p, wd, tm, tp, number, base, rows, order, youth, ev, main_nat, citizens, cats)
             n["players"] += 1
         if heads:
             self.manager(pid, wd, base, heads, staff, is_player)
             n["managers"] += 1
+
+    def woman(self, pid, p, wd, n):
+        """Women's football is not in this database, but a woman who was in charge of a men's team is (Corinne Diacre at Clermont). The club's own list of managers or a match report has to say so."""
+        ctx = self.ctx
+        heads = []
+        if p and p.get("managed"):
+            heads, _ = managing(p, pid, p["title"], wd, ctx, self.issues, ctx.surroundings(p, wd, None, self.nation_from_cats(p["cats"])))
+            heads = [s for s in heads if s["src"] & {"L", "T"} and ctx.teams[s["team"]]["kind"] in ("club", "national")]
+        if not heads:
+            n["women, left out"] += 1
+            return
+        dob, prec = pick_dob(pid, {"W": (p["dob"], p["dob_precision"]), "D": wd_date(wd, "P569")}, self.issues, "managers", births=births_in(p["cats"]))
+        nations = [c for c in (int(x[1:]) for x in (wd["f"].get("P27", []) if wd else []) if x[1:].isdigit()) if c in ctx.countries.row] + self.nation_from_cats(p["cats"])
+        src = "W" + ("D" if wd else "")
+        self.manager(pid, wd, {"first_name": p["first"] or None, "last_name": p["last"], "known_as": p["known_as"], "full_name": p.get("full_name"), "search_name": norm(p["known_as"]), "date_of_birth": dob, "dob_precision": prec,
+                               "date_of_death": p.get("dod") or wd_date(wd, "P570")[0], "birth_place": (p.get("birth_place") or "")[:120] or None, "birth_country_id": ctx.countries.find(p.get("birth_place")), "nationality_id": nations[0] if nations else None,
+                               "languages": to_int(one(wd, "sitelinks")) or 1, "sources": src, "n_sources": len(src), "wikidata_id": f"Q{pid}" if pid < NO_WIKIDATA else None, "wikipedia_title": p["title"]}, heads, [], False)
+        n["managers"] += 1
+        n["women who managed a men's team"] += 1
 
     def settle_managers(self):
         """One man in charge at a time. A "manager" only his own page mentions, at a club whose other records show somebody else in charge all that time, had another coaching job."""
@@ -597,7 +634,7 @@ class Builder:
                 nums[(team, comp, no)][0].add("L")
                 nums[(team, comp, no)][2] = year
         for r in tm["squads"] if tm else ():
-            team = ctx.tm_team.get(r["club_id"])
+            team = ctx.tm_club(r["club_id"], int(r["season"]))
             if not team or not r["number"] or r["number"] > 999:
                 continue
             if ctx.teams[team]["kind"] == "national":
@@ -677,7 +714,7 @@ class Builder:
         current = open_[-1][3] if open_ else None
         active = bool(open_)
         if not order and tp and tp["last_season"] and int(tp["last_season"]) >= 2025 and to_int(tp["current_club_id"]) in ctx.tm_team:
-            active, current = True, ctx.tm_team[to_int(tp["current_club_id"])]
+            active, current = True, ctx.tm_club(to_int(tp["current_club_id"]), int(tp["last_season"]))
         c_start = min([s[0] for s in seniors] or [0]) or None
         c_end = None if active else max([s[1] or 0 for s in seniors] or [0]) or None
         for r in rows:
@@ -807,7 +844,7 @@ def display_name(ctx, t):
     if t["kind"] in ("national", "national youth", "representative") and page:
         base = re.split(r"(?i)\s+(?:men's\s+)?national", base_title(t["title"]))[0]
         rest = re.search(r"(?i)under-(\d\d)", t["title"])
-        return f"{base} U{rest.group(1)}" if rest else base + (" Olympic" if re.search(r"(?i)olympic", t["title"]) else " B" if re.search(r"\bB\b", t["title"]) else "")
+        return f"{base} U{rest.group(1)}" if rest else base + (" Olympic" if re.search(r"(?i)olympic", t["title"]) else " B" if re.search(r"\bB\b", t["title"]) else " youth" if re.search(r"(?i)\byouth\b", t["title"]) else "")
     if t["kind"] == "other" and (m := re.match(r"(?i)(.+?) (?:men's )?national (?:men's )?(.+?) team$", t["title"] or t.get("label") or "")):
         return f"{m[1]} {m[2]}"                      # "Brazil futsal", so that nobody takes it for Brazil
     plain_own = re.sub(r"^(?:A\.?F\.?C\.?|F\.?C\.?|FC)\s+|\s+(?:A\.?F\.?C\.?|F\.?C\.?|S\.?C\.?|C\.?F\.?|S\.?K\.?|B\.?K\.?|I\.?F\.?|F\.?K\.?|C\.?D\.?)$", "", own or "").strip()
@@ -852,13 +889,11 @@ class Places:
                 continue
             cid = ctx.titles.id_of(t)
             wd = ctx.wd
-            country = country_from_cats(f["cats"], ctx.countries) or next((c for c in wd.items(cid, "P17") if c in ctx.countries.row), None) or ctx.countries.find((f["fields"].get("country") or [""])[0])
+            country = self.league_country(f) or next((c for c in wd.items(cid, "P17") if c in ctx.countries.row), None)
             if country is None and UK in wd.items(cid, "P17"):
                 country = uk_nation(t + " " + (wd.one(cid, "description") or ""), ctx.countries)
             kind = "cup" if re.search(r"(?i)\bcup\b|copa|coupe|pokal|taça|trophy|shield", t) and not re.search(r"(?i)league", t) else "league"
-            lvl = (f["fields"].get("level") or [""])[0]
-            m = re.match(r"\D*(\d{1,2})\b", lvl)
-            rows[cid] = {"competition_id": cid, "name": base_title(t), "kind": kind, "country_id": country, "tier": int(m.group(1)) if m and 1 <= int(m.group(1)) <= 12 else to_int(wd.one(cid, "P3983")) or None, "wikipedia_title": t, "transfermarkt_id": None}
+            rows[cid] = {"competition_id": cid, "name": base_title(t), "kind": kind, "country_id": country, "tier": self.league_tier(f, wd.one(cid, "P3983")) if kind == "league" else None, "wikipedia_title": t, "transfermarkt_id": None}
             b.leagues[t] = cid
         for k, t in TM_LEAGUES.items():
             f = ctx.titles.final(t)
@@ -868,6 +903,31 @@ class Places:
             else:
                 log(f"  league page not found for {k}: {t}")
         self.out["competitions"] = list(rows.values())
+
+    def league_country(self, f):
+        """The country most of its categories name (Major League Soccer has clubs in Canada too), else the first one in its box."""
+        named = Counter(c for x in f["cats"] if (c := country_from_cats([x], self.ctx.countries)))
+        if named:
+            return named.most_common(1)[0][0]
+        for k in ("country", "countries"):
+            text = (f["fields"].get(k) or [""])[0]
+            if c := self.ctx.countries.find(text):
+                return c
+            first = [n for n in self.ctx.countries.by_name if n and fold(text).startswith(n + " ")]
+            if first:                                  # "England Wales"
+                return self.ctx.countries.by_name[max(first, key=len)]
+        return None
+
+    @staticmethod
+    def league_tier(f, wikidata):
+        """1 for a top division: from its box, its categories ("Second-level football leagues in Europe") or Wikidata."""
+        for k in ("levels", "level"):
+            m = re.match(r"\D*(\d{1,2})\b", (f["fields"].get(k) or [""])[0])
+            if m and 1 <= int(m.group(1)) <= 12:
+                return int(m.group(1))
+        steps = ("top", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth")
+        found = [steps.index(m.group(1).lower()) + 1 for c in f["cats"] if (m := re.search(r"(?i)\b(" + "|".join(steps) + r")[- ](?:level|tier)\b.*\bleagues?\b", c))]
+        return min(found) if found else to_int(wikidata) or None
 
     def stadiums(self):
         """Grounds that a football team uses or used, and who used them when."""
@@ -924,7 +984,7 @@ class Places:
             for nm in [base_title(r["title"]), r["name"], *[f[0] for f in r["former"]], *r["nicknames"], *ti.names.get(r["title"], [])]:
                 name_of.setdefault(fold(re.sub(r"\s*\(.*?\)\s*$", "", nm)), set()).add(sid)
         for c, s, nm, g in self.b.tm.execute("SELECT club_id, season, stadium, games FROM grounds WHERE games >= 8"):
-            tid = ctx.tm_team.get(int(c))
+            tid = ctx.tm_club(int(c), int(s))
             if tid:
                 cand = name_of.get(fold(nm), set())
                 known = [x for x in cand if (tid, x) in link]
@@ -1081,6 +1141,9 @@ class Places:
             parent = ctx.teams[tid].get("parent") or (ctx.country_team.get(r["country_id"]) if r["team_type"] == "national youth" else None)
             if parent and parent != tid and parent in rows:
                 r["parent_team_id"] = parent
+        for tid, r in rows.items():
+            line = ctx.lineage.get(tid, tid)
+            r["lineage_id"] = line if line in rows else tid
         self.out["teams"] = list(rows.values())
         for tid in rows:
             t = ctx.teams[tid]
@@ -1118,7 +1181,7 @@ class Places:
                     v["league"][lg] += 5
                     v["src"].add("W")
         for c, y, code in b.tm.execute("SELECT club_id, season, league_id FROM club_seasons WHERE league_id IS NOT NULL AND league_games >= 10"):
-            tid, lg = ctx.tm_team.get(int(c)), b.tm_comp.get(code)
+            tid, lg = ctx.tm_club(int(c), int(y)), b.tm_comp.get(code)
             if tid and lg:
                 v = votes[(tid, int(y))]
                 v["label"][str(y) if code in ("MLS1", "BRA1") else f"{y}–{(int(y) + 1) % 100:02d}"] += 4

@@ -82,6 +82,7 @@ CREATE TABLE teams (
   search_name        TEXT NOT NULL,
   team_type          TEXT NOT NULL CHECK (team_type IN ('club','national','reserve','youth','national youth','representative','college','other')),
   parent_team_id     INTEGER REFERENCES teams(team_id),  -- Real Madrid Castilla -> Real Madrid; Spain under-21 -> Spain
+  lineage_id         INTEGER REFERENCES teams(team_id),  -- clubs that carried one name one after the other share this number: AC Cesena until 2018, Cesena FC since. Everybody else has his own team_id here
   country_id         INTEGER REFERENCES countries(country_id),
   city               TEXT,
   founded            DATE,

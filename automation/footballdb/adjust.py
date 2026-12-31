@@ -15,7 +15,7 @@ import re
 import db
 
 PEOPLE = {"player_id", "manager_id"}
-TEAMS = {"team_id", "parent_team_id", "current_team_id", "national_team_id", "club_id"}
+TEAMS = {"team_id", "parent_team_id", "lineage_id", "current_team_id", "national_team_id", "club_id"}
 GROUNDS = {"stadium_id"}
 COMPETITIONS = {"competition_id", "league_id"}
 GROUPS = [(PEOPLE, ("players", "managers"), "player_id"), (TEAMS, ("teams",), "team_id"), (GROUNDS, ("stadiums",), "stadium_id"), (COMPETITIONS, ("competitions",), "competition_id")]
