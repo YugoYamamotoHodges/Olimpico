@@ -2,6 +2,7 @@
 import pytest
 
 from build import births_in, pick_dob
+from wikitext import date
 
 
 class Issues:
@@ -31,3 +32,11 @@ def test_pick_dob(cands, busy, began, births, want):
 def test_births_category():
     assert births_in(["Living people", "1971 births", "Chelsea F.C. players"]) == 1971
     assert births_in(["Living people"]) is None
+
+
+@pytest.mark.parametrize("text, want", [
+    ("01.07.1994", ("1994-07-01", "day")), ("07.1994", ("1994-07-01", "month")), ("31.12.2005", ("2005-12-31", "day")), ("1. 7. 1994", ("1994-07-01", "day")),
+    ("13.1994", ("1994-01-01", "year")), ("1994", ("1994-01-01", "year")), ("Est. 3.5.1908 in Prague", ("1908-05-03", "day")),
+])
+def test_dates_with_dots(text, want):
+    assert date(text) == want

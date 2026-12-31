@@ -244,14 +244,22 @@ _VENUE = re.compile(r"(?i)stad|estadi|est[aá]dio|arena|park|parc|parque|grounds
 _NO_GROUND = re.compile(r"(?i)^(?:(?:various|several|multiple|none|no home|unknown|tb[ad]|to be|n/?a|not|currently|same|see|home|away|shared?|different|the club)\b|\d+$|\W*$)|\bstadiums\b|\bvenues\b|\bfederation\b|\bteams?\b|\bclubs?$|\bleague$")
 
 
-def written_ground(text, links, places=frozenset()):
-    """("Stadio Aldo Olivieri", "Verona") from "Stadio Aldo Olivieri, Verona", where only the town is a link. links: [title, shown text]; places: names of countries and towns, folded.
-    None when the text doesn't name one ground."""
+def written_ground(text, links, countries=frozenset(), places=None, sure=False):
+    """("Stadio Aldo Olivieri", "Verona") from "Stadio Aldo Olivieri, Verona", where only the town is a link. links: [title, shown text]; countries: their names, folded;
+    places: names known to be towns, districts or countries; sure: the club gives a capacity, so a lone name is a ground. None when the text doesn't name one ground."""
     text = re.sub(r"\s*\([^()]*\)", "", text or "").strip()
     links = [(base_title(a), b or a) for a, b in links or [] if (b or a) in text]
-    venue = next((a for a, _ in links[:1] if _VENUE.search(a)), None)
+    first, *rest = [x.strip(" .-–") for x in re.split(r"[,;\n]|\s[-–]\s", text) if x.strip(" .-–")] or [""]
+    venue = None
+    if links:
+        a, b = links[0]
+        if _VENUE.search(a):
+            venue = a
+        elif places and fold(first) == fold(b) and "," not in a and not {fold(a), fold(b)} & places and (len(rest) > 1 or rest and fold(rest[0]) not in countries or not rest and sure):
+            venue = a                                  # [[Futbola centrs Rūpnīca]], [[Sarkandaugava]], [[Riga]]
+        if venue and not {w for w in fold(a).split() if len(w) > 2} & {w for w in fold(b).split() if len(w) > 2} and _NO_GROUND.search(b):
+            venue = None                               # [[Primera Divisió|Andorra Football Federation stadiums]]
     towns = [b for a, b in links if a != venue]
-    first, *rest = [x.strip(" .-–") for x in re.split(r"[,;\n]|\s[-–]\s", text)] or [""]
     name = venue or first
     if not venue:
         for b in sorted(towns, key=len, reverse=True):         # the line break between ground and town was lost: "Ashton Brosnaham Stadium Pensacola"
@@ -260,7 +268,8 @@ def written_ground(text, links, places=frozenset()):
                 name = name[:-len(b)].strip()
                 break
     name = re.sub(r"\s+", " ", name).strip(" '\"|*")
-    town = next((b.split(",")[0].strip() for b in towns if fold(b) != fold(name) and not _VENUE.search(b)), None) or (rest[0] if rest and 2 < len(rest[0]) <= 40 and not any(c.isdigit() for c in rest[0]) else None)
-    if not 4 <= len(name) <= 70 or _NO_GROUND.search(name) or fold(name) in places or not venue and fold(name) in {fold(x) for b in towns if not _VENUE.search(b) for x in (b, b.split(",")[0])} or "[" in name or "{" in name or "|" in name or not re.search(r"[^\W\d_]{3}", name):
+    town = next((x for b in towns if fold(b) != fold(name) and not _VENUE.search(b) and fold(x := b.split(",")[0].strip()) not in countries), None) \
+        or (rest[0] if rest and 2 < len(rest[0]) <= 40 and not any(c.isdigit() for c in rest[0]) and fold(rest[0]) not in countries else None)
+    if not 4 <= len(name) <= 70 or _NO_GROUND.search(name) or fold(name) in countries or not venue and fold(name) in {fold(x) for b in towns if not _VENUE.search(b) for x in (b, b.split(",")[0])} or "[" in name or "{" in name or "|" in name or not re.search(r"[^\W\d_]{3}", name):
         return None
     return name, town

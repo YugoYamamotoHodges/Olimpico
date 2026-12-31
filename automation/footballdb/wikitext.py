@@ -249,14 +249,14 @@ def spans(text):
     t = re.sub(r"(?i)\bc(?:irca|a)?\.?\s*(?=\d)", "", t)
     t = re.sub(r"(\d{4})s\b", r"\1", t)
     t = re.sub(r"(?<![\d.])(?:1[89]|20)(?:\d[?xX]|[?xX]{2})(?![\d?xX])", "????", t)                         # 197?, 19xx, 20??: a year nobody knows
-    t = re.sub(r"(?<![\d/])(?:\d{1,2}/)?\d{1,2}/(?=(?:1[89]|20)\d\d(?!\d))", "", t)                       # 10/1987, 01/10/1987
+    t = re.sub(r"(?<![\d/.])(?:\d{1,2}[/.])?\d{1,2}[/.](?=(?:1[89]|20)\d\d(?!\d))", "", t)                # 10/1987, 01/10/1987, 08.1994, 01.08.1994
     if not t or not re.search(r"\d{4}", t):
         return []
     # drop months and days: "July 2010 – January 2011"
     t = re.sub(r"(?i)\b(?:\d{1,2}(?:st|nd|rd|th)?\s+)?(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s*(?:\d{1,2},?\s+)?(?=\d{4})", "", t)
     t = re.sub(r"(?i)\b(?:spring|summer|autumn|fall|winter|early|late|mid|season)\b-?\s*", "", t)
     out = []
-    rx = re.compile(rf"(?P<a>{_YEAR})\s*(?:(?P<d>{_DASHES})\s*(?P<b>{_YEAR}|\d\d(?!\d)|{_NOW}|\?+)?)?|(?P<u>\?+)\s*(?:{_DASHES})\s*(?P<b2>{_YEAR})|(?<!\d)(?:^|\s)(?:{_DASHES})\s*(?P<b3>{_YEAR})", re.I)
+    rx = re.compile(rf"(?P<a>{_YEAR})(?:\.(?=\s*(?:{_DASHES})))?\s*(?:(?P<d>{_DASHES})\s*(?P<b>{_YEAR}|\d\d(?!\d)|{_NOW}|\?+)?)?|(?P<u>\?+)\s*(?:{_DASHES})\s*(?P<b2>{_YEAR})|(?<!\d)(?:^|\s)(?:{_DASHES})\s*(?P<b3>{_YEAR})", re.I)
     for m in rx.finditer(t):
         if m.group("a"):
             a = int(m.group("a"))
@@ -355,6 +355,9 @@ def date_text(t):
         return r
     m = re.search(r"\b([A-Za-z]{3,9})\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})\b", t)
     if m and m.group(1).lower() in MONTHS and (r := _iso(m.group(3), MONTHS[m.group(1).lower()], m.group(2))):
+        return r
+    m = re.search(r"(?<![\d.])(?:(\d{1,2})\.\s?)?(\d{1,2})\.\s?(\d{4})\b", t)                      # 01.07.1994, 07.1994
+    if m and (r := _iso(m.group(3), m.group(2), m.group(1))):
         return r
     m = re.search(r"\b([A-Za-z]{3,9})\.?\s+(\d{4})\b", t)
     if m and m.group(1).lower() in MONTHS and (r := _iso(m.group(2), MONTHS[m.group(1).lower()])):

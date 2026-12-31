@@ -3,7 +3,7 @@ from collections import defaultdict
 
 import pytest
 
-from context import _NO_NAME, _NOT_A_TEAM, Context, tidy
+from context import _ABOUT_ONE, _ABOUT_TEAMS, _NO_NAME, _NOT_A_TEAM, Context, tidy
 from teams import Countries
 
 ENGLAND, ICELAND = 21, 189
@@ -107,3 +107,14 @@ def test_schools_and_universities_are_no_clubs(name, kind):
     c = context()
     c.countries = Countries()
     assert c.teams[c.small_team(name)]["kind"] == kind
+
+
+@pytest.mark.parametrize("title, about, club", [
+    ("History of Dundalk F.C. (1903–1965)", True, "Dundalk F.C."), ("List of Cork City F.C. players", True, "Cork City F.C."), ("2009 Club León season", True, "Club León"),
+    ("Chinese football clubs in Asian competitions", True, None), ("Guangzhou derby", True, None), ("Football in London", True, None),
+    ("FC Derby", False, None), ("Stadium Casablanca", False, None), ("The Football League XI", False, None), ("BK Derby", False, None),
+])
+def test_pages_about_clubs(title, about, club):
+    assert bool(_ABOUT_TEAMS.search(title)) == about
+    if club:
+        assert _ABOUT_ONE.sub("", title) == club

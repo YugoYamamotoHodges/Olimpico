@@ -550,7 +550,7 @@ class Builder:
             if r[15] and r[8] != "caretaker" and (x := span(r, True)):
                 sure[r[2]].append((*x, r[0]))
         for r in out["manager_spells"]:
-            if r[15] or r[8] == "caretaker" or r[9] is not None or "L" in r[13] or not (x := span(r, False)):
+            if r[15] or r[8] == "caretaker" or r[9] is not None and "W" in r[13] or "L" in r[13] or not (x := span(r, False)):       # a match record counts when his box names the job too (Alen Stajcic's is for Sydney FC's women)
                 continue
             a, b = x
             covered, upto = 0, a
@@ -843,6 +843,77 @@ class Builder:
 
 
 # ==================================================================== teams, grounds, competitions
+def pulled_down(r):
+    """Closed or demolished, and not built anew since: Estadio Palogrande was pulled down in 1993 and opened in 1994."""
+    return any(d and not (r["opened"] and d < r["opened"]) for d in (r["closed"], r["demolished"]))
+
+
+_NO_TOWN = re.compile(r"(?i)\b(?:road|street|avenue|boulevard|highway|motorway|lane|drive|university|college|campus|stadium|park|square|plaza|way|route|weg|allee|ulitsa|prospekt|rue|via|calle|avenida|rua|carretera|interstate|complex)\b|\bst(?:$|\.?\s*&)|stra(?:ß|ss)e\b|\d|^.$")
+_TOWN_KIND = re.compile(r"(?i)\b(?:city|town|municipality|municipalit[àé]|village|commune|comune|settlement|metropolis|capital|megacity|seat|locality|burgh|borough|urban|rural community|community of cyprus|populated place|chōchō)\b")
+_REGION_KIND = re.compile(r"(?i)\b(?:state|province|county|region|governorate|prefecture|council area|country|autonomous|oblast|krai|department|voivodeship|territory|division|constituent)\b")
+_PART_KIND = re.compile(r"(?i)\b(?:district|borough|area|part|quarter|suburb|neighbou?rhood|ward|demarcation|arrondissement|barrio|locality|sector)s? (?:of|in) (?:the )?([^|]+?)(?: \||$)")
+_REGION = re.compile(r"(?i)\((?:[\w.]+ )*(?:state|province|region|department|county|governorate|prefecture)\)$|\b(?:province|county|region|department|governorate|prefecture|oblast|krai|voivodeship|state)$")
+_PART = re.compile(r"(?i)\((?:area|suburb|district|neighbou?rhood|quarter|borough|ward)\)$|\bdistrict$")
+_NO_TOWN = re.compile(r"(?i)\b(?:road|street|avenue|boulevard|blvd|highway|motorway|lane|drive|way|route|weg|allee|ulitsa|ulica|prospekt|rue|via|viale|piazza|piazzale|corso|calle|avenida|av|rua|carretera|calzada|jalan|marg|interstate|university|college|campus|stadium|park|square|plaza|complex|postcodes?|postal)\b|\bst(?:$|\.?\s*&)|stra(?:ß|ss)e\b|\d|^.$")
+
+
+class Towns:
+    """Tells the town in "Highbury, London, England", "RN6, Bamako, Mali" and "Mackay, Queensland, Australia"."""
+
+    def __init__(self, countries, places=(), venues=()):
+        """countries: their names; places: (name, what Wikidata calls it, how many clubs and grounds are there) of the towns and regions that clubs and grounds name;
+        venues: the location links of every ground, to learn which names are regions and which cities have districts."""
+        self.countries, towns, regions, parts = {fold(c) for c in countries}, Counter(), Counter(), {}
+        for name, kind, n in places:
+            if _TOWN_KIND.search(kind):
+                towns[self.plain(name)] += n
+            elif _REGION_KIND.search(kind):
+                regions[fold(name)] += n
+            for m in _PART_KIND.finditer(kind):        # Fulham is an "area of London", Khamovniki a "district of Moscow"
+                parts.setdefault(self.plain(name), m[1].strip())
+        self.seats = {x for x, n in towns.items() if n > 2 * regions[x]}          # "Victoria" is a town in one country and a state in another
+        self.known, self.towns = regions, towns
+        self.own_title = {fold(base_title(t)) for links in venues for t in links if re.search(r"\(.*\)$", t) and _REGION.search(t)}       # there is a "São Paulo (state)", so a link to "São Paulo" means the city
+        self.loose = {fold(name) for name, kind, _ in places if re.search(r"(?i)\bdistrict of|\bquarter\b|\binner city\b", kind)}
+        self.city = {x: c for x, c in parts.items() if self.plain(c) in self.seats and self.plain(c) != x and regions[fold(c)] * 2 < towns[self.plain(c)]}
+        self.before = defaultdict(set)
+        for links in venues:
+            names = [fold(x) for x in self.names(links)]
+            for a, b in zip(names, names[1:]):
+                self.before[b].add(a)
+        self.regions = ({x for x, prior in self.before.items() if len(prior) >= 4} | set(regions)) - self.seats
+
+    @staticmethod
+    def plain(name):
+        return fold(re.sub(r"(?i)^(?:city|municipality) of | municipality$", "", name))
+
+    def names(self, links):
+        return [x for t in links if not _REGION.search(t) and not _PART.search(t) for x in dict.fromkeys(p.strip() for p in base_title(t).split(",")) if x and fold(x) not in self.countries]
+
+    def best(self, linked, written=()):
+        """Of the towns in one line: the first, or a later one that is known for its districts."""
+        for x in linked:
+            if fold(x) in self.city:
+                return self.city[fold(x)]
+        seats = [x for x in linked if fold(x) in self.seats or fold(x) in self.own_title and self.towns[fold(x)]]
+        great = lambda x: len(self.before[fold(x)]) >= 3 and self.towns[fold(x)] >= 5 and not self.known[fold(x)]
+        if len(seats) == 1 and fold(seats[0]) in self.loose:         # only [[Başakşehir]] is a link in "Başakşehir, Istanbul"
+            seats += [x for x in written if fold(x) in self.seats and x != seats[0]]
+        return next((x for x in seats[:0:-1] if great(x)), None) or (seats[0] if seats else None)
+
+    def pick(self, text, links, areas):
+        """links: the page titles in the location; areas: the places that Wikidata names."""
+        near = []
+        for a in areas:
+            a = re.sub(r"(?i)^.*\barrondissement (?:of|de) |^(?:city|municipality|town) of | municipality$", "", re.sub(r"^London Borough of .+|^City of Westminster$", "London", a or ""))
+            near += [x for x in (re.sub(r"(?i) (?:city|town)$", "", a), a) if x and fold(x) not in self.countries | self.regions and not _REGION.search(x)]      # "Glasgow City" is Glasgow; Salt Lake City keeps its name
+        same = {fold(x) for x in near}
+        linked, written = self.names(links), self.names([x for x in re.split(r"[,\n]", text) if x.strip()])
+        town = lambda x: fold(x) not in self.regions and (not _NO_TOWN.search(x) or fold(x) in same)
+        return self.best(linked, written) or self.best(written) or self.best(near) or next((x for x in linked if fold(x) in same), None) or next(filter(town, linked + written), None) \
+            or (near[-1] if near else None) or next((x for x in linked + written if self.towns[fold(x)]), None) or next((base_title(x).split(",")[0] for x in links if _PART.search(x) or fold(base_title(x)) in self.countries and self.towns[fold(base_title(x))]), None)
+
+
 def display_name(ctx, t):
     """The everyday name: what most players' pages call it."""
     c = ctx.shown.get(t["id"])
@@ -852,11 +923,16 @@ def display_name(ctx, t):
     own = base_title(t["title"]) if t["title"] else t.get("label")
     if t["kind"] in ("national", "national youth", "representative") and (page or t["kind"] == "national youth" and re.search(r"(?i)\bnational\b.*\bteam\b", own or "")):
         words = t["title"] or own
-        base = re.split(r"(?i)\s+(?:men's\s+)?national", base_title(words))[0]
-        rest = re.search(r"(?i)under-(\d\d)", words)
-        return f"{base} U{rest.group(1)}" if rest else base + (" Olympic" if re.search(r"(?i)olympic", t["title"]) else " B" if re.search(r"\bB\b", t["title"]) else " youth" if re.search(r"(?i)\byouth\b", t["title"]) else "")
-    if t["kind"] == "other" and (m := re.match(r"(?i)(.+?) (?:men's )?national (?:men's )?(.+?) team$", t["title"] or t.get("label") or "")):
-        return f"{m[1]} {m[2]}"                      # "Brazil futsal", so that nobody takes it for Brazil
+        base = re.split(r"(?i)\s+(?:(?:men's|olympic|youth|amateur|under-\d\d|b)\s+)*(?:national\b|(?:association\s+)?(?:football|soccer)\s+team\b)", base_title(words))[0]
+        # what sets it apart from the senior side stays in the name: "England C", "Spain amateur", "Italy U21 B", "Curaçao (1921–1958)"
+        apart = [x for x in base_title(words)[len(base):].split() if not re.fullmatch(r"(?i)men's|national|association|football|soccer|team|selection", x)]
+        apart = " ".join("U" + m[1] if (m := re.fullmatch(r"(?i)under-?(\d\d)s?", x)) else "semi-pro" if x.lower() == "semi-professional" else x for x in apart)
+        note = re.search(r"\([^()]*\)$", words) if t["kind"] != "national" and not apart else None
+        return f"{base} {apart}".strip() + (f" {note[0]}" if note else "")
+    if t["kind"] == "other":
+        if m := re.match(r"(?i)(.+?) (?:men's )?national (?:men's )?(.+?) team$", t["title"] or t.get("label") or ""):
+            return f"{m[1]} {m[2]}"                  # "Brazil futsal", so that nobody takes it for Brazil
+        return t["title"] or own                     # and "S.L. Benfica (futsal)"
     plain_own = re.sub(r"^(?:A\.?F\.?C\.?|F\.?C\.?|FC)\s+|\s+(?:A\.?F\.?C\.?|F\.?C\.?|S\.?C\.?|C\.?F\.?|S\.?K\.?|B\.?K\.?|I\.?F\.?|F\.?K\.?|C\.?D\.?)$", "", own or "").strip()
     if c:
         total = sum(c.values())
@@ -958,7 +1034,7 @@ class Places:
                 if sid:
                     k = link[(tid, sid)]
                     k["src"].add("W")
-                    if not t["page"].get("dissolved") and (i == 0 or not any(ground(x) for x, _ in t["page"]["grounds"][:i])):
+                    if not self.life[tid][3] and (i == 0 or not any(ground(x) for x, _ in t["page"]["grounds"][:i])):
                         k["now"] = True
         for sid, r in venues.items():
             for x in r["tenants"]:
@@ -990,6 +1066,8 @@ class Places:
                         if as_year(e) and k["to"] is None and not k["now"]:
                             k["to"] = as_year(e)
         name_of = {}
+        here = Counter(c for i in (*ctx.teams, *venues) for prop in ("P159", "P131") for c in wd.items(i, prop))
+        towns = Towns(ctx.countries.by_name, [(wd.label(c) or "", " | ".join(wd.label(k) or "" for k in wd.items(c, "P31")), n) for c, n in here.items()], [r["location_links"] or [] for r in venues.values()])
         for sid, r in venues.items():
             for nm in [base_title(r["title"]), r["name"], *[f[0] for f in r["former"]], *r["nicknames"], *ti.names.get(r["title"], [])]:
                 name_of.setdefault(fold(re.sub(r"\s*\(.*?\)\s*$", "", nm)), set()).add(sid)
@@ -1004,7 +1082,7 @@ class Places:
                     link[(tid, sid)]["years"].add(int(s))
         settled, tenancies = {tid for (tid, _), k in link.items() if k["now"]}, defaultdict(list)
         for (tid, sid), k in link.items():             # the club's page names no ground we know: the ground that says "since 2023" is the one
-            if tid not in settled and k["open"] is not None and sid not in training and not (ctx.teams[tid]["page"] or {}).get("dissolved"):
+            if tid not in settled and k["open"] is not None and sid not in training and not self.life[tid][3]:
                 tenancies[tid].append((k["open"], sid))
         for tid, found in tenancies.items():
             link[(tid, max(found)[1])]["now"] = True
@@ -1034,16 +1112,9 @@ class Places:
             cl, clp = (r["closed"], r["closed_precision"]) if r["closed"] else iso_date(wd.one(sid, "P3999") or wd.one(sid, "P576"))
             if cl and (op and cl < op or sid in in_use or cl > (self.b.a.dump_date or "9999")):       # closed for a rebuild years ago, or a closure still to come
                 cl = clp = None
-            shut = bool(cl) or sid not in in_use and (bool(r["demolished"]) or any(re.search(r"(?i)^(?:defunct|demolished|former) (?:association )?(?:football|soccer|sports) (?:venues|stadiums|grounds)", c) for c in r["cats"]))
-            city = (r["location_links"] or [None])[0]
-            loc = r["location"] or ""
-            parts = [x.strip() for x in re.split(r"[,\n]", loc) if x.strip()]
-            if city:
-                city = base_title(city).split(",")[0]
-            elif len(parts) >= 2:
-                city = parts[-2]
-            else:
-                city = next((wd.label(c) for prop in ("P131", "P276") for c in wd.items(sid, prop) if wd.label(c)), None)
+            shut = bool(cl) or sid not in in_use and (pulled_down(r) or any(re.search(r"(?i)^(?:defunct|demolished|former) (?:association )?(?:football|soccer|sports) (?:venues|stadiums|grounds)", c) for c in r["cats"]))
+            city = towns.pick(r["location"] or "", r["location_links"] or [], [wd.label(c) for prop in ("P131", "P276") for c in wd.items(sid, prop)]) \
+                or towns.pick("", [], [wd.label(c) for x in r["tenants"] for t in [ctx.team_id(x["team"])] if t for c in wd.items(t, "P159")])       # only a street is given: the town of the club that plays there
             self.out["stadiums"].append({"stadium_id": sid, "name": base_title(r["title"]), "full_name": r["full_name"] if r["full_name"] and fold(r["full_name"]) != fold(base_title(r["title"])) else None, "search_name": norm(base_title(r["title"])), "city": city[:80] if city else None, "country_id": cid,
                                          "latitude": coord[0] if coord else None, "longitude": coord[1] if coord else None, "capacity": cap if cap is None or cap <= 300000 else None, "capacity_most": max([x for x in (cap, r.get("capacity_most")) if x and x <= 300000], default=None), "opened": op, "opened_precision": opp if op else None, "closed": cl, "closed_precision": clp if cl else None,
                                          "is_open": int(not shut), "is_training_ground": int(sid in training), "surface": r["surface"], "owner": r["owner"], "architect": r["architect"], "record_attendance": r["record_attendance"] if r["record_attendance"] and r["record_attendance"] > 500 else None, "record_details": r["record_attendance_text"],
@@ -1084,14 +1155,16 @@ class Places:
     def written_grounds(self, link):
         """Rows for grounds without a page of their own, known from the club that plays there: name, town, country and the capacity the club gives."""
         ctx, rows = self.ctx, {}
-        countries = {fold(c["name"]) for c in ctx.countries.row.values()}
+        countries = set(ctx.countries.by_name)
+        # what stands after the ground in any club's line is a town, a district or a country
+        places = countries | {fold(x) for t in ctx.teams.values() if t["page"] for a, b in t["page"]["grounds"][1:] for x in (base_title(a).split(",")[0], b or "")} | {fold(s["city"]) for s in self.out["stadiums"] if s["city"]}
         now, ever = {tid for (tid, _), k in link.items() if k["now"]}, {tid for tid, _ in link}
         for tid, t in ctx.teams.items():
             p = t["page"]
-            over = bool(p and (p.get("dissolved") or p.get("defunct")))
+            over = self.life[tid][3]
             if t["kind"] != "club" or not p or tid in now or over and tid in ever:
                 continue
-            name, town = written_ground(p.get("ground_text"), p["grounds"], countries) or (None, None)
+            name, town = written_ground(p.get("ground_text"), p["grounds"], countries, places, bool(p.get("capacity"))) or (None, None)
             if not name:
                 continue
             sid = name_id(f"stadium {name} {t['country']} {town or tid}")
@@ -1107,7 +1180,7 @@ class Places:
     def only_ground(self, link, venues, training, name_of, settled):
         """The ground of an open club whose page names none that we know: the one written there without a link, else the only one still open among those the other sources give, else the one it used last."""
         ctx, place, of = self.ctx, {}, defaultdict(list)
-        is_open = lambda sid: not venues[sid]["closed"] and not venues[sid]["demolished"]
+        is_open = lambda sid: not pulled_down(venues[sid])
 
         def land(sid):
             if sid not in place:
@@ -1117,7 +1190,7 @@ class Places:
             if sid not in training and is_open(sid) and (k["to"] is None or k["to"] >= NOW - 1):
                 of[tid].append(sid)
         for tid, t in ctx.teams.items():
-            if tid in settled or t["kind"] != "club" or not t["page"] or t["page"].get("dissolved") or t["page"].get("defunct"):
+            if tid in settled or t["kind"] != "club" or not t["page"] or self.life[tid][3]:
                 continue
             text = re.split(r"[,(;\n]|\s[-–]\s", t["page"].get("ground_text") or "")[0]
             named = [s for s in name_of.get(fold(text), ()) if s not in training and is_open(s) and land(s) == t["country"]] if fold(text) else []
@@ -1132,20 +1205,14 @@ class Places:
             if pick:
                 link[(tid, pick)]["now"] = True
 
-    def teams(self, needed):
-        """Rows for every team that has a page, plus every small team somebody played for."""
+    def lives(self):
+        """self.life: team id -> (founded, precision, dissolved, whether it is gone)."""
         ctx, wd = self.ctx, self.ctx.wd
-        comp = {r["competition_id"] for r in self.out["competitions"]}
-        tm_of = {}
-        for c, t in ctx.tm_team.items():
-            tm_of.setdefault(t, c)
-        rows, began = {}, defaultdict(list)
+        self.life, began = {}, defaultdict(list)
         for r in self.out["player_spells"]:
             if r[3]:
                 began[r[2]].append(r[3])
         for tid, t in ctx.teams.items():
-            if t["kind"] is None or (not t["page"] and tid not in needed):
-                continue
             p = t["page"] or {}
             f, fp = (p.get("founded"), p.get("founded_precision")) if p.get("founded") else iso_date(wd.one(tid, "P571"))
             g = p.get("dissolved") or iso_date(wd.one(tid, "P576"))[0]
@@ -1164,6 +1231,21 @@ class Places:
                     self.b.issues.add("teams", tid, None, "dissolved", None, g, "W", "W" if p.get("dissolved") else "D", 1)
                     g = None
             gone = bool(g) or bool(p.get("defunct")) and (not years or years[-1] < NOW - 2)
+            self.life[tid] = f, fp, g, gone
+
+    def teams(self, needed):
+        """Rows for every team that has a page, plus every small team somebody played for."""
+        ctx, wd = self.ctx, self.ctx.wd
+        comp = {r["competition_id"] for r in self.out["competitions"]}
+        tm_of = {}
+        for c, t in ctx.tm_team.items():
+            tm_of.setdefault(t, c)
+        rows = {}
+        for tid, t in ctx.teams.items():
+            if t["kind"] is None or t["kind"] == "other" and tid not in needed or (not t["page"] and tid not in needed):
+                continue
+            p = t["page"] or {}
+            f, fp, g, gone = self.life[tid]
             league = ctx.titles.id_of(p["league"][0]) if p.get("league") and p["league"][0] else None
             if league not in comp:
                 league = self.updater_league(p, tid)
@@ -1435,6 +1517,7 @@ def main():
     log(f"competitions: {len(b.out['competitions']):,}")
     b.people()
     b.settle_managers()
+    places.lives()
     places.stadiums()
     places.team_seasons()
     needed = {r["team_id"] for r in b.out["player_teams"]} | {r[2] for r in b.out["player_spells"]} | {r[2] for r in b.out["manager_spells"]} | {r[2] for r in b.out["staff_spells"]} | {r[2] for r in b.out["player_youth_spells"]} | {r[1] for r in b.out["player_shirt_numbers"]} | {r[1] for r in b.out["tournament_squads"]} | {r[5] for r in b.out["tournament_squads"]}

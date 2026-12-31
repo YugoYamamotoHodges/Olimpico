@@ -53,7 +53,22 @@ def test_team_kind(title, box, cats, classes, about, want):
     ("Andorra Football Federation stadiums", [], None),
 ])
 def test_written_ground(text, links, want):
-    assert written_ground(text, links, {"equatorial guinea"}) == want
+    assert written_ground(text, links, {"equatorial guinea", "england", "fiji"}) == want
+
+
+@pytest.mark.parametrize("text, links, sure, want", [
+    ("Futbola centrs Rūpnīca, Sarkandaugava, Riga", [["Futbola centrs Rūpnīca", "Futbola centrs Rūpnīca"], ["Sarkandaugava", "Sarkandaugava"], ["Riga", "Riga"]], False, ("Futbola centrs Rūpnīca", "Sarkandaugava")),
+    ("Järbo IP\nJärbo\nSweden", [["Järbo", "Järbo"], ["Sweden", "Sweden"]], False, ("Järbo IP", "Järbo")),
+    ("Ala-Buka, Kyrgyzstan", [["Ala-Buka", "Ala-Buka"], ["Kyrgyzstan", "Kyrgyzstan"]], True, None),
+    ("Hochdorf, Lucerne, Switzerland", [["Hochdorf, Lucerne", "Hochdorf, Lucerne"], ["Switzerland", "Switzerland"]], True, None),
+    ("Dunav, Belene", [["Dunav", "Dunav"], ["Belene", "Belene"]], False, ("Dunav", "Belene")),
+    ("Ross-on-Wye", [["Ross-on-Wye", "Ross-on-Wye"]], False, None),
+    ("á Dungasandi", [["Á Dungasandi", "á Dungasandi"]], True, ("Á Dungasandi", None)),
+    ("Andorra Football Federation stadiums", [["Primera Divisió", "Andorra Football Federation stadiums"]], True, None),
+    ("Motovelodromo Appio,\nRome, Italy", [["Motovelodromo Appio", "Motovelodromo Appio"], ["Italy", "Italy"]], False, ("Motovelodromo Appio", "Rome")),
+])
+def test_ground_that_is_a_link_without_a_page(text, links, sure, want):
+    assert written_ground(text, links, {"kyrgyzstan", "switzerland", "sweden", "italy"}, {"riga", "jarbo", "belene", "sarkandaugava", "lucerne", "kyrgyzstan", "sweden", "italy"}, sure) == want
 
 
 def test_first_lines_of_a_second_team():

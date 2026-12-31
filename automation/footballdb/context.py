@@ -18,6 +18,8 @@ _SQUAD_SKIP = re.compile(r"(?i)\b(?:reserves?|academy|youth|under|u-?\d\d|women|
 SIDE = re.compile(r"(?:[\s-](?:B|C|II|III|2|3)|\s\((?:A|B|C|R|res\.?|II)\))$|-[23]\b|\breserves?\b|\bU-?\s?(?:1\d|2[0-3])s?\b|\bunder-?\s?\d\d|\bacademy\b|\byouth\b|\bamateur(?:s|e)\b|\bprimavera\b|\bB[- ]team\b|^jong\b|\bsecond team\b|\bcastilla\b|\bjuvenil\b|\bnext gen\b|\bfuturo\b", re.I)
 _THIRD = re.compile(r"(?:[\s-](?:C|III|3)|\(C\))$|-3\b", re.I)
 _YOUNG = re.compile(r"\bU-?\s?1\d|\bunder-?\s?1\d|\byouth\b|\bacademy\b|\bprimavera\b|\bjuvenil\b", re.I)
+_ABOUT_TEAMS = re.compile(r"^(?:Histor(?:y|ies) of|Lists? of|(?:Football|Soccer) in) |\b(?:clubs|teams) in | (?:derby|rivalry|bid|season|Stadium|Recreation Ground)$| in the (?:First|Second|Premier) League$")
+_ABOUT_ONE = re.compile(r"^(?:History|List) of |(?: players| records and statistics)$| \(\d{4}[–-](?:\d{4}|present)\)$|^\d{4}(?:[–-]\d\d)? | season$")
 _NOT_A_TEAM = re.compile(r"(?i)^(?:unknown\b.*|no (?:club|team|league)\b.*|(?:did|does) ?n[o'’]t play.*|retired|banned|suspended|injured|inactive|free agents?|unattached|(?:.*\s)?totals?:?|D4|without (?:a )?(?:club|team)|released|world war.*|n/?a|none|"
                          r"various(?: clubs| teams)?|played in .*|(?:sub|under|u)[\s-]?\d\d|\(\d+\).*|(?:notes?|last updated?|correct as of)\b.*|\d{4}\s?[–-]\s?(?:\d{2,4}|present)\b.*|\d{4} in .*|\d{4} .*\b(?:universiade|olympics|cup|championships?|games|league|season|soccer team|football team)|.{71,}|\W*|\d+)$")
 # only for names without a link: "Persian Gulf Cup" and "Chelsea U19 Head Coach" are no clubs either
@@ -134,11 +136,16 @@ class Context:
         self.country_team = {}
         for tid, cid in self.nation_team.items():
             self.country_team.setdefault(cid, tid)
+        about = []                                     # pages about clubs that aren't a club's page
         for kind in ("club", "national"):
             for r in self.facts[kind]:
                 tid = ti.id_of(r["title"])
-                if tid in self.teams or _NOT_A_TEAM.search(r["title"]):       # "2009 Club León season"
+                if tid in self.teams or _NOT_A_TEAM.search(r["title"]):
                     continue
+                if _ABOUT_TEAMS.search(r["title"]):
+                    about.append((tid, r))
+                    if ti.id_of(_ABOUT_ONE.sub("", r["title"])) or not re.search(r"(?i)football clubs in", " ".join(r["cats"])) or not r["title"].startswith("History of"):
+                        continue                       # "History of Valle d'Aosta Calcio" is the only page that club has
                 classes = [wd.label(c) or "" for c in wd.items(tid, "P31")]
                 k = team_kind(r["title"], r["name"], kind, r["cats"], classes)
                 if k == "club" and SECOND_TEAM.search((r.get("lead") or "")[:300]) and r["title"] not in ONCE_A_CLUB:
@@ -152,6 +159,10 @@ class Context:
                 if cid is None:
                     cid = country_of(r["cats"], r["lead"], tid, self.countries, wd)
                 self.teams[tid] = {"id": tid, "title": r["title"], "kind": k, "country": cid, "page": r, "box": kind, "match_names": self.match_names(r["title"], r["name"], wd, tid)}
+        for tid, r in about:                           # a link to "History of Dundalk F.C. (1903–1965)" means Dundalk
+            x = ti.id_of(_ABOUT_ONE.sub("", r["title"]))
+            if tid not in self.teams and x in self.teams:
+                self.same[tid] = x
         self.log(f"teams with a page: {len(self.teams):,} " + str(dict(Counter(str(t["kind"]) for t in self.teams.values()))))
         # teams that only Wikidata describes
         by_words = defaultdict(set)
@@ -161,12 +172,12 @@ class Context:
                     by_words[(" ".join(sports_words(nm)), t["country"])].add(t["id"])
         added = 0
         for tid in wd.team_ids:
-            if tid in self.teams:
+            if tid in self.teams or tid in self.same:
                 continue
             label = wd.label(tid)
-            if not label or _NOT_A_TEAM.search(label):
-                continue
             title = wd.one(tid, "enwiki")
+            if not label or _NOT_A_TEAM.search(label) or _ABOUT_TEAMS.search(title or label):
+                continue
             classes = [wd.label(c) or "" for c in wd.items(tid, "P31")]
             what = " ".join(classes) + (wd.one(tid, "description") or "")
             if what and not A_TEAM.search(what) or classes and all(re.search(r"(?i)\bleague\b|\bcompetition\b|\bseason\b", c) for c in classes if A_TEAM.search(c)) and any(A_TEAM.search(c) for c in classes):
@@ -475,7 +486,8 @@ class Context:
         return top if n >= max(2, 0.85 * sum(n for n, _ in live or here)) else best
 
     def resolve(self, title, name, local, around, note=None, year=None, national=False, until=None):
-        """The team that a line in a career table means. Returns (team id, how we know), or (None, …) for women's football, futsal and the like."""
+        """The team that a line in a career table means. Returns (team id, how we know), or (None, …) for women's football, futsal and the like.
+        national: True for a line among his national teams, "maybe" for a coach's line, where a bare "Ghana" is the national team as well."""
         tid, how = self._resolve(title, name, local, around, note, year, national)
         return (self.in_time(tid, year, until) if tid else tid), how
 
@@ -493,12 +505,13 @@ class Context:
         if _NOT_A_TEAM.search(words):
             return None, "not a team"
         if _NO_NAME.search(words):
-            return (self.small_team(words + " XI"), "name only") if national and re.search(r"(?i)\bleague$", words) else (None, "not a team")
+            return (self.small_team(words + " XI"), "name only") if national is True and re.search(r"(?i)\bleague$", words) else (None, "not a team")
         if title and re.search(r"(?i)unofficial|\bresults\b", title):         # [[Denmark national football team results (unofficial matches)|Denmark]]
             return self.small_team(words + " unofficial"), "name only"
         k = fold(words)
-        if national and not title and (t := self.country_team.get(self.countries.by_name.get(k))):
-            return t, "usual meaning"
+        land = self.countries.by_name.get(k)
+        if national and land and (not title or fold(base_title(title)) in self.countries.by_name) and land in self.country_team:       # "Ghana", or a link to the country itself
+            return self.country_team[land], "usual meaning"
         if k in local:                                 # linked elsewhere on the same page, or named in Wikidata's list for him
             return local[k], "same page"
         nation, side = self.nation_side(words)
@@ -515,6 +528,8 @@ class Context:
             t = local.get(club) or self.usual(club, near, known, year=year)
             if t and self.teams[t]["kind"] == "club" and self.teams[t]["box"] != "name":
                 return self.side_of(t, words), "second team"
+        if land:                                       # "Bulgaria, 1992–93" among his clubs: he played there, nobody says where
+            return None, "only a country"
         return self.small_team(words, title), "name only"
 
     # ---------------------------------------------------------------- learning from the crowd
