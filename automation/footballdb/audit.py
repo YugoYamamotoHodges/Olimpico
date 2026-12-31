@@ -41,6 +41,12 @@ CHECKS = [
         SELECT t.name || ': ' || count(pt.player_id) FROM teams t LEFT JOIN player_teams pt USING (team_id) WHERE t.team_type = 'club' AND t.languages >= 30 GROUP BY t.team_id HAVING count(pt.player_id) < 100 ORDER BY t.languages DESC"""),
     ("a well-known player with no club, no position or no birth date", """
         SELECT known_as || ' (' || languages || ' languages)' FROM players p WHERE languages >= 25 AND (position IS NULL OR date_of_birth IS NULL OR NOT EXISTS (SELECT 1 FROM player_teams x WHERE x.player_id = p.player_id)) ORDER BY languages DESC"""),
+    ("a well-known player or manager without a nationality", """
+        SELECT known_as || ' (' || languages || ' languages), born in ' || coalesce(birth_place, '?') FROM (SELECT known_as, languages, birth_place, nationality_id FROM players UNION SELECT known_as, languages, birth_place, nationality_id FROM managers)
+        WHERE nationality_id IS NULL AND languages >= 15 ORDER BY languages DESC"""),
+    ("a full international whose nationality is none of the countries he played for", """
+        SELECT p.known_as || ', ' || c.name || ': ' || t.name FROM players p JOIN countries c ON c.country_id = p.nationality_id JOIN teams t ON t.team_id = p.national_team_id JOIN countries n ON n.country_id = t.country_id
+        WHERE p.nationality_id <> t.country_id AND NOT n.is_former AND NOT EXISTS (SELECT 1 FROM player_teams pt JOIN teams x USING (team_id) WHERE pt.player_id = p.player_id AND x.team_type = 'national' AND x.country_id = p.nationality_id) ORDER BY p.languages DESC"""),
     ("a club known only by its name with 25 players or more (is it really a club?)", """
         SELECT t.name || ': ' || count(*) FROM teams t JOIN player_teams pt USING (team_id) WHERE t.team_id >= 1500000000 AND t.team_type = 'club' GROUP BY t.team_id HAVING count(*) >= 25 ORDER BY count(*) DESC"""),
     ("a stadium that opens after it closes, or holds more than 150,000", "SELECT name || ' ' || coalesce(opened, '') || '–' || coalesce(closed, '') || ', ' || coalesce(capacity, '') FROM stadiums WHERE closed < opened OR capacity > 150000"),

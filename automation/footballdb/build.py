@@ -22,8 +22,8 @@ from coaches import managing
 from context import Context
 from names import fold, norm
 from pages import base_title, positions, split_name
-from people import (CAT_POSITION, NOW, TM_POSITION, WD_POSITION, Issues, add_up, career, exact, judge, to_int, vote)
-from teams import ONCE_A_CLUB, UK, WOMEN, Wiki, as_year, country_from_cats, country_of, iso_date, uk_nation, written_ground
+from people import (CAT_POSITION, NOW, TM_POSITION, WD_POSITION, Issues, add_up, career, exact, judge, split_states, to_int, vote)
+from teams import ONCE_A_CLUB, PARTS, UK, WOMEN, Wiki, as_year, country_from_cats, country_of, iso_date, uk_nation, written_ground
 from titles import NO_WIKIDATA, ONLY_TRANSFERMARKT, ShortIds, name_id, read_file
 
 START = time.time()
@@ -32,7 +32,11 @@ _NEUTRAL_BOX = re.compile(r"(?i)football (?:official|biography)|soccer|\bCOA\b|m
 _WOMAN_CAT = re.compile(r"(?i)women's (?:association )?foot|women's soccer|female (?:association )?foot|women's international foot|Women's Super League|NWSL|\bW\.?F\.?C\.? players|Damallsvenskan|Frauen|women's footballers|\(women\) players|\bLadies\b")
 _WOMAN_PLAYER = re.compile(r"(?i)sportswomen|women's (?:association )?footballers|women's soccer players|women's (?:international|association football (?:goalkeepers|defenders|midfielders|forwards|fullbacks|wingers))|female (?:players|association footballers)|\(women\) players|women players")
 _MAN_CAT = re.compile(r"(?i)\bmen's (?:association )?foot|\bmen's soccer|\bmen's international foot")
-_FOOTBALLER = re.compile(r"(?i)footballers(?! who switched)|soccer players|association football (?:goalkeepers|defenders|midfielders|forwards|players|wingers|fullbacks|central defenders|sweepers)|FIFA World Cup players")
+_FOOTBALLER = re.compile(r"(?i)footballers(?! who switched)|soccer players|association football (?:goalkeepers|defenders|midfielders|forwards|players(?! not categori[sz]ed)|wingers|fullbacks|central defenders|sweepers)|FIFA World Cup players")
+# categories that name somebody's country: "English men's footballers", "Men's footballers from Georgia (country)", "England men's under-21 international footballers", "English football managers". A club's have no "men's": "S.L. Benfica footballers"
+_NATION_CATS = [re.compile(r"^(.+?) (?:expatriate )?men's (?:association )?(?:footballers|soccer players)$"), re.compile(r"(?i)^(?:expatriate )?(?:men's )?(?:association )?(?:footballers|soccer players|football managers) from (.+)$"),
+                re.compile(r"^(.+?) (?:pre-\d{4} )?men's (?:[\w'-]+ )*?international (?:footballers|soccer players)$"), re.compile(r"^(.+?) (?:expatriate )?(?:association )?(?:football|soccer) (?:managers|coaches)$")]
+_BRITISH = re.compile(r"^(?:\d\d(?:th|st)-century )?(English|Scottish|Welsh)\b|\bfrom (Northern Ireland)$")
 
 
 # Transfermarkt's league codes and the matching Wikipedia pages
@@ -144,6 +148,19 @@ def pick_dob(pid, cands, issues, table, busy=None, began=None, births=None):
     if births and births != int(d[:4]):
         issues.add(table, pid, None, "date_of_birth", d, births, by, "C", 1)
     return d, prec
+
+
+def commonest_nation(seen, rows):
+    """'English' stands for England although a third of the capped English players chose Jamaica, Ireland or Grenada; 'Russian' for Russia although many of them were capped by the Soviet Union."""
+    total = sum(seen.values())
+    if not total:
+        return None
+    (best, n), *_ = seen.most_common(1)
+    if n < 0.5 * total:
+        now = Counter({c: k for c, k in seen.items() if not rows[c]["is_former"]})
+        seen = now if now and max(now.values()) >= 0.15 * total else seen
+    (best, n), *rest = seen.most_common(2)
+    return best if n >= 3 and (not rest or n >= 1.5 * rest[0][1]) else None
 
 
 def births_in(cats):
@@ -450,6 +467,7 @@ class Builder:
                     del ev[t]
                     issues.add("player_teams", pid, t, "played for", "left out", "listed", "not a footballer's page", "".join(e.src), 1)
         rows = judge(pid, p, ev, ctx, issues, tm, born, footballer)
+        split_states(rows, ev, order, ctx, pid, issues)
         is_player = bool(rows or order or tp) or bool(p and (youth and _FOOTBALLER.search(cats) or _FOOTBALLER.search(cats) and not heads))
         if p and p.get("no_box") and not rows and not order and not tp:      # a writer or a singer who once kept goal: no club is known
             is_player = False
@@ -477,8 +495,10 @@ class Builder:
         if dob and not 1850 <= int(dob[:4]) <= NOW - 13:
             dob = prec = None
         birth_place = (p.get("birth_place") if p else None) or (re.sub(r"\s+", " ", tp["city_of_birth"]).strip() if tp and tp["city_of_birth"] else None)
-        birth_country = ctx.countries.find(tp["country_of_birth"]) if tp and tp["country_of_birth"] else None
-        birth_country = birth_country or ctx.countries.find(birth_place)
+        places = [ctx.countries.find("United Arab Emirates" if birth_place == "Emirates" else birth_place), ctx.countries.find(tp["country_of_birth"]) if tp and tp["country_of_birth"] else None]
+        birth_country = next((c for c in places if c and not ctx.countries.row[c]["is_former"]), None) or places[0] or places[1]       # today's country where one of the two names it
+        if all(places) and places[0] != places[1] and not any(ctx.countries.row[c]["is_former"] for c in places):
+            issues.add("players", pid, None, "birth_country", ctx.countries.row[places[0]]["name"], ctx.countries.row[places[1]]["name"], "W", "T", 1)
         for c in [int(x[1:]) for x in (wd["f"].get("birth_country", []) if wd else []) if x[1:].isdigit()]:
             if not birth_country or birth_country in ctx.countries.row and ctx.countries.row[birth_country]["is_former"]:
                 birth_country = c if c in ctx.countries.row else uk_nation(birth_place, ctx.countries) if c == UK else birth_country
@@ -492,15 +512,25 @@ class Builder:
         if tp and (c := ctx.countries.find(tp["country_of_citizenship"])):
             citizens.setdefault(c, set()).add("T")
         for r in nat_rows:
-            citizens.setdefault(ctx.teams[r["team_id"]]["country"], set()).update(r["sources"])
+            if ctx.countries.row[ctx.teams[r["team_id"]]["country"]]["name"] != "CIS":           # a team for one summer, nobody's country
+                citizens.setdefault(ctx.teams[r["team_id"]]["country"], set()).update(r["sources"])
         youth_nat = [ctx.teams[r["team_id"]]["country"] for r in rows if ctx.teams[r["team_id"]]["kind"] == "national youth"]
         cat_nat = self.nation_from_cats(p["cats"]) if p else []
         for c in cat_nat:
             citizens.setdefault(c, set()).add("C")
         sport = [int(x[1:]) for x in (wd["f"].get("P1532", []) if wd else []) if x[1:].isdigit() and int(x[1:]) in ctx.countries.row]
-        nationality = (ctx.teams[main_nat["team_id"]]["country"] if main_nat else None) or (sport[0] if len(sport) == 1 else None) or (youth_nat[-1] if youth_nat else None) or (cat_nat[0] if cat_nat else None) \
-            or (ctx.countries.find(tp["country_of_citizenship"]) if tp else None) or (next(iter(citizens)) if citizens else None)
         citizens.pop(None, None)
+        is_uk = bool(wd) and f"Q{UK}" in wd["f"].get("P27", [])
+        if is_uk and not citizens:                     # Wikidata knows only the United Kingdom; other categories say more ("English cricketers")
+            said = Counter(ctx.countries.by_name.get({"English": "england", "Scottish": "scotland", "Welsh": "wales"}.get(m.group(1), "northern ireland")) for c in (p["cats"] if p else ()) if (m := _BRITISH.search(c)))
+            home = said.most_common(1)[0][0] if said else birth_country if birth_country and ctx.countries.row[birth_country]["name"] in ("England", "Scotland", "Wales", "Northern Ireland") else None
+            if home:
+                citizens[home] = {"C"} if said else {"D"}
+        tm_nat = ctx.countries.find(tp["country_of_citizenship"]) if tp else None
+        named = sorted(cat_nat, key=lambda c: (c != tm_nat, c != birth_country)) if len(cat_nat) > 1 and not nat_rows else cat_nat
+        ranked = [*(ctx.teams[r["team_id"]]["country"] for r in sorted(nat_rows, key=lambda r: (-(r["league_appearances"] or 0), -(r["last_year"] or 9999)))), *(sport if len(sport) == 1 else []), *reversed(youth_nat), *named, tm_nat, *citizens]
+        # today's country where he has one: Oleg Blokhin played for the Soviet Union (that is national_team_id) and is Ukrainian
+        nationality = next((c for c in ranked if c and not ctx.countries.row[c]["is_former"]), None) or next((c for c in ranked if c), None)
         langs = to_int(one(wd, "sitelinks")) or (1 if p else 0)
         src = ("W" if p else "") + ("D" if wd else "") + ("T" if tp else "")
         ids = {"wikidata_id": f"Q{pid}" if pid < NO_WIKIDATA else None, "wikipedia_title": p["title"] if p else None}
@@ -512,6 +542,28 @@ class Builder:
         if heads:
             self.manager(pid, wd, base, heads, staff, is_player)
             n["managers"] += 1
+
+    def settle_births(self):
+        """'Městec Králové, Czechoslovakia': today's country is the one that other people born in that town have."""
+        rows, ids, towns, moved = self.ctx.countries.row, self.ctx.countries.by_name, defaultdict(Counter), 0
+        town = lambda r: fold(re.split(r"[,(]", r["birth_place"] or "")[0])
+        people = {r.get("player_id") or r.get("manager_id"): r for r in self.out["managers"] + self.out["players"]}
+        for r in people.values():
+            if r["birth_country_id"] and not rows[r["birth_country_id"]]["is_former"] and town(r):
+                towns[town(r)][r["birth_country_id"]] += 1
+        for r in self.out["players"] + self.out["managers"]:
+            old = rows.get(r["birth_country_id"])
+            if old and old["name"] == "Republic of Ireland" and re.search(r"(?<!Republic of )Ireland$", r["birth_place"] or ""):       # "Belfast, Ireland": before 1922 there was one Ireland
+                heirs = [ids[n] for n in ("republic of ireland", "northern ireland") if n in ids]
+            elif not old or not old["is_former"]:
+                continue
+            else:
+                heirs = [ids[fold(n)] for n in PARTS.get(old["name"], ()) if fold(n) in ids]
+            here = Counter({c: n for c, n in towns.get(town(r), {}).items() if c in heirs}).most_common(2)
+            new = heirs[0] if len(heirs) == 1 else here[0][0] if here and here[0][1] >= 2 and (len(here) == 1 or here[0][1] >= 9 * here[1][1]) else None
+            if new and new != r["birth_country_id"]:
+                r["birth_country_id"], moved = new, moved + 1
+        log(f"birth countries that no longer exist, replaced by today's: {moved:,}")
 
     def woman(self, pid, p, wd, n):
         """Women's football is not in this database, but a woman who was in charge of a men's team is (Corinne Diacre at Clermont). The club's own list of managers or a match report has to say so."""
@@ -587,27 +639,23 @@ class Builder:
         m.update(career_start=min(years, default=None), career_end=None if cur else max(ends, default=None), is_active=int(bool(cur)), current_team_id=senior[-1][2] if senior else None)
 
     def nation_from_cats(self, cats):
-        out = []
-        for c in cats:
-            m = re.match(r"^(.+?) (?:men's )?(?:footballers|soccer players|international footballers|football managers|soccer coaches)$", c) or re.match(r"^(.+?) men's (?:under-\d\d |youth |B )?international footballers$", c)
-            if m:
-                cid = self.demonyms.get(fold(m.group(1))) or self.ctx.countries.by_name.get(fold(m.group(1)))
-                if cid:
-                    out.append(cid)
-        return list(dict.fromkeys(out))
+        """The countries his categories name, the surest kind of category first."""
+        found = [self.demonyms.get(fold(m.group(1))) or self.ctx.countries.by_name.get(fold(m.group(1))) for rx in _NATION_CATS for c in cats if (m := rx.match(c))]
+        return list(dict.fromkeys(x for x in found if x))
 
     def learn_demonyms(self):
-        """'Argentine men's footballers' -> Argentina, learnt from the players who have been capped."""
-        from titles import Majority
-        maj, ctx = Majority(), self.ctx
-        for title, sen, cs, _, _ in ctx.people:
-            nats = {ctx.teams[x]["country"] for x in (ctx.team_id(t) for t, _ in sen) if x and ctx.teams[x]["kind"] == "national"}
-            if len(nats) == 1:
-                for c in cs:
-                    m = re.match(r"^(.+?) (?:men's )?(?:footballers|soccer players)$", c)
-                    if m and not re.search(r"(?i)expatriate|naturali|emigrant|people|male|\d", c):
-                        maj.add(fold(m.group(1)), nats)
-        self.demonyms = {k: v for k in maj.total if (v := maj.best(k, 0.6, 3))}
+        """'Argentine men's footballers' -> Argentina, learnt from the players who have been capped. A nationality has its expatriates; a college team ("UCLA Bruins men's soccer players") has none."""
+        ctx, seen, abroad = self.ctx, defaultdict(Counter), set()
+        for _, national, cats, _, _ in ctx.people:
+            words = [(fold(m.group(1)), c) for c in cats if (m := _NATION_CATS[0].match(c))]
+            if not words:
+                continue
+            nats = {ctx.teams[x]["country"] for x in (ctx.team_id(t) for t, _ in national) if x and ctx.teams[x]["kind"] == "national"}
+            for w, c in words:
+                seen[w].update(nats)
+                if " expatriate men's " in c:
+                    abroad.add(w)
+        self.demonyms = {w: x for w, s in seen.items() if w in abroad and w not in ctx.countries.by_name and (x := commonest_nation(s, ctx.countries.row))}
         log(f"nationality words learnt: {len(self.demonyms):,}")
 
     # ---------------------------------------------------------------- a player's rows
@@ -678,6 +726,13 @@ class Builder:
             c = by_team.get(r["team_id"])
             if c:
                 r["main_number"] = c.most_common(1)[0][0]
+        dead = int(base["date_of_death"][:4]) if base["date_of_death"] else 9999
+        for r in rows:                                 # no career begins after a man's death: one of the two dates is wrong, and nobody can tell which
+            if (r["first_year"] or 0) > dead:
+                issues.add("player_teams", pid, r["team_id"], "first_year", None, f"{r['first_year']}, died {dead}", None, "W", 2)
+                r["first_year"] = r["last_year"] = None
+            elif (r["last_year"] or 0) > dead:
+                r["last_year"] = dead if r["last_year"] == dead + 1 else None
         # spells
         k = 0
         seniors = []
@@ -691,6 +746,7 @@ class Builder:
             end = s["end"] or (None if s["open"] else (w and w["end"]))
             if start and end and end < start:
                 end = None
+            start, end = (None, None) if (start or 0) > dead else (start, end if (end or 0) <= dead else dead if end == dead + 1 else None)
             if e.tm and start and any(start - 1 <= int(r["season"]) <= (end or NOW) for r in e.tm):
                 sources.add("T")
             k += 1
@@ -711,6 +767,7 @@ class Builder:
                 start, end = (w["start"], w["end"]) if w and w["start"] else (r["first_year"], r["last_year"])
                 if start and end and end < start:
                     end = None
+                start, end = (None, None) if (start or 0) > dead else (start, end if (end or 0) <= dead else dead if end == dead + 1 else None)
                 out["player_spells"].append((pid, k, r["team_id"], start, end, w["start_date"] if w else None, w["end_date"] if w and not (w["start_date"] and w["end_date"] and w["end_date"] < w["start_date"]) else None, 0, int(bool(w and w["loan"])),
                                              (w["apps"] if w else None) if len(stints) > 1 else r["league_appearances"], (w["goals"] if w else None) if len(stints) > 1 else r["league_goals"], None, "".join(x for x in "SCLDT" if x in e.src) or "D"))
                 if ctx.teams[r["team_id"]]["kind"] in ("club", "reserve") and start:
@@ -732,9 +789,15 @@ class Builder:
             number = p["number"] if p and p.get("number") and p.get("current") and ctx.team_id(p["current"][0]) == current else max(cand)[1] if cand else None
         foot = tp["foot"] if tp and tp["foot"] in ("left", "right", "both") else None
         detail = (p.get("position_text") if p else None) or (tp["sub_position"] if tp else None)
+        line = {t for t, (a, b) in ctx.states.items() if ctx.countries.row[ctx.teams[t]["country"]]["name"] != "Montenegro"}
+        whole = next((r["line_total"] for r in rows if r["team_id"] in line and r.get("line_total")), None)
+        def total(what):                               # Yugoslavia, Serbia and Montenegro and Serbia count as one team, as FIFA counts them
+            if not main_nat or main_nat["team_id"] not in line:
+                return main_nat and main_nat[what]
+            return add_up(r[what] for r in rows if r["team_id"] in line) or whole and whole[what == "league_goals"]
         out["players"].append({"player_id": pid, **base, "position": pos, "position_detail": detail, "foot": foot, "height_cm": height, "career_start": c_start, "career_end": c_end if not c_start or not c_end or c_end >= c_start else None, "is_active": int(active),
-                               "current_team_id": current, "current_number": number if number and number < 1000 else None, "national_team_id": main_nat["team_id"] if main_nat else None, "caps": main_nat["league_appearances"] if main_nat else None,
-                               "international_goals": main_nat["league_goals"] if main_nat else None, "transfermarkt_id": tm_id, "page_checked": p["ts"][:10] if p else None})
+                               "current_team_id": current, "current_number": number if number and number < 1000 else None, "national_team_id": main_nat["team_id"] if main_nat else None, "caps": total("league_appearances"),
+                               "international_goals": total("league_goals"), "transfermarkt_id": tm_id, "page_checked": p["ts"][:10] if p else None})
         out["player_teams"] += rows
         for c, s in citizens.items():
             out["player_nationalities"].append((pid, c, "".join(sorted(s))))
@@ -953,16 +1016,23 @@ class Places:
     def competitions(self):
         """Leagues and cups named in season tables, club pages and tournament pages."""
         ctx, b = self.ctx, self.b
-        used = Counter()
+        used, homes = Counter(), defaultdict(Counter)  # homes: league page -> the countries of its clubs
         for r in ctx.facts["club"]:
             t = ctx.titles.final(r["league"][0]) if r["league"][0] else None
             if t:
                 used[t] += 3
+                club = ctx.teams.get(ctx.titles.id_of(r["title"]))
+                if club and club["country"]:
+                    homes[t][club["country"]] += 1
         for r in ctx.facts["season"]:
             if r["league"][0]:
                 used[ctx.titles.final(r["league"][0])] += 1
         for (t, _, _), n in ctx.divisions.items():
             used[ctx.titles.final(t)] += n
+        for (t, _, club), n in ctx.divisions.items():
+            club = ctx.teams.get(ctx.team_id(club)) if club else None
+            if club and club["country"]:
+                homes[ctx.titles.final(t)][club["country"]] += 0.1
         for table in b.updaters.values():
             for t in table.values():
                 used[ctx.titles.final(t)] += 1
@@ -975,7 +1045,7 @@ class Places:
                 continue
             cid = ctx.titles.id_of(t)
             wd = ctx.wd
-            country = self.league_country(f) or next((c for c in wd.items(cid, "P17") if c in ctx.countries.row), None)
+            country = self.league_country(f, homes.get(t, Counter())) or next((c for c in wd.items(cid, "P17") if c in ctx.countries.row), None)
             if country is None and UK in wd.items(cid, "P17"):
                 country = uk_nation(t + " " + (wd.one(cid, "description") or ""), ctx.countries)
             kind = "cup" if re.search(r"(?i)\bcup\b|copa|coupe|pokal|taça|trophy|shield", t) and not re.search(r"(?i)league", t) else "league"
@@ -990,11 +1060,14 @@ class Places:
                 log(f"  league page not found for {k}: {t}")
         self.out["competitions"] = list(rows.values())
 
-    def league_country(self, f):
-        """The country most of its categories name (Major League Soccer has clubs in Canada too), else the first one in its box."""
+    def league_country(self, f, homes=Counter()):
+        """The country most of its clubs come from (Major League Soccer has three in Canada, the Premier League had two from Wales), else the one most of its categories name, else the first one in its box."""
+        best = homes.most_common(2)
+        if best and sum(homes.values()) >= 5 and best[0][1] >= 0.6 * sum(homes.values()):
+            return best[0][0]
         named = Counter(c for x in f["cats"] if (c := country_from_cats([x], self.ctx.countries)))
         if named:
-            return named.most_common(1)[0][0]
+            return max(named, key=lambda c: (named[c], homes.get(c, 0)))
         for k in ("country", "countries"):
             text = (f["fields"].get(k) or [""])[0]
             if c := self.ctx.countries.find(text):
@@ -1002,7 +1075,7 @@ class Places:
             first = [n for n in self.ctx.countries.by_name if n and fold(text).startswith(n + " ")]
             if first:                                  # "England Wales"
                 return self.ctx.countries.by_name[max(first, key=len)]
-        return None
+        return best[0][0] if best and best[0][1] >= 1 and (len(best) == 1 or best[0][1] >= 3 * best[1][1]) else None
 
     @staticmethod
     def league_tier(f, wikidata):
@@ -1516,6 +1589,7 @@ def main():
     b.learn_divisions()
     log(f"competitions: {len(b.out['competitions']):,}")
     b.people()
+    b.settle_births()
     b.settle_managers()
     places.lives()
     places.stadiums()

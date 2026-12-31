@@ -73,6 +73,20 @@ class Evidence:
         self.ins, self.outs = [], []                   # exact dates he joined and left, from Transfermarkt's list of transfers
 
 
+def century(start, end, born=None):
+    """'1889–1990', '1893–1994' for a man born in 1973, '2008–2098': one of the two years has slipped, mostly by a hundred. Nobody spends 45 years at one club."""
+    if start and end and end - start > 45:
+        if born and start < born:
+            start = start + 100 if start + 100 <= end else None
+        elif end - 100 >= start:
+            end -= 100
+        else:
+            end = None
+    if born and start and start < born + 5:
+        start = None
+    return start, end if not end or end <= NOW + 1 else None
+
+
 def career(p, pid, wd, tm, ctx, issues, around, born=None):
     """Returns {team_id: Evidence}, [ordered spells], [youth spells]"""
     ev = {}
@@ -109,6 +123,9 @@ def career(p, pid, wd, tm, ctx, issues, around, born=None):
             for a, b in (("apps", 1500), ("goals", 1200)):
                 if row[a] is not None and row[a] > b:
                     row[a] = None
+            row["start"], row["end"] = century(s["start"], s["end"], born)
+            if (row["start"], row["end"]) != (s["start"], s["end"]):
+                issues.add("player_teams", pid, t, "years", f"{row['start'] or ''}–{row['end'] or ''}", f"{s['start']}–{s['end']}", "W", "W", 1)
             if row["start"] and row["end"] and row["end"] < row["start"]:
                 issues.add("players", pid, t, "years", None, f"{row['start']}–{row['end']}", None, "W", 1)
                 row["end"] = None
@@ -466,6 +483,62 @@ def judge(pid, p, ev, ctx, issues, tm=None, born=None, footballer=True):
                      "league_appearances": apps, "league_goals": goals, "all_appearances": all_apps, "all_goals": all_goals, "all_assists": assists, "totals_cover": cover, "assists_since": since, "main_number": None, "has_played": played,
                      "sources": "".join(s for s in "WSCLDT" if s in e.src), "n_sources": len(e.src), "confirmed": support >= 2 or ("C" in e.src and bool(e.src & {"W", "S"}))})
     return rows
+
+
+def split_states(rows, ev, order, ctx, pid, issues):
+    """Savo Milošević's page says "Serbia, 1994–2008, 102 caps". He won 101 of them for Serbia and Montenegro, which is another team in this database: the table of caps by year tells them apart, or else the years do."""
+    era = ctx.states
+    lines = [s for s in order if s["team"] in era and s["start"]]
+    if not lines:
+        return
+    until = lambda s: NOW if s["open"] else s["end"] or s["start"]
+    def fits(s):                                       # the teams that existed in those years; 2006 alone proves neither side of the break
+        there = [t for t, (a, b) in era.items() if s["start"] <= b and until(s) >= a and (s["team"] == t or ctx.countries.row[ctx.teams[t]["country"]]["name"] != "Montenegro")]
+        return [t for t in there if not (len(there) > 1 and max(s["start"], era[t][0]) == min(until(s), era[t][1]) == 2006)]
+    if all(fits(s) == [s["team"]] for s in lines):
+        return
+    apps, goals, years = Counter(), Counter(), {}
+    for t in era:
+        for r in ev[t].caps if t in ev else ():
+            y = r["year"]
+            x = t if era[t][0] <= y <= era[t][1] else next(z for z, (a, b) in era.items() if a <= y <= b)
+            if r["apps"]:
+                apps[x] += r["apps"]
+                goals[x] += r["goals"] or 0
+                years.setdefault(x, set()).add(y)
+    total = add_up(s["apps"] for s in lines if s["apps"] is not None)
+    whole = bool(apps) and total is not None and abs(sum(apps.values()) - total) <= 2
+    by_team = {r["team_id"]: r for r in rows}
+    played = set(apps) if whole else {t for s in lines for t in (fits(s) or [s["team"]])}
+    for t in played:
+        r = by_team.get(t)
+        if not r:
+            old = by_team.get(lines[0]["team"]) or next(iter(by_team[s["team"]] for s in lines if s["team"] in by_team), None)
+            if not old:
+                return
+            r = by_team[t] = {**old, "team_id": t, "main_number": None}
+            rows.append(r)
+        src = ev.setdefault(t, Evidence(t)).src | {"S" if whole else "W"}
+        r.update(sources="".join(x for x in "WSCLDT" if x in src), n_sources=len(src), confirmed=whole or len(src) > 1)
+        a, b = era[t]
+        mine = [s for s in lines if t in (fits(s) or [s["team"]])]
+        r["first_year"] = min(years[t]) if whole else max(a, min(s["start"] for s in mine))
+        r["last_year"] = max(years[t]) if whole else min(b, max(until(s) for s in mine))
+        r["is_current"] = r["is_current"] and r["last_year"] >= NOW
+        n, g = (apps[t], goals[t]) if whole else (sum(s["apps"] or 0 for s in mine), sum(s["goals"] or 0 for s in mine)) if len(played) == 1 else (None, None)       # nobody says how many were for whom
+        r["league_appearances"] = r["all_appearances"] = n
+        r["league_goals"] = r["all_goals"] = g
+        r["has_played"], r["line_total"] = True, (total, add_up(s["goals"] for s in lines))
+    for t in [t for t in by_team if t in era and t not in played]:       # the page's word for a team that came later or was gone. Lists of Serbia's internationals include those of the years before: such a man may be named, without figures
+        if ev[t].src & {"C", "L"}:
+            by_team[t].update(first_year=None, last_year=None, is_current=False, league_appearances=None, league_goals=None, all_appearances=None, all_goals=None, totals_cover=None, has_played=None, confirmed=False)
+        else:
+            rows.remove(by_team[t])
+    issues.add("player_teams", pid, lines[0]["team"], "caps", " + ".join(f"{ctx.name_of(t)} {by_team[t]['league_appearances']}" for t in sorted(played)), total, "S" if whole else "W", "W", 1)
+    for s in lines:                                    # the spells tell the same story
+        t = s["team"] if s["team"] in played else sorted(played, key=lambda t: era[t])[-1]
+        r = by_team[t]
+        s.update(team=t, start=r["first_year"], end=None if s["open"] else r["last_year"], apps=r["league_appearances"], goals=r["league_goals"])
 
 
 def tm_whole_spell(e, first, last, ctx):

@@ -10,7 +10,7 @@ from titles import name_id
 WOMEN = re.compile(r"\bwom[ae]n|\bladies\b|\bw\.?f\.?c\b|\(w\)|femen[iìí]|f[eé]min|femin|\bgirls|\bdam(?:er|fotboll|lag)\b|kvinne|frauen|\bvrouwen|\bž?fk ljuboten|calcio femminile|\bWFC\b|\blfc\b(?=.*ladies)", re.I)
 # other kinds of football, and other sports whose name can also be part of a football club's: Rugby Town, Lima Cricket and Football Club, a sports club with a hockey side
 _NOT_ELEVEN = r"futsal|beach soccer|indoor soccer|arena soccer|\bfive-a-side|mini-?football|esports(?! de )|paralympic|amputee|walking football|\bsocca\b|homeless world cup|goalball|calcio a (?:5|cinque)|f[uú]tbol (?:de )?(?:sala|playa|7)|futebol de (?:salão|praia)|deaf|\bcerebral|blind(?!heim)"
-_OTHER_SPORT = r"rugby|cricket|hockey|basketball|gridiron|american football|australian rules|gaelic|volleyball|handball"
+_OTHER_SPORT = r"rugby|cricket|hockey|basketball|baseball|softball|gridiron|american football|australian rules|gaelic|hurling|camogie|\bGAA\b|\bcounty (?:football )?team\b|volleyball|handball|water polo|men's tennis|auto racing|motorsport"
 NOT_ELEVEN, OTHER_CODE = re.compile(_NOT_ELEVEN, re.I), re.compile(_NOT_ELEVEN + "|" + _OTHER_SPORT, re.I)
 FOOTBALL_CLUB = re.compile(r"(?i)(?<!futsal )(?<!beach )(?<!indoor )(?<!rules )(?<!gaelic )(?<!american )(?<!women's )(?:association football clubs|(?:football|soccer) clubs (?:in|established|based))")
 RESERVE = re.compile(r"(?:\b(?:reserves?|castilla|atl[eè]tic b|b team|second team|amateure|next gen|futuro|promesas|b-team|juvenil a?)\b|\s(?:II|III|B|C|2|3)$|-(?:[23]|M)(?!\w)|^jong |\s\(?(?:II|B)\)?(?: \(.*\))?$|\bU-?\s?2[0-3]s?$|\bunder-?\s?2[0-3]s?$|\bvilla?real b\b)", re.I)
@@ -26,7 +26,23 @@ ELSEWHERE = re.compile(r"(?i)\((?:[^()]*\b)?(?:billiards|table tennis|tennis|ath
 FOOTBALL_KIN = {2736, 28954, 171401, 210778, 262090, 606060, 1081491, 1711289, 1958078, 2250158, 4493605, 16534667, 18129124, 31930761, 96393290}      # football itself and its small forms: futsal, beach, indoor, five-a-side
 CONFEDERATION = {"Bangladesh": "AFC"}                  # FIFA members whose page doesn't name it
 
-FORMER = {"Soviet Union", "Yugoslavia", "Czechoslovakia", "East Germany", "Serbia and Montenegro", "Saarland", "Netherlands Antilles", "South Vietnam", "South Yemen", "North Yemen", "North Vietnam", "Bohemia", "CIS", "Zaire", "United Arab Republic", "West Germany", "Mandatory Palestine", "Ireland (1882–1950)", "Unified Team"}
+FORMER = {"Soviet Union", "Yugoslavia", "Czechoslovakia", "East Germany", "Serbia and Montenegro", "Saarland", "Netherlands Antilles", "South Vietnam", "South Yemen", "North Yemen", "North Vietnam", "Bohemia", "CIS", "Zaire", "United Arab Republic", "West Germany", "Mandatory Palestine", "Unified Team",
+          "Russian Empire", "Ireland (1882–1950)", "Curaçao (1921–1958)"}
+CODES = {"Serbia and Montenegro": "SCG"}               # missing on the page
+# the team that took its place
+SUCCESSOR = {"Soviet Union": "Russia", "CIS": "Russia", "Russian Empire": "Russia", "Yugoslavia": "Serbia", "Serbia and Montenegro": "Serbia", "Czechoslovakia": "Czech Republic", "East Germany": "Germany", "Saarland": "Germany", "Netherlands Antilles": "Curaçao", "Curaçao (1921–1958)": "Curaçao",
+             "South Vietnam": "Vietnam", "North Vietnam": "Vietnam", "South Yemen": "Yemen", "North Yemen": "Yemen", "Mandatory Palestine": "Israel", "Ireland (1882–1950)": "Northern Ireland", "Bohemia": "Czech Republic", "Zaire": "DR Congo", "United Arab Republic": "Egypt", "West Germany": "Germany"}
+# teams that existed one after the other, which many pages add up in one line ("Serbia, 1994–2008, 102 caps"): first and last year of each
+STATES = {"Yugoslavia": (1920, 1992), "Serbia and Montenegro": (1993, 2006), "Serbia": (2006, 9999), "Montenegro": (2007, 9999)}
+# parts of another country that have a team of their own
+OVERSEAS = {"French Guiana", "Guadeloupe", "Martinique", "Réunion", "Mayotte", "New Caledonia", "Tahiti", "Saint Martin", "Curaçao", "Aruba", "Bonaire", "Sint Maarten", "Greenland", "Faroe Islands", "Hong Kong", "Macau", "Puerto Rico", "United States Virgin Islands", "Guam", "American Samoa",
+            "Northern Mariana Islands", "England", "Scotland", "Wales", "Northern Ireland"}
+# countries that broke up, and today's countries on their ground
+PARTS = {"Soviet Union": ["Russia", "Ukraine", "Belarus", "Georgia", "Armenia", "Azerbaijan", "Moldova", "Kazakhstan", "Uzbekistan", "Kyrgyzstan", "Tajikistan", "Turkmenistan", "Lithuania", "Latvia", "Estonia"], "Yugoslavia": ["Serbia", "Croatia", "Slovenia", "Bosnia and Herzegovina", "North Macedonia", "Montenegro", "Kosovo"],
+         "Serbia and Montenegro": ["Serbia", "Montenegro", "Kosovo"], "Czechoslovakia": ["Czech Republic", "Slovakia"], "East Germany": ["Germany"], "Saarland": ["Germany"], "Netherlands Antilles": ["Curaçao", "Aruba", "Bonaire", "Sint Maarten"], "South Vietnam": ["Vietnam"], "North Vietnam": ["Vietnam"],
+         "South Yemen": ["Yemen"], "North Yemen": ["Yemen"], "Mandatory Palestine": ["Israel", "Palestine"]}
+# places with clubs of their own whose team plays outside FIFA
+OUTSIDE_FIFA = {"Greenland": 223, "Jersey": 785, "Guernsey": 25230, "Isle of Man": 9676, "Northern Cyprus": 23681, "Palau": 695, "Vatican City": 237, "Federated States of Micronesia": 702, "Abkhazia": 31354462, "Mayotte": 17063}
 
 
 class Wiki:
@@ -94,7 +110,7 @@ def team_kind(title, name, box, cats, classes, about=""):
     club = box != "national" and FOOTBALL_CLUB.search(cat)
     if NOT_ELEVEN.search(f"{title or ''} | {cls}") or not club and (OTHER_CODE.search(f"{title or ''} | {cls}") or box != "national" and re.search(r"(?i)futsal clubs|beach soccer clubs|indoor soccer (?:teams|clubs)|american football teams|rugby|major arena soccer|major indoor soccer|gaelic", cat)):
         return "other"
-    if box == "national" or SENIOR.match(t) or re.search(r"(?i)national .*(?:football|soccer) team|national football .* team", t):
+    if box == "national" or SENIOR.match(t) or re.search(r"(?i)national .*(?:football|soccer) team|national football .* team|\bolympic (?:football|soccer) team$", t):
         rest = re.sub(r"(?i)national (?:association )?(?:football|soccer) team|men's", "", t)
         if NAT_YOUTH.search(rest) or NAT_YOUTH.search(t.split("national")[-1]) or re.search(r"(?i)under-\d\d|youth|olympic|amateur|military|student", cls):
             return "national youth"
@@ -109,7 +125,7 @@ def team_kind(title, name, box, cats, classes, about=""):
         return "club"
     if t in RESERVE_NAMES or RESERVE.search(t) or re.search(r"(?i)reserve team|reserve side", cls) or re.search(r"(?i)reserve teams?\b", cat):
         return "reserve"
-    if re.search(r"(?i)representative teams|all-star|\bXI\b", cat + t):
+    if re.search(r"(?i)representative teams|all-star|\bXI\b|Santosh Trophy teams", cat + t):
         return "representative"
     return "club"
 
@@ -133,23 +149,39 @@ class Countries:
         """The country a phrase names, reading from the end: 'Ashington, Northumberland, England' -> England."""
         if not text:
             return None
-        t = re.sub(r"(?i)\(?(?:now|present[- ]day|modern[- ]day|today(?:'s)?|current(?:ly)?)\s+(?:in |part of )?([^(),]+)\)?", r", \1", text)
-        for part in reversed([p for p in re.split(r"[,()/;]| in (?=[A-Z])", t) if p.strip()]):
-            k = fold(re.sub(r"(?i)^\s*(?:the|republic of (?!ireland|the congo|korea))\s+", "", part))
-            if k in self.by_name:
-                return self.by_name[k]
-        return None
+        t, gone = re.sub(r"(?i)\(?(?:now|present[- ]day|modern[- ]day|today(?:'s)?|current(?:ly)?)\s+(?:in |part of )?([^(),]+)\)?", r", \1", text), None
+        parts = [self.by_name.get(fold(re.sub(r"(?i)^\s*(?:the|republic of (?!ireland|the congo|korea))\s+", "", p))) for p in re.split(r"[,()/;]| in (?=[A-Z])", t) if p.strip()]
+        for i in range(len(parts) - 1, -1, -1):
+            if parts[i] and not self.row[parts[i]]["is_former"]:
+                before = parts[i - 1] if i else None   # "Cayenne, French Guiana, France"
+                return before if before and self.row[before]["name"] in OVERSEAS else parts[i]
+            gone = gone or parts[i]                    # "Kyiv, Ukrainian SSR, Soviet Union": today's Ukraine
+        return gone
 
 
 COUNTRY_ALIASES = {
-    "England": ["ENG"], "Republic of Ireland": ["Ireland", "Irish Free State"], "United States": ["USA", "U.S.", "United States of America", "US", "Puerto Rico (US)"], "South Korea": ["Korea Republic", "Korea, South", "Korea"], "North Korea": ["Korea DPR", "Korea, North"],
-    "Ivory Coast": ["Côte d'Ivoire", "Cote d'Ivoire"], "DR Congo": ["Democratic Republic of the Congo", "Zaire", "Congo DR", "Democratic Republic of Congo", "Congo-Kinshasa", "Belgian Congo"], "Congo": ["Republic of the Congo", "Congo-Brazzaville", "Congo Republic"],
-    "Czech Republic": ["Czechia", "Czech Rep.", "Bohemia", "Moravia"], "Turkey": ["Türkiye", "Turkiye"], "China": ["China PR", "People's Republic of China"], "Bosnia and Herzegovina": ["Bosnia-Herzegovina", "Bosnia", "SR Bosnia and Herzegovina"], "North Macedonia": ["Macedonia", "FYR Macedonia", "Republic of Macedonia", "SR Macedonia"],
-    "Cape Verde": ["Cabo Verde", "Cape Verde Islands"], "Eswatini": ["Swaziland"], "Myanmar": ["Burma"], "Timor-Leste": ["East Timor"], "Gambia": ["The Gambia"], "Netherlands": ["The Netherlands", "Holland"], "United Arab Emirates": ["UAE"], "Soviet Union": ["USSR", "Russian SFSR", "Ukrainian SSR", "Georgian SSR", "Soviet"],
-    "Yugoslavia": ["SFR Yugoslavia", "Kingdom of Yugoslavia", "FPR Yugoslavia", "SFRY"], "Serbia and Montenegro": ["FR Yugoslavia"], "Serbia": ["SR Serbia"], "Croatia": ["SR Croatia"], "Slovenia": ["SR Slovenia"], "Montenegro": ["SR Montenegro"], "East Germany": ["GDR"], "Germany": ["West Germany", "Nazi Germany", "German Empire", "Weimar Republic"],
-    "Curaçao": ["Curacao"], "São Tomé and Príncipe": ["Sao Tome and Principe"], "Saint Kitts and Nevis": ["St. Kitts & Nevis", "St Kitts and Nevis"], "Saint Lucia": ["St. Lucia"], "Saint Vincent and the Grenadines": ["St. Vincent & Grenadines"], "Hong Kong": ["British Hong Kong", "Hongkong"], "Chinese Taipei": ["Taiwan"], "Palestine": ["State of Palestine", "Mandatory Palestine"],
-    "Vietnam": ["South Vietnam"], "Russia": ["Russian Empire"], "Austria": ["Austria-Hungary"], "Italy": ["Kingdom of Italy"], "Brunei": ["Brunei Darussalam"], "Trinidad and Tobago": ["Trinidad"], "Benin": ["Dahomey"], "Burkina Faso": ["Upper Volta"], "Zimbabwe": ["Rhodesia"], "Zambia": ["Northern Rhodesia"], "Ghana": ["Gold Coast"], "Sri Lanka": ["Ceylon"], "Suriname": ["Dutch Guiana"], "Guyana": ["British Guiana"],
-    "Northern Ireland": ["N. Ireland"], "New Zealand": ["NZ"], "Kyrgyzstan": ["Kyrgyz Republic"], "Iran": ["Pahlavi Iran", "Imperial State of Iran"], "Syria": ["Syrian Arab Republic"], "Tahiti": ["French Polynesia"], "Macau": ["Macao"], "Guinea-Bissau": ["Portuguese Guinea"], "Angola": ["Portuguese Angola"], "Mozambique": ["Portuguese Mozambique"],
+    "England": ["ENG"], "Republic of Ireland": ["Ireland", "Irish Free State"], "Northern Ireland": ["N. Ireland"], "United States": ["USA", "U.S.", "United States of America", "US", "Puerto Rico (US)"], "South Korea": ["Korea Republic", "Korea, South", "Korea"], "North Korea": ["Korea DPR", "Korea, North"],
+    "Ivory Coast": ["Côte d'Ivoire", "Cote d'Ivoire"], "DR Congo": ["Democratic Republic of the Congo", "Zaire", "Congo DR", "Democratic Republic of Congo", "Congo-Kinshasa", "Belgian Congo"], "Congo": ["Republic of the Congo", "Congo-Brazzaville", "Congo Republic", "People's Republic of the Congo", "French Congo"],
+    "Czech Republic": ["Czechia", "Czech Rep.", "Bohemia", "Moravia", "Protectorate of Bohemia and Moravia", "Czech Socialist Republic"], "Slovakia": ["Slovak Republic", "Slovak Socialist Republic"], "Czechoslovakia": ["First Czechoslovak Republic", "Czechoslovak Socialist Republic"],
+    "Germany": ["West Germany", "Nazi Germany", "German Empire", "Weimar Republic", "German Reich", "Allied-occupied Germany", "Federal Republic of Germany"], "East Germany": ["GDR", "German Democratic Republic"], "Austria": ["Austria-Hungary", "Austro-Hungary", "Austro-Hungarian Empire", "Austrian Empire"],
+    "Poland": ["Second Polish Republic", "Polish People's Republic", "Congress Poland"], "Romania": ["Kingdom of Romania", "Socialist Republic of Romania", "Romanian People's Republic"], "Hungary": ["Kingdom of Hungary", "Hungarian People's Republic"], "Bulgaria": ["Kingdom of Bulgaria", "People's Republic of Bulgaria", "PR Bulgaria"],
+    "Greece": ["Kingdom of Greece"], "Albania": ["PR Albania", "PSR Albania", "People's Socialist Republic of Albania", "Principality of Albania", "Albanian Kingdom"], "Turkey": ["Türkiye", "Turkiye", "Ottoman Empire"], "Italy": ["Kingdom of Italy"], "Spain": ["Kingdom of Spain", "Francoist Spain"],
+    "Iceland": ["Kingdom of Iceland"], "Finland": ["Grand Duchy of Finland"], "Malta": ["Crown Colony of Malta"], "Netherlands": ["The Netherlands", "Holland", "Kingdom of the Netherlands", "German-occupied Netherlands"], "Norway": ["German-occupied Norway"], "Jersey": ["Bailiwick of Jersey"], "Guernsey": ["Bailiwick of Guernsey", "Alderney", "Sark"],
+    # the republics of the Soviet Union and Yugoslavia are today's countries
+    "Soviet Union": ["USSR", "Soviet"], "Russia": ["Russian SFSR", "Russian SSR", "Russian Empire", "Russian Republic"], "Ukraine": ["Ukrainian SSR", "Ukrainian People's Republic"], "Georgia": ["Georgian SSR", "Georgia (country)", "Georgian Soviet Socialist Republic"], "Belarus": ["Belarusian SSR", "Byelorussian SSR", "Belorussian SSR"],
+    "Moldova": ["Moldavian SSR", "Moldovan SSR"], "Kazakhstan": ["Kazakh SSR"], "Uzbekistan": ["Uzbek SSR"], "Azerbaijan": ["Azerbaijan SSR", "Azerbaijani SSR"], "Kyrgyzstan": ["Kyrgyz SSR", "Kirghiz SSR", "Kirgiz SSR", "Kyrgyz Republic"], "Tajikistan": ["Tajik SSR"], "Turkmenistan": ["Turkmen SSR"], "Armenia": ["Armenian SSR"],
+    "Lithuania": ["Lithuanian SSR"], "Latvia": ["Latvian SSR"], "Estonia": ["Estonian SSR"],
+    "Yugoslavia": ["SFR Yugoslavia", "Kingdom of Yugoslavia", "FPR Yugoslavia", "DF Yugoslavia", "SFRY", "Socialist Federal Republic of Yugoslavia", "Kingdom of Serbs, Croats and Slovenes", "Croats and Slovenes", "Kingdom of SCS"], "Serbia and Montenegro": ["FR Yugoslavia", "Federal Republic of Yugoslavia"],
+    "Serbia": ["SR Serbia", "PR Serbia", "Kingdom of Serbia", "German-occupied Serbia", "SAP Vojvodina", "AP Vojvodina"], "Croatia": ["SR Croatia", "PR Croatia", "Independent State of Croatia"], "Slovenia": ["SR Slovenia", "PR Slovenia"], "Montenegro": ["SR Montenegro", "PR Montenegro"], "Kosovo": ["SAP Kosovo", "AP Kosovo", "Kosovo under UN administration"],
+    "Bosnia and Herzegovina": ["Bosnia-Herzegovina", "Bosnia", "SR Bosnia and Herzegovina", "PR Bosnia and Herzegovina", "Republic of Bosnia and Herzegovina"], "North Macedonia": ["Macedonia", "FYR Macedonia", "Republic of Macedonia", "SR Macedonia", "PR Macedonia"],
+    "China": ["China PR", "People's Republic of China"], "Chinese Taipei": ["Taiwan", "Taiwan (Republic of China)"], "Hong Kong": ["British Hong Kong", "Hongkong"], "Macau": ["Macao", "Portuguese Macau"], "Japan": ["Empire of Japan"], "Palestine": ["State of Palestine", "West Bank", "Gaza Strip"],
+    "Iran": ["Pahlavi Iran", "Imperial State of Iran"], "Syria": ["Syrian Arab Republic"], "United Arab Emirates": ["UAE", "Trucial States"], "India": ["British India", "British Raj"], "Bangladesh": ["East Pakistan"], "Sri Lanka": ["Ceylon"], "Myanmar": ["Burma"], "Timor-Leste": ["East Timor", "Portuguese Timor"],
+    "Malaysia": ["Malaya", "British Malaya", "Federation of Malaya", "Malayan Union"], "Indonesia": ["Dutch East Indies"], "Vietnam": ["French Indochina"], "Cambodia": ["State of Cambodia", "Khmer Republic", "Democratic Kampuchea"], "Philippines": ["Captaincy General of the Philippines"], "Brunei": ["Brunei Darussalam"],
+    "Cape Verde": ["Cabo Verde", "Cape Verde Islands", "Portuguese Cape Verde"], "Eswatini": ["Swaziland"], "Gambia": ["The Gambia"], "Benin": ["Dahomey", "Republic of Dahomey"], "Burkina Faso": ["Upper Volta", "Republic of Upper Volta"], "Mali": ["French Sudan"], "Togo": ["French Togoland"], "Ghana": ["Gold Coast"], "Sudan": ["Anglo-Egyptian Sudan"],
+    "Zimbabwe": ["Rhodesia", "Southern Rhodesia"], "Zambia": ["Northern Rhodesia"], "Malawi": ["Nyasaland"], "Tanzania": ["Tanganyika", "Tanganyika Territory"], "Namibia": ["South West Africa"], "South Africa": ["Union of South Africa"], "Algeria": ["French Algeria"], "Tunisia": ["French Tunisia", "French protectorate of Tunisia"],
+    "Morocco": ["French Morocco", "Spanish Morocco", "French protectorate in Morocco"], "Guinea-Bissau": ["Portuguese Guinea"], "Guinea": ["French Guinea"], "Senegal": ["French Senegal"], "Cameroon": ["French Cameroon"], "Angola": ["Portuguese Angola"], "Mozambique": ["Portuguese Mozambique"], "Madagascar": ["French Madagascar", "Malagasy Republic"],
+    "Curaçao": ["Curacao"], "São Tomé and Príncipe": ["Sao Tome and Principe"], "Saint Kitts and Nevis": ["St. Kitts & Nevis", "St Kitts and Nevis", "Nevis"], "Saint Lucia": ["St. Lucia"], "Saint Vincent and the Grenadines": ["St. Vincent & Grenadines"], "Trinidad and Tobago": ["Trinidad"], "United States Virgin Islands": ["U.S. Virgin Islands", "US Virgin Islands"],
+    "Suriname": ["Dutch Guiana", "Surinam"], "Guyana": ["British Guiana"], "Belize": ["British Honduras"], "Brazil": ["Brasil"], "New Zealand": ["NZ"], "Tahiti": ["French Polynesia"], "Vanuatu": ["New Hebrides"], "Federated States of Micronesia": ["Micronesia"],
 }
 
 
@@ -164,13 +196,14 @@ def build_countries(nationals, titles, wd):
             continue
         tid = titles.id_of(n["title"])
         ids = wd.items(tid, "P1532") or wd.items(tid, "P17")
-        seniors.append((n, tid, m.group(1).strip(), ids))
+        years = re.search(r" \(\d{4}[–-]\d{4}\)$", n["title"])           # "Ireland national football team (1882–1950)"
+        seniors.append((n, tid, m.group(1).strip() + (years.group(0) if years else ""), ids))
     # full FIFA members first, so that they claim the country before unofficial teams of the same place
     for n, tid, name, ids in sorted(seniors, key=lambda s: (not (s[0]["fifa_code"] and s[0]["confederation"]), len(s[2]))):
         name = {"China PR": "China", "Czechia": "Czech Republic", "Türkiye": "Turkey"}.get(name, name)
         n["confederation"] = n["confederation"] or CONFEDERATION.get(name)
-        official = bool(n["fifa_code"] and (n["confederation"] or name in FORMER))
-        if not official or not ids:
+        n["fifa_code"] = n["fifa_code"] or CODES.get(name)
+        if not n["confederation"] and name not in FORMER or not ids:           # a confederation counts Sint Maarten and Bonaire in, though FIFA doesn't
             continue
         cid = ids[0]
         if cid in c.row or fold(name) in c.by_name:   # a second team for one country (Serbia and Montenegro …) needs its own number
@@ -185,6 +218,13 @@ def build_countries(nationals, titles, wd):
         used = {r["fifa_code"] for r in c.row.values()}
         c.add(cid, name, n["fifa_code"] if n["fifa_code"] not in used else None, n["confederation"], name in FORMER)
         team_country[tid] = cid
+    for name, cid in OUTSIDE_FIFA.items():
+        if cid not in c.row and fold(name) not in c.by_name:
+            c.add(cid, name)
+    for name, later in SUCCESSOR.items():
+        if fold(name) in c.by_name and fold(later) in c.by_name and c.row[c.by_name[fold(name)]]["is_former"]:
+            c.row[c.by_name[fold(name)]]["successor_id"] = c.by_name[fold(later)]
+    c.by_name.pop(fold("Russian Empire"), None)        # as a place it means today's Russia; only the team was another
     for name, others in COUNTRY_ALIASES.items():
         cid = c.by_name.get(fold(name))
         if cid:
@@ -196,15 +236,17 @@ def build_countries(nationals, titles, wd):
 _CAT_COUNTRY = re.compile(r"^(?:Defunct |Former |Professional |Amateur |Multi-sport )?(?:association )?(?:football|soccer|sports?) (?:clubs|teams|venues|stadiums) in (?:the )?(.+)$|^\d{4}s? (?:dis)?establishments in (?:the )?(.+)$|^(?:Football|Soccer|Sport|Sports venues|Stadiums|Multi-purpose stadiums|Indoor arenas|Association football) in (?:the )?(.+)$", re.I)
 
 
-def country_from_cats(cats, countries):
-    votes = Counter()
+def country_from_cats(cats, countries, sure=False):
+    """Today's country before one that is gone, "Football clubs in Greece" before "1891 establishments in the Ottoman Empire". sure: only what the first kind says about today."""
+    here, founded = Counter(), Counter()
     for c in cats:
         if m := _CAT_COUNTRY.match(c):
             place = next(g for g in m.groups() if g)
             cid = countries.by_name.get(fold(place))
             if cid:
-                votes[cid] += 1
-    return votes.most_common(1)[0][0] if votes else None
+                (founded if "establishments in" in c else here)[cid] += 1
+    today = lambda votes: Counter({c: n for c, n in votes.items() if not countries.row[c]["is_former"]})
+    return next((v.most_common(1)[0][0] for v in ([today(here)] if sure else [today(here), today(founded), here, founded]) if v), None)
 
 
 UK = 145
@@ -222,14 +264,17 @@ def uk_nation(text, countries):
 
 
 def country_of(cats, lead, qid, countries, wd):
-    cid = country_from_cats(cats, countries)
+    cid = country_from_cats(cats, countries, sure=True)
     if cid:
         return cid
     for c in (wd.items(qid, "P17") if qid else []):
         if c == UK:
             return uk_nation((lead or "") + " " + (wd.one(qid, "description") or ""), countries)
-        if c in countries.row:
+        if c in countries.row and not countries.row[c]["is_former"]:
             return c
+    cid = country_from_cats(cats, countries) or next((c for c in (wd.items(qid, "P17") if qid else []) if c in countries.row), None)
+    if cid:
+        return cid
     if lead and re.search(r"(?i)\b(?:english|scottish|welsh|northern irish)\b.{0,60}(?:football|club)", lead[:300]) and (cid := uk_nation(lead, countries)):
         return cid
     for league, *_ in (wd.d[qid].get("P118", []) if qid in wd.d else []):       # Monaco has no football nation of its own, but its club plays in the French league
