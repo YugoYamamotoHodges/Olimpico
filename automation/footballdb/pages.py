@@ -7,7 +7,7 @@ import re
 
 from names import fold as norm
 from templates import CLUB_BOX, NATIONAL_BOX, PERSON_BOX, VENUE_BOX
-from wikitext import (LINK, categories, date, find_templates, height_cm, integer, links, plain, strip_noise, title_of, years)
+from wikitext import (LINK, categories, date, find_templates, height_cm, integer, links, plain, spans, strip_noise, title_of, years)
 
 # ---------- people ----------
 _LOAN = re.compile(r"\bloans?\b|\bcedido\b|\bon-?loan\b|\bdual[- ]?regist", re.I)
@@ -34,8 +34,15 @@ def role_of(extra):
     return "manager"
 
 
-def _role(label):
+def _role(label, after_link=False):
+    """(role, the words that say so). What follows a linked club counts too: "[[River Plate]] Youth Team"; without a link only brackets do, since the rest is the club's name."""
     extra = " ".join(re.findall(r"\(([^()]*)\)", label)).strip()
+    if after_link and not extra:
+        extra = re.sub(r"^[\W_]+|[\W_]+$", "", re.sub(r"\(|\)", " ", label))
+        if role_of(extra) == "manager":               # a town or a country, nothing about his job
+            extra = ""
+    elif not after_link and not extra and (m := re.search(r"(?i)\b(?:U-?\s?\d\d|under-?\s?\d\d|youth(?: team)?|reserves?|academy|assistant)\s*$", label)):
+        extra = m.group()
     return role_of(extra), extra
 
 
@@ -88,9 +95,9 @@ def _manager_spells(d):
         title, shown, text = _club(val)
         if not title and not re.search(r"[^\W\d_]{2}", shown or ""):
             continue
-        s, e, open_ = years(y.get(n, ""))
-        role, extra = _role(text.replace(shown, "", 1) if title else text)
-        out.append({"n": n, "team": title, "name": shown, "start": s, "end": e, "open": open_, "role": role, **({"note": extra[:80]} if extra else {})})
+        role, extra = _role(text.replace(shown, "", 1), True) if title else _role(text)
+        for s, e, open_ in spans(y.get(n, "")) or [(None, None, False)]:       # "1996, 2006–2009" is two spells
+            out.append({"n": n, "team": title, "name": shown, "start": s, "end": e, "open": open_, "role": role, **({"note": extra[:80]} if extra else {})})
     return out
 
 
@@ -225,14 +232,38 @@ def split_names(value):
     return list(dict.fromkeys(out))[:12]
 
 
+CLUB_CAT = re.compile(r"^(?:defunct |former |men's |amateur |association |professional |semi-professional )*(?:football|soccer) clubs (?:in|established|disestablished)|^(?:football|soccer) clubs in", re.I)
+GROUND_CAT = re.compile(r"^(?:defunct |former |multi-purpose )*(?:association )?(?:football|soccer) (?:venues|stadiums|grounds) (?:in|completed)|^(?:UEFA Euro|FIFA World Cup|Premier League|English Football League|La Liga|Serie A|Bundesliga|Ligue 1|Eredivisie) .*(?:stadiums|venues)$", re.I)
+
+
+def without_box(x, cats, wanted):
+    """A page with no box of the right kind still counts when its categories say what it is. Returns the box list the readers expect: empty values, and the text after any other box."""
+    if not any(wanted.search(c) for c in cats):
+        return None
+    other = find_templates(x, r"infobox")
+    return [("", {k: v for k, v in other[0][1].items() if k in ("name", "location", "capacity", "seatingcapacity", "opened", "closed", "surface", "owner", "founded")}, other[0][2], other[0][3])] if other else [("", {}, 0, 0)]
+
+
+def _year_from(cats, words):
+    for c in cats:
+        if m := re.search(words, c, re.I):
+            return m.group(1) + "-01-01", "year"
+    return None, None
+
+
 def read_club(page):
     x = strip_noise(page["x"])
-    boxes = find_templates(x, CLUB_BOX)
+    cats = categories(x)
+    boxes = find_templates(x, CLUB_BOX) or (without_box(x, cats, CLUB_CAT) if not re.match(r"(?i)list of|.* in european football|.*\brivalry\b|.*\bleague\b|.*\bcup\b", page["t"]) else None)
     if not boxes:
         return None
     d = boxes[0][1]
     founded, f_prec = date(_first(d, "founded", "established"))
     gone, g_prec = date(_first(d, "dissolved", "defunct"))
+    if not founded:
+        founded, f_prec = _year_from(cats, r"clubs established in (\d{4})")
+    if not gone:
+        gone, g_prec = _year_from(cats, r"clubs disestablished in (\d{4})")
     ground = _first(d, "ground", "stadium")
     mgr = _first(d, "manager", "coach", "headcoach", "mgr")
     names = [s for s in plain(d.get("clubname", "") or d.get("name", ""), keep_lines=True).split("\n") if s]
@@ -244,7 +275,7 @@ def read_club(page):
             "owner": plain(d.get("owner", ""))[:160] or None, "chairman": plain(d.get("chairman", "") or d.get("president", ""))[:120] or None,
             "league_raw": d.get("league", "")[:160], "league": (links(d.get("league", "")) or [[None, plain(d.get("league", ""))[:80] or None]])[0], "season_page": plain(d.get("current", ""))[:80] or None,
             "home_shirt": _colour(d.get("body1")), "home_shorts": _colour(d.get("shorts1")), "home_socks": _colour(d.get("socks1")),
-            "website": re.sub(r"^https?://", "", plain(d.get("website", "")))[:120] or None, "cats": categories(x), "lead": plain(x[boxes[0][3]:boxes[0][3] + 1500])[:400],
+            "website": re.sub(r"^https?://", "", plain(d.get("website", "")))[:120] or None, "cats": cats, "lead": plain(x[boxes[0][3]:boxes[0][3] + 1500])[:400],
             "templates": footer_templates(x[boxes[0][3]:]), "stub_box": len(d) < 3}
 
 
@@ -279,11 +310,14 @@ def _span(text):
 
 def read_venue(page):
     x = strip_noise(page["x"])
-    boxes = find_templates(x, VENUE_BOX)
+    cats = categories(x)
+    boxes = find_templates(x, VENUE_BOX) or (without_box(x, cats, GROUND_CAT) if not re.match(r"(?i)list of|.*\bseason\b", page["t"]) else None)
     if not boxes:
         return None
     d = boxes[0][1]
     opened, o_prec = date(_first(d, "opened", "built", "inaugurated"))
+    if not opened:
+        opened, o_prec = _year_from(cats, r"(?:venues|stadiums|grounds) (?:completed|built|established) in (\d{4})")
     closed, c_prec = date(_first(d, "closed", "demolished"))
     demolished, _ = date(d.get("demolished", ""))
     tenants = []
@@ -302,12 +336,15 @@ def read_venue(page):
             former.append((nm, s, e))
     c = re.search(r"\{\{\s*coord\s*\|([^{}]*)\}\}", x, re.I)
     seats = plain(d.get("seatingcapacity", "") or d.get("capacity", ""), keep_lines=True)
+    if not boxes[0][0] and not seats:                 # no box: "It has a capacity of 6,984"
+        m = re.search(r"(?i)\b(?:capacity (?:of|is|was)|holds?|seats|accommodates?|seating for)\s+(?:\w+\s+){0,3}?(\d{1,3}(?:,\d{3})+|\d{3,6})\b|\b(\d{1,3}(?:,\d{3})+|\d{3,6})(?:-seat|\s+(?:seats|people|spectators|capacity))", plain(x[boxes[0][3]:][:6000]))
+        seats = (m.group(1) or m.group(2)) if m else ""
     return {"page_id": page["id"], "title": page["t"], "rev": page["rev"], "ts": page["ts"], "name": (plain(d.get("name", "") or d.get("stadiumname", ""), keep_lines=True).split("\n")[0] or base_title(page["t"])),
             "full_name": plain(d.get("fullname", ""))[:160] or None, "nicknames": split_names(d.get("nickname", "")), "former": former[:12], "location": plain(_first(d, "location", "address"))[:200] or None,
             "location_links": [t for t, _ in links(_first(d, "location"))][:4], "coords": coordinates(c.group(1)) if c else None, "capacity": venue_capacity(seats), "capacity_text": seats.replace("\n", "; ")[:200] or None,
             "opened": opened, "opened_precision": o_prec, "closed": closed, "closed_precision": c_prec, "demolished": demolished, "surface": plain(d.get("surface", ""))[:120] or None,
             "owner": plain(d.get("owner", ""))[:120] or None, "architect": plain(d.get("architect", ""))[:160] or None, "record_attendance": venue_capacity(re.sub(r"\([^()]*\)", "", plain(d.get("recordattendance", ""), keep_lines=True))),
-            "record_attendance_text": plain(d.get("recordattendance", ""))[:200] or None, "tenants": tenants[:25], "cats": categories(x), "lead": plain(x[boxes[0][3]:boxes[0][3] + 1500])[:400]}
+            "record_attendance_text": plain(d.get("recordattendance", ""))[:200] or None, "tenants": tenants[:25], "cats": cats, "lead": plain(x[boxes[0][3]:boxes[0][3] + 1500])[:400]}
 
 
 def venue_capacity(text):

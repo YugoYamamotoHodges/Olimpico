@@ -64,7 +64,7 @@ def competition(p):
     if not b:
         return None
     name, d, _, end = b[0]
-    keep = {k: [plain(v)[:200], links(v)[:8]] for k, v in d.items() if v and re.search(r"winner|champion|runner|second|third|fourth|scorer|player|goalkeeper|season|year|country|host|date|teams?$|title|promoted|relegated|founded|current|most|name|venue|stadium|goals|manofthematch|referee|team\d|score|event|league|mvp|young|bestplayer|award|holder", k) and not re.search(r"image|caption|size|upright|website|logo", k)}
+    keep = {k: [plain(v)[:200], links(v)[:8]] for k, v in d.items() if v and re.search(r"winner|champion|runner|^level$|confed|second|third|fourth|scorer|player|goalkeeper|season|year|country|host|date|teams?$|title|promoted|relegated|founded|current|most|name|venue|stadium|goals|manofthematch|referee|team\d|score|event|league|mvp|young|bestplayer|award|holder", k) and not re.search(r"image|caption|size|upright|website|logo", k)}
     return {"box": name.lower(), "page_id": p["id"], "title": p["t"], "ts": p["ts"], "fields": keep, "cats": categories(x)[:12]}
 
 
@@ -105,7 +105,7 @@ def facts(p):
         if r:
             yield {"k": "season", **r}
             return
-    r = pages.read_club(p) if "club" in kinds else None
+    r = pages.read_club(p) if "club" in kinds or not kinds and "clubs" in p["x"] else None
     if r:
         r["squads"] = squads.read_squads(p)
         yield {"k": "club", **r}
@@ -115,7 +115,7 @@ def facts(p):
         r["squads"] = squads.read_squads(p)
         yield {"k": "national", **r}
         return
-    if "venue" in kinds:
+    if "venue" in kinds or not kinds and re.search(r"(?i)(?:venues|stadiums|grounds) (?:in|completed)", p["x"]):
         r = pages.read_venue(p)
         if r:
             yield {"k": "venue", **r}

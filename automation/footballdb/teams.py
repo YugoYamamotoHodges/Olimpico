@@ -9,12 +9,14 @@ from titles import name_id
 
 WOMEN = re.compile(r"\bwom[ae]n|\bladies\b|\bw\.?f\.?c\b|\(w\)|femen[iì]|f[eé]min|femin|\bgirls|\bdam(?:er|fotboll|lag)\b|kvinne|frauen|\bvrouwen|\bž?fk ljuboten|calcio femminile|\bWFC\b|\blfc\b(?=.*ladies)", re.I)
 OTHER_CODE = re.compile(r"futsal|beach soccer|indoor soccer|rugby|cricket|hockey|basketball|gridiron|american football|australian rules|gaelic|arena soccer|\bfive-a-side|mini-?football|esports|paralympic|deaf|\bcerebral|blind", re.I)
-RESERVE = re.compile(r"(?:\b(?:reserves?|castilla|atl[eè]tic b|b team|second team|amateure|next gen|futuro|promesas|b-team|juvenil a?)\b|\s(?:II|III|B|C|2|3)$|^jong |\s\(?(?:II|B)\)?(?: \(.*\))?$|\bU-?2[0-3]$|\bunder-?2[0-3]s?$|\bvilla?real b\b)", re.I)
+RESERVE = re.compile(r"(?:\b(?:reserves?|castilla|atl[eè]tic b|b team|second team|amateure|next gen|futuro|promesas|b-team|juvenil a?)\b|\s(?:II|III|B|C|2|3)$|^jong |\s\(?(?:II|B)\)?(?: \(.*\))?$|\bU-?\s?2[0-3]s?$|\bunder-?\s?2[0-3]s?$|\bvilla?real b\b)", re.I)
 RESERVE_NAMES = {"Barcelona Atlètic", "FC Barcelona Atlètic", "Sevilla Atlético", "Atlético Madrileño", "Atlético Madrid B", "Bilbao Athletic", "Real Madrid Castilla", "Real Sociedad B", "Valencia CF Mestalla", "Atlético Malagueño", "Sporting de Gijón B", "RCD Mallorca B", "Deportivo Fabril", "Celta Fortuna", "Celta de Vigo B", "Betis Deportivo Balompié", "Milan Futuro", "Juventus Next Gen", "Atalanta U23", "Inter Milan U23", "Recreativo Granada", "CA Osasuna B", "Athletic Bilbao B", "Real Valladolid Promesas"}
 YOUTH = re.compile(r"\b(?:academy|youth|juniors? academy|u-?1\d|under-?1\d|cadets?|juvenil(?:es)?|primavera|la masia|la f[aá]brica|jugend|nachwuchs|schoolboys?|development squad|under-?\d\ds? and academy|formation|cantera)\b", re.I)
 COLLEGE = re.compile(r"\bmen's soccer\b|college soccer|\bncaa\b", re.I)
 NAT_YOUTH = re.compile(r"under-?\s?\d\d|\bu-?\d\d\b|youth|olympic|schoolboy|\bjunior|amateur|military|\bB\b|\bB'|\bA'|'B'|\bC team|student|university|\blocal\b|\bXI\b", re.I)
-SENIOR = re.compile(r"^(.+?) (?:men's )?national (?:association )?(?:men's )?(?:football|soccer) team$", re.I)
+SENIOR = re.compile(r"^(?!History of)(.+?) (?:men's )?national (?:association )?(?:men's )?(?:football|soccer) team$", re.I)
+A_TEAM = re.compile(r"(?i)club|team|football|soccer|sport|college|universit|academy|school|\bside\b|squad|selection")        # what Wikidata must call something for it to be a team
+CONFEDERATION = {"Bangladesh": "AFC"}                  # FIFA members whose page doesn't name it
 
 FORMER = {"Soviet Union", "Yugoslavia", "Czechoslovakia", "East Germany", "Serbia and Montenegro", "Saarland", "Netherlands Antilles", "South Vietnam", "South Yemen", "North Yemen", "North Vietnam", "Bohemia", "CIS", "Zaire", "United Arab Republic", "West Germany", "Mandatory Palestine", "Ireland (1882–1950)", "Unified Team"}
 
@@ -37,7 +39,7 @@ class Wiki:
         return v[0] if v else None
 
     def label(self, i):
-        return self.one(i, "label") or self.one(i, "label_mul")
+        return self.one(i, "label") or self.one(i, "label_mul") or self.one(i, "label_other")
 
     def items(self, i, prop):
         return [int(v[1:]) for v in (self.f[i].get(prop, []) if i in self.f else []) if v[:1] == "Q" and v[1:].isdigit()]
@@ -69,10 +71,13 @@ def as_year(v):
     return int(m.group(1)) if m and 1850 <= int(m.group(1)) <= 2030 else None
 
 
-def team_kind(title, name, box, cats, classes):
-    """club, reserve, youth, college, national, national youth, representative, other — or None for women's teams, which stay out of this database."""
+def team_kind(title, name, box, cats, classes, about=""):
+    """club, reserve, youth, college, national, national youth, representative, other — or None for women's teams, which stay out of this database.
+    classes: what Wikidata calls it ("association football club", "futsal team"); about: its one-line description there."""
     cat = " | ".join(cats)
-    cls = " | ".join(classes)
+    if any(re.search(r"(?i)football|soccer", c) and not WOMEN.search(c) and not OTHER_CODE.search(c) for c in classes):
+        classes = [c for c in classes if not WOMEN.search(c) and not OTHER_CODE.search(c)]         # Benfica is also a "basketball club"
+    cls = " | ".join([*classes, about])
     t = base_title(title or name or "")
     if WOMEN.search(title or "") or WOMEN.search(cls) or re.search(r"(?i)women's (?:association )?(?:football|soccer)(?: clubs)? (?:clubs|teams)|\bwomen's national", cat) and not re.search(r"(?i)\bmen's", cat):
         return None
@@ -148,6 +153,7 @@ def build_countries(nationals, titles, wd):
     # full FIFA members first, so that they claim the country before unofficial teams of the same place
     for n, tid, name, ids in sorted(seniors, key=lambda s: (not (s[0]["fifa_code"] and s[0]["confederation"]), len(s[2]))):
         name = {"China PR": "China", "Czechia": "Czech Republic", "Türkiye": "Turkey"}.get(name, name)
+        n["confederation"] = n["confederation"] or CONFEDERATION.get(name)
         official = bool(n["fifa_code"] and (n["confederation"] or name in FORMER))
         if not official or not ids:
             continue
@@ -209,4 +215,10 @@ def country_of(cats, lead, qid, countries, wd):
             return uk_nation((lead or "") + " " + (wd.one(qid, "description") or ""), countries)
         if c in countries.row:
             return c
-    return uk_nation(lead, countries) if lead and re.search(r"(?i)\b(?:english|scottish|welsh|northern irish)\b.{0,60}(?:football|club)", lead[:300]) else None
+    if lead and re.search(r"(?i)\b(?:english|scottish|welsh|northern irish)\b.{0,60}(?:football|club)", lead[:300]) and (cid := uk_nation(lead, countries)):
+        return cid
+    for league, *_ in (wd.d[qid].get("P118", []) if qid in wd.d else []):       # Monaco has no football nation of its own, but its club plays in the French league
+        for c in wd.items(league, "P17"):
+            if c in countries.row:
+                return c
+    return None

@@ -234,44 +234,50 @@ _NOW = r"(?:present|current|now|date|today|ongoing)"
 def years(text):
     """'2003–2004' -> (2003, 2004, False); '2021–' -> (2021, None, True); '1976' -> (1976, 1976, False);
     '2001–2003, 2005' -> (2001, 2005, False). Nothing readable -> (None, None, False)."""
+    found = spans(text)
+    if not found:
+        return None, None, False
+    starts = [s for s, _, _ in found if s]
+    ends = [e for _, e, _ in found if e]
+    is_open = found[-1][2]
+    return (min(starts) if starts else None), (None if is_open or not ends else max(ends)), is_open
+
+
+def spans(text):
+    """Every separate stretch of years: '2001–2003, 2005' -> [(2001, 2003, False), (2005, 2005, False)]."""
     t = plain(text)
     t = re.sub(r"(?i)\bc(?:irca|a)?\.?\s*(?=\d)", "", t)
     t = re.sub(r"(\d{4})s\b", r"\1", t)
     if not t or not re.search(r"\d{4}|\d{2}\?\?", t):
-        return None, None, False
+        return []
     # drop months and days: "July 2010 – January 2011"
     t = re.sub(r"(?i)\b(?:\d{1,2}(?:st|nd|rd|th)?\s+)?(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s*(?:\d{1,2},?\s+)?(?=\d{4})", "", t)
     t = re.sub(r"(?i)\b(?:spring|summer|autumn|fall|winter|early|late|mid|season)\b-?\s*", "", t)
-    spans = []
+    out = []
     rx = re.compile(rf"(?P<a>{_YEAR})\s*(?:(?P<d>{_DASHES})\s*(?P<b>{_YEAR}|\d\d(?!\d)|{_NOW}|\?+)?)?|(?P<u>\?+|\d\d\?\?)\s*(?:{_DASHES})\s*(?P<b2>{_YEAR})|(?<!\d)(?:^|\s)(?:{_DASHES})\s*(?P<b3>{_YEAR})", re.I)
     for m in rx.finditer(t):
         if m.group("a"):
             a = int(m.group("a"))
             if not m.group("d"):
-                spans.append((a, a, False))
+                out.append((a, a, False))
                 continue
             b = m.group("b")
             if not b:
-                spans.append((a, None, True))
+                out.append((a, None, True))
             elif b[0] == "?":
-                spans.append((a, None, False))
+                out.append((a, None, False))
             elif re.fullmatch(_NOW, b, re.I):
-                spans.append((a, None, True))
+                out.append((a, None, True))
             elif len(b) == 2:
                 e = a // 100 * 100 + int(b)
-                if e < a:
-                    e += 100
-                spans.append((a, e, False))
+                if e < a:                             # 1999–01 ends in 2001; "2012-05" is a month, not a year
+                    e = e + 100 if a % 100 >= 85 else a
+                out.append((a, e, False))
             else:
-                spans.append((a, int(b), False))
+                out.append((a, int(b), False))
         elif m.group("b2") or m.group("b3"):
-            spans.append((None, int(m.group("b2") or m.group("b3")), False))
-    if not spans:
-        return None, None, False
-    starts = [s for s, _, _ in spans if s]
-    ends = [e for _, e, _ in spans if e]
-    is_open = any(o for _, _, o in spans[-1:])
-    return (min(starts) if starts else None), (None if is_open or not ends else max(ends)), is_open
+            out.append((None, int(m.group("b2") or m.group("b3")), False))
+    return out
 
 
 # ---------- dates ----------

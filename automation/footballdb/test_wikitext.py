@@ -1,10 +1,11 @@
 """Rules for reading Wikipedia text. Run: python -m pytest -q"""
 import pytest
 
+import lists
 import pages
 import squads
 import templates
-from wikitext import (categories, date, find_templates, height_cm, integer, key, links, plain, read_template, strip_noise, title_of, years)
+from wikitext import (categories, date, find_templates, height_cm, integer, key, links, plain, read_template, spans, strip_noise, title_of, years)
 
 
 def test_template_with_nested_templates_and_links():
@@ -146,3 +147,28 @@ def test_sortable_squad_rows():
     page = {"id": 1, "t": "2022 Oakland Roots SC season", "ns": 0, "rev": 1, "ts": "", "x": "==Squad==\n{{Fs player sort|no=4|nat=USA|pos=DF|first=Max|last=Ornstil}}\n{{Fs player sort|no=5|nat=USA|pos=DF|first=Tom|last=Lee|dab=soccer}}\n{{fb ss player 3|p=[[Iker Casillas|Casillas]]|n=1|pos=GK}}\n"}
     rows = [r for s in squads.read_squads(page) for r in s["rows"]]
     assert [(r["no"], r["title"], r["name"]) for r in rows] == [(4, "Max Ornstil", "Max Ornstil"), (5, "Tom Lee (soccer)", "Tom Lee"), (1, "Iker Casillas", "Casillas")]
+
+
+def test_club_and_ground_without_a_box():
+    club = {"id": 1, "t": "Toronto Italia", "ns": 0, "rev": 1, "ts": "", "x": "'''Toronto Italia''' was a club.\n[[Category:Association football clubs established in 1947]]\n[[Category:Soccer clubs in Toronto]]"}
+    r = pages.read_club(club)
+    assert (r["name"], r["founded"], r["founded_precision"], r["stub_box"]) == ("Toronto Italia", "1947-01-01", "year", True)
+    ground = {"id": 2, "t": "Kras Stadion", "ns": 0, "rev": 1, "ts": "", "x": "The '''Kras Stadion''' is a ground in [[Volendam]] with a capacity of 6,984 people. {{Coord|52|29|30|N|5|3|56|E}}\n[[Category:Football venues in the Netherlands]]\n[[Category:Sports venues completed in 1975]]"}
+    r = pages.read_venue(ground)
+    assert (r["name"], r["capacity"], r["opened"]) == ("Kras Stadion", 6984, "1975-01-01") and r["coords"]
+    assert pages.read_club({**club, "t": "List of football clubs in the Netherlands"}) is None
+    assert pages.read_venue({**club}) is None
+
+
+def test_separate_stays():
+    assert spans("2001–2003, 2005") == [(2001, 2003, False), (2005, 2005, False)]
+    assert spans("1999–01") == [(1999, 2001, False)] and spans("2012-05") == [(2012, 2012, False)] and spans("") == []
+    box = {"id": 1, "t": "Template:São Paulo FC managers", "ns": 10, "rev": 1, "ts": "", "x": "{{Football manager history\n|list1=\n* [[Muricy Ramalho|Muricy]] (1996<sup>c</sup>, 1996–97, 2006–09)\n* [[Telê Santana|Telê]] (1990–96)\n}}"}
+    rows = [(r["name"], r["start"], r["end"], r["caretaker"]) for r in lists.read_navbox(box)["rows"]]
+    assert rows == [("Muricy", 1996, 1996, True), ("Muricy", 1996, 1997, False), ("Muricy", 2006, 2009, False), ("Telê", 1990, 1996, False)]
+
+
+def test_words_after_the_club_say_what_he_coached():
+    d = {"managerclubs1": "[[FC Dynamo Kyiv|Dynamo Kyiv]] U19", "manageryears1": "2017–2025", "managerclubs2": "[[Club Atlético River Plate|River Plate]] Youth Team", "manageryears2": "2004–",
+         "managerclubs3": "[[Chelsea F.C.|Chelsea]]", "manageryears3": "1996, 2006–2009", "managerclubs4": "[[Aston Villa F.C.|Aston Villa]] (assistant)", "manageryears4": "2001"}
+    assert [(s["name"], s["start"], s["role"]) for s in pages._manager_spells(d)] == [("Dynamo Kyiv", 2017, "youth"), ("River Plate", 2004, "youth"), ("Chelsea", 1996, "manager"), ("Chelsea", 2006, "manager"), ("Aston Villa", 2001, "assistant")]

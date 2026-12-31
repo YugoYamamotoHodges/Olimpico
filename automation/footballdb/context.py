@@ -7,7 +7,7 @@ from collections import Counter, defaultdict
 
 from names import fold, norm
 from pages import base_title
-from teams import (OTHER_CODE, SENIOR, UK, WOMEN, Countries, Wiki, as_year, build_countries, country_from_cats, country_of, iso_date, team_kind, uk_nation)
+from teams import (A_TEAM, OTHER_CODE, SENIOR, UK, WOMEN, Countries, Wiki, as_year, build_countries, country_from_cats, country_of, iso_date, team_kind, uk_nation)
 from titles import NO_WIKIDATA, ONLY_A_NAME, Majority, Titles, name_id, read_facts, sports_words
 
 SEASON_NOW = 2026
@@ -39,8 +39,9 @@ class Context:
         self.today = datetime.date.today().isoformat()
         self.current_manager, self.head_coach_of = {}, defaultdict(list)
         self.manager_cover = {}                        # team id -> everyone on the club's own list of managers, and the years it covers
-        self.same = {}
-        self._cache = {}
+        self.same = {}                                 # a second Wikidata entry -> the team it repeats
+        self.by_title = {}                             # pages that aren't a football club's own (a whole sports club, a town) -> the team players' pages mean by them
+        self._cache, self._life = {}, {}
 
     # ---------------------------------------------------------------- reading
     def read(self, facts_dir):
@@ -52,6 +53,7 @@ class Context:
                 if r["title"] not in t.page or r["k"] in ("club", "national"):
                     t.add(r["title"], r["page_id"], r["k"])
         self.people = []                               # compact view of every person, for the votes below
+        self.first_years = []                          # when each of those spells began, in the same order
         self.divisions = Counter()                     # (league page, the words used for it, club page) in the season tables
         it = sys.intern
         for p in read_facts(facts_dir, ".people.zst"):
@@ -61,6 +63,7 @@ class Context:
                     self.divisions[(it(r["division_page"]), it(r["division"] or ""), it(r["team"] or ""))] += 1
             self.people.append((p["title"], [(it(s["team"]) if s["team"] else None, it(s["name"])) for s in p["senior"] + p["national"]], [it(c) for c in p["cats"] if c.endswith(("players", "footballers", "managers", "coaches"))],
                                 [(it(s["team"]) if s["team"] else None, it(s["name"])) for s in p["managed"] if s["role"] in ("manager", "caretaker", "player-manager")], [(it(s["team"]) if s["team"] else None) for s in p["youth"] + p["college"]]))
+            self.first_years.append([(s["start"], s["apps"]) for s in p["senior"] + p["national"]])
         self.log(f"read {len(self.people):,} people and " + ", ".join(f"{len(v):,} {k}" for k, v in self.facts.items()))
 
     def link(self, pages_dir, extra_wanted=()):
@@ -139,7 +142,10 @@ class Context:
                 continue
             title = wd.one(tid, "enwiki")
             classes = [wd.label(c) or "" for c in wd.items(tid, "P31")]
-            k = team_kind(title or label, label, "national" if re.search(r"(?i)national .*team", label) else "club", [], classes + [wd.one(tid, "description") or ""])
+            what = " ".join(classes) + (wd.one(tid, "description") or "")
+            if what and not A_TEAM.search(what):       # a player's club that turns out to be a person, a river or a lighthouse
+                continue
+            k = team_kind(title or label, label, "national" if re.search(r"(?i)national .*team", label) else "club", [], classes, wd.one(tid, "description") or "")
             cid = country_of([], wd.one(tid, "description"), tid, self.countries, wd)
             if k == "national":
                 k = "representative"
@@ -150,6 +156,8 @@ class Context:
                     continue
             self.teams[tid] = {"id": tid, "title": title if title and ti.final(title) == title else None, "kind": k, "country": cid, "page": None, "box": "wikidata", "label": label, "match_names": self.match_names(None, label, wd, tid)}
             added += 1
+            if self.teams[tid]["title"]:
+                self.by_title[title] = tid
         self.find_parents()
         self.nation_sides = {}                         # (country, "21" / "olympic" / "b" …) -> that national side
         for t in sorted(self.teams.values(), key=lambda t: (t["page"] is None, -int(wd.one(t["id"], "sitelinks") or 0), t["id"])):
@@ -171,6 +179,9 @@ class Context:
                     if nm:
                         by_name.setdefault((" ".join(sports_words(nm)), t["country"]), t["id"])
         self.sides = defaultdict(list)                 # club -> its second teams, best known first
+        for t in ranked:                               # "FC Spartak-2 Moscow": only the club above it tells what the 2 means
+            if t["kind"] == "club" and re.search(r"[\s-](?:2|II|III|B)\b", (base_title(t["title"]) if t["title"] else "") + " " + (t.get("label") or "")) and any(x != t["id"] and x in self.teams and self.teams[x]["kind"] == "club" for x in wd.items(t["id"], "P749") + wd.items(t["id"], "P361")):
+                t["kind"] = "reserve"
         for t in ranked:
             if t["kind"] not in ("reserve", "youth"):
                 continue
@@ -209,6 +220,10 @@ class Context:
                     return self.side_of(tid, words)
         return tid
 
+    def name_of(self, tid):
+        t = self.teams[tid]
+        return base_title(t["title"]) if t["title"] else t.get("label")
+
     def match_names(self, title, name, wd, tid):
         out = {fold(name)}
         if title:
@@ -224,6 +239,8 @@ class Context:
         if title in self._cache:
             return self._cache[title]
         tid = self.titles.id_of(title)
+        if tid not in self.teams and tid not in self.same:
+            tid = self.by_title.get(self.titles.final(title))
         tid = self.same.get(tid, tid)
         if tid not in self.teams:
             tid = None
@@ -283,20 +300,34 @@ class Context:
             near |= BRITISH
         return near, known
 
-    def usual(self, key, near, known, strange=False):
-        """What a bare name nearly always means on other players' pages, when that team fits this person's surroundings."""
+    def lifetime(self, tid):
+        """(first year, last year) of a team, as far as anybody says."""
+        if tid not in self._life:
+            t, wd = self.teams[tid], self.wd
+            p = t["page"] or {}
+            self._life[tid] = tuple(int(d[:4]) if d else None for d in (p.get("founded") or iso_date(wd.one(tid, "P571"))[0], p.get("dissolved") or iso_date(wd.one(tid, "P576"))[0]))
+        return self._life[tid]
+
+    def usual(self, key, near, known, strange=False, year=None):
+        """What a bare name nearly always means on other players' pages, when that team fits this person's surroundings.
+        Dover F.C. closed in 1983, the year Dover Athletic began: the year a spell started tells such names apart."""
         if key not in self.labels.seen:
             return None
-        fits = lambda t: t in known or not strange and self.teams[t]["country"] in near
-        best = self.labels.best(key, 0.85, 3)
-        if best and fits(best):
+        def alive(t):
+            first, last = self.lifetime(t)
+            return not year or (first or 0) <= year and (last or 9999) > year
+        here = [(n, t) for t, n in self.labels.seen[key].items() if t in self.teams and (t in known or not strange and self.teams[t]["country"] in near)]
+        if not here:
+            return None
+        best, live = self.labels.best(key, 0.85, 3), [(n, t) for n, t in here if alive(t)]
+        if best not in (t for _, t in here):
+            best = None
+        if best and (alive(best) or not live):
             return best
-        here = [(n, t) for t, n in self.labels.seen[key].items() if fits(t)]
-        if here and max(here)[0] >= max(2, 0.85 * sum(n for n, _ in here)):
-            return max(here)[1]
-        return None
+        n, top = max(live or here)
+        return top if n >= max(2, 0.85 * sum(n for n, _ in live or here)) else best
 
-    def resolve(self, title, name, local, around, note=None):
+    def resolve(self, title, name, local, around, note=None, year=None):
         """The team that a line in a career table means. Returns (team id, how we know), or (None, …) for women's football, futsal and the like."""
         tid = self.link_id(title, name, note)
         if tid:
@@ -316,19 +347,67 @@ class Context:
         own = fold(re.sub(r"\s*\([^()]*\)\s*$", "", title)) if title else k
         strange = bool(title and re.search(r"\([^()]*\)\s*$", title))        # [[Everton (Chile)]] without a page: not the club everybody knows
         for key in dict.fromkeys((k, own)):
-            if t := self.usual(key, near, known, strange):
+            if t := self.usual(key, near, known, strange, year):
                 return t, "usual meaning"
         if SIDE.search(words):                         # "Shakhtar-2 Donetsk", "Everton reserves": the second team of a club we know
             club = fold(re.sub(r"\s+", " ", SIDE.sub(" ", words)).strip(" -()"))
-            t = local.get(club) or self.usual(club, near, known)
+            t = local.get(club) or self.usual(club, near, known, year=year)
             if t and self.teams[t]["kind"] == "club" and self.teams[t]["box"] != "name":
                 return self.side_of(t, words), "second team"
         return self.small_team(words, title), "name only"
 
     # ---------------------------------------------------------------- learning from the crowd
+    def align(self):
+        """[[Fimleikafélag Hafnarfjarðar|FH]] leads to a sports club, not to its football team. For players with such a link, the one team in Wikidata's list
+        that began in the same year and isn't linked elsewhere on the page is the team meant; when players agree, the page stands for that team."""
+        spells = defaultdict(list)
+        for i, t, y in self.player_spells():
+            t = self.same.get(t, t)
+            if t in self.teams and y:
+                spells[i].append((t, y))
+        votes, words, bare = defaultdict(Counter), defaultdict(Counter), Counter()
+        for (title, sen, *_), when in zip(self.people, self.first_years):
+            ids = [self.link_id(t, nm) for t, nm in sen]
+            mine = spells.get(self.titles.id_of(title), ()) if not all(ids) or any(t and self.titles.id_of(t) is None for t, _ in sen) else ()
+            for (t, nm), tid, (y, _) in zip(sen, ids, when):
+                if t and (tid is None or self.titles.id_of(t) is None):
+                    page = self.titles.final(t)
+                    words[page][fold(nm)] += 1
+                    free = {x for x, z in mine if z == y and (x not in ids or x == tid)}
+                    if y and len(free) == 1:
+                        votes[page][next(iter(free))] += 1
+                elif tid is None and y and mine:
+                    free = {x for x, z in mine if z == y and x not in ids}
+                    if len(free) == 1 and self.alike(nm, x := next(iter(free))):
+                        self.labels.add(fold(nm), [x])
+                        bare[fold(nm)] += 1
+        won = Counter()
+        for page, c in votes.items():
+            (x, n), total = c.most_common(1)[0], sum(c.values())
+            old = self.by_title.get(page)
+            if n >= 0.75 * total and (n >= 3 or self.alike(page, x) or any(self.alike(w, x) for w in words[page])) and x != old:
+                self.by_title[page] = x
+                won["pages"] += 1
+                if old and old in self.teams and self.teams[old]["page"] is None and self.teams[x]["kind"] == self.teams[old]["kind"] == "club":      # the sports club's own entry says nothing more
+                    self.same[old] = x
+                    self.teams.pop(old)
+                    won["sports clubs"] += 1
+        for t in self.teams.values():
+            if t.get("parent") in self.same:
+                t["parent"] = self.same[t["parent"]]
+        self._cache.clear()
+        self.first_years = None
+        self.log(f"links understood from what Wikidata lists for the same players: {won['pages']:,} pages, {won['sports clubs']:,} of them whole sports clubs, {sum(bare.values()):,} names without a link")
+
+    def alike(self, name, tid):
+        """Do a written name and a team share a word that identifies it?"""
+        mine = set(sports_words(name))
+        return bool(mine) and any(mine & set(sports_words(nm)) for nm in self.teams[tid]["match_names"])
+
     def learn(self):
         """What a bare club name and a category nearly always mean, from everyone's linked careers."""
         cats, mcats, shown = Majority(), Majority(), defaultdict(Counter)
+        self.align()
         for title, sen, cs, man, you in self.people:
             ids = []
             for t, nm in sen:

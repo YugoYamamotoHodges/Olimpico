@@ -8,7 +8,7 @@ _S = r"[ _]+"
 PERSON_BOX = (r"infobox" + _S + r"(?:football|soccer)" + _S + r"(?:biography(?:" + _S + r"2)?|player|manager)\b|infobox" + _S + r"footballer\b"
               r"|football" + _S + r"(?:biography\b|(?:player|manager)" + _S + r"infobox)|infobox" + _S + r"fu(?:ß|ss)ballspieler")
 CLUB_BOX = (r"infobox" + _S + r"(?:association" + _S + r")?(?:football|soccer)" + _S + r"club(?:[ _]*\d)?\s*(?=[|\n<}])"
-            r"|infobox" + _S + r"football" + _S + r"team\s*(?=[|\n<}])|football" + _S + r"club" + _S + r"infobox")
+            r"|infobox" + _S + r"football" + _S + r"team\s*(?=[|\n<}])|football" + _S + r"club" + _S + r"infobox|infobox" + _S + r"college" + _S + r"soccer" + _S + r"team\s*(?=[|\n<}])")
 NATIONAL_BOX = (r"infobox" + _S + r"(?:women's" + _S + r")?national" + _S + r"(?:under-\d\d" + _S + r")?(?:football|soccer)" + _S + r"team\s*(?=[|\n<}])"
                 r"|infobox" + _S + r"official" + _S + r"football" + _S + r"team|(?:european" + _S + r"national" + _S + r"under-\d\d|national)" + _S + r"football" + _S + r"team\s*(?=[|\n<}])")
 VENUE_BOX = r"infobox" + _S + r"(?:stadium|venue|(?:football|soccer)" + _S + r"stadium|sports?" + _S + r"(?:cent(?:re|er)|complex))\s*(?=[|\n<}])"

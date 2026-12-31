@@ -51,6 +51,7 @@ CREATE TABLE stadiums (
   closed              DATE,
   closed_precision    TEXT CHECK (closed_precision IN ('day','month','year')),
   is_open             BOOLEAN NOT NULL DEFAULT TRUE,
+  is_training_ground  BOOLEAN NOT NULL DEFAULT FALSE,   -- not a match venue: leave these out of stadium questions
   surface             TEXT,
   owner               TEXT,
   architect           TEXT,

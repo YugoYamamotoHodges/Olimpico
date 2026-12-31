@@ -150,6 +150,7 @@ class Builder:
         wd = Wiki(self.wcon)
         wd.team_ids = [i for (i,) in self.wcon.execute("SELECT id FROM done WHERE kind = 'team'")]
         log(f"Wikidata: {len(wd.team_ids):,} teams loaded")
+        ctx.player_spells = lambda: self.wcon.execute("""SELECT id, target, CAST(substr(start, 1, 4) AS INTEGER) FROM dated WHERE prop = 'P54' AND target IS NOT NULL AND rank <> 'deprecated'""")
         ctx.build_teams(wd)
         ctx.learn()
         ctx.collect_lists()
@@ -170,7 +171,18 @@ class Builder:
         self.link_tm_managers()
 
     def link_tm_players(self):
-        """Transfermarkt number -> our player id. Wikidata's own link comes first, then the register; the birth date has to agree."""
+        """Transfermarkt number -> our player id. Wikidata's own link comes first, then the register; the birth date (or at least the name) has to agree.
+        A player nobody linked is recognised by his full name and exact birth date together."""
+        ctx = self.ctx
+        self.names, self.born_on, page = defaultdict(set), defaultdict(set), set()          # id -> spellings; birth day -> ids; people with a Wikipedia page
+        for i, v in self.wcon.execute("SELECT f.id, f.value FROM facts f JOIN done d ON d.id = f.id AND d.kind = 'person' WHERE f.prop IN ('label', 'alias', 'label_mul')"):
+            self.names[i].add(fold(v))
+        for i, v in self.wcon.execute("SELECT id, value FROM facts WHERE prop = 'P569' AND value LIKE '%|11'"):
+            self.born_on[v[:10]].add(i)
+        for title, *_ in ctx.people:
+            i = ctx.titles.id_of(title)
+            page.add(i)
+            self.names[i].add(fold(base_title(title)))
         claims = defaultdict(dict)
         for i, v in self.wcon.execute("SELECT id, value FROM facts WHERE prop = 'P2446'"):
             if v.isdigit():
@@ -188,7 +200,7 @@ class Builder:
                 b = births.get(q)
                 same = bool(tp and tp["dob"] and b and any(x == tp["dob"] or x[:4] == tp["dob"][:4] for x in b))
                 exact_day = bool(tp and tp["dob"] and b and tp["dob"] in b)
-                unknown = not tp or not tp["dob"] or not b
+                unknown = not tp or not tp["dob"] or not b or fold(tp["name"]) in self.names.get(q, ())
                 if same or unknown:
                     good.append((not exact_day, not same, cand[q] != "wikidata", q))
                 else:
@@ -197,7 +209,32 @@ class Builder:
                 q = min(good)[3]
                 if q not in self.tm_of or tp:
                     self.tm_of[q], self.of_tm[t] = t, q
-        log(f"Transfermarkt players linked to a Wikidata number: {sum(1 for t in self.of_tm if t in self.tm_players):,} of {len(self.tm_players):,}; refused because the birth years differ: {refused:,}")
+        by_name = 0
+        self.double = {}                               # a second Wikidata entry for somebody who has a page -> the entry with the page
+        for ids in self.born_on.values():
+            mains = [i for i in ids if i in page]
+            for i in ids:
+                if i not in page:
+                    same = [m for m in mains if self.names[i] & self.names[m]]
+                    if len(same) == 1:
+                        self.double[i] = same[0]
+        for t, tp in self.tm_players.items():
+            q = self.of_tm.get(t)
+            if q in self.double and self.double[q] not in self.tm_of:
+                q2 = self.double[q]
+            elif q is None and tp["dob"] and tp["name"]:
+                me, pool = fold(tp["name"]), [i for i in self.born_on.get(tp["dob"], ()) if i not in self.tm_of and i not in self.double]
+                same = [i for i in pool if me in self.names[i]]
+                if not same and len(me.split()) >= 2:      # "Marcos Acuña" and "Marcos Javier Acuña"
+                    same = [i for i in pool if any(len(x.split()) >= 2 and (set(x.split()) <= set(me.split()) or set(me.split()) <= set(x.split())) for x in self.names[i])]
+                q2 = same[0] if len(same) == 1 else None
+            else:
+                continue
+            if q2:
+                self.tm_of.pop(q, None)
+                self.tm_of[q2], self.of_tm[t] = t, q2
+                by_name += 1
+        log(f"Transfermarkt players linked to a Wikidata number: {sum(1 for t in self.of_tm if t in self.tm_players):,} of {len(self.tm_players):,}, {by_name:,} of them by name and birth date; refused because the birth years differ: {refused:,}; second Wikidata entries for one person: {len(self.double):,}")
         caps = {}
         for t, tp in self.tm_players.items():
             q, team = self.of_tm.get(t), to_int(tp["current_national_team_id"])
@@ -269,7 +306,9 @@ class Builder:
         jobs = [("pages", path) for path in sorted(glob.glob(os.path.join(self.a.facts, "*.people.zst")))]
         rest = [t for t in self.tm_players if self.of_tm.get(t) not in have]           # players with no English Wikipedia page
         linked = {self.of_tm[t] for t in rest if t in self.of_tm}
-        others = [i for (i,) in self.wcon.execute("SELECT id FROM done WHERE kind = 'person'") if i not in have and i not in linked]
+        linked -= self.double.keys()
+        others = [i for (i,) in self.wcon.execute("SELECT id FROM done WHERE kind = 'person'") if i not in have and i not in linked and i not in self.double]
+        self.names = self.born_on = None
         jobs += [("wikidata", x) for x in chunks(sorted(linked) + sorted(others), 6000)]
         jobs += [("transfermarkt", x) for x in chunks(sorted(t for t in rest if t not in self.of_tm), 6000)]
         BUILDER = self
@@ -323,11 +362,12 @@ class Builder:
         nations += [c for c in (int(x[1:]) for x in (wd["f"].get("P27", []) if wd else []) if x[1:].isdigit()) if c in ctx.countries.row]
         around = ctx.surroundings(p, wd, tm, nations)
         ev, order, youth = career(p, pid, wd, tm, ctx, issues, around)
-        rows = judge(pid, p, ev, ctx, issues, tm)
+        born = next((int(d[:4]) for d in ((p or {}).get("dob"), wd_date(wd, "P569")[0], tp["dob"] if tp else None) if d), None)
+        rows = judge(pid, p, ev, ctx, issues, tm, born)
         heads, staff = managing(p, pid, p["title"] if p else None, wd, ctx, issues, around)
         cats = " | ".join(p["cats"]) if p else ""
         is_player = bool(rows or order or tp) or bool(p and (youth and _FOOTBALLER.search(cats) or _FOOTBALLER.search(cats) and not heads))
-        if p and p.get("no_box") and not rows and not re.search(r"(?i)foot|soccer", p["lead"] + cats):
+        if p and p.get("no_box") and not rows and not order and not tp:      # a writer or a singer who once kept goal: no club is known
             is_player = False
         if not is_player and not heads:
             n["neither player nor manager"] += 1
@@ -346,6 +386,11 @@ class Builder:
         dod = (p.get("dod") if p else None) or wd_date(wd, "P570")[0]
         if dob and dod and dod < dob:
             dod = None
+        last_seen = max([s["start"] for s in order if s["start"]] + [int(s["from"][:4]) for s in heads if s["from"]], default=0)
+        if dod and last_seen > int(dod[:4]):           # dead before a spell began: Wikidata's date belongs to somebody else; a page's own date stays and is only reported
+            own = p.get("dod") if p else None
+            issues.add("players", pid, None, "date_of_death", own, f"spell from {last_seen}" if own else dod, "W" if own else None, "W" if own else "D", 2)
+            dod = own
         if dob and not 1850 <= int(dob[:4]) <= NOW - 13:
             dob = prec = None
         birth_place = (p.get("birth_place") if p else None) or (re.sub(r"\s+", " ", tp["city_of_birth"]).strip() if tp and tp["city_of_birth"] else None)
@@ -384,6 +429,60 @@ class Builder:
         if heads:
             self.manager(pid, wd, base, heads, staff, is_player)
             n["managers"] += 1
+
+    def settle_managers(self):
+        """One man in charge at a time. A "manager" only his own page mentions, at a club whose other records show somebody else in charge all that time, had another coaching job."""
+        out, issues, day = self.out, self.issues, lambda y, md: f"{y}-{md}"
+        num = lambda d: datetime.date.fromisoformat(d).toordinal()
+        def span(r, sure):
+            """First and last day; a bare year counts from summer to summer. None when a single year is all we know and we need to be sure."""
+            a, ap, b, bp = r[3], r[4], r[5], r[6]
+            b, bp = (self.ctx.today, "day") if r[7] or not b and r[8] != "caretaker" and a and int(a[:4]) >= NOW - 1 else (b, bp)
+            if not a or not b:
+                return None
+            if "year" in (ap, bp) and a[:4] == b[:4]:
+                return None if sure else (num(day(a[:4], "01-01")), num(day(b[:4], "12-31")))
+            return num(day(a[:4], "07-01") if ap == "year" else a), num(day(b[:4], "06-30") if bp == "year" else b)
+        sure, moved = defaultdict(list), defaultdict(set)
+        for r in out["manager_spells"]:
+            if r[15] and r[8] != "caretaker" and (x := span(r, True)):
+                sure[r[2]].append((*x, r[0]))
+        for r in out["manager_spells"]:
+            if r[15] or r[8] == "caretaker" or r[9] is not None or "L" in r[13] or not (x := span(r, False)):
+                continue
+            a, b = x
+            covered, upto = 0, a
+            for s, e, who in sorted(sure.get(r[2], ())):
+                if who != r[0] and e > upto and s < b:
+                    covered += min(e, b) - max(s, upto)
+                    upto = min(e, b)
+            if b > a and covered >= 0.9 * (b - a):
+                moved[r[0]].add(r[1])
+                issues.add("manager_spells", r[0], r[2], "role", "coach", r[8], "others were in charge", r[13], 2)
+        if not moved:
+            return
+        keep, staff = defaultdict(list), defaultdict(list)
+        for r in out["staff_spells"]:
+            staff[r[0]].append(r)
+        for r in out["manager_spells"]:
+            if r[1] in moved.get(r[0], ()):
+                staff[r[0]].append((r[0], 0, r[2], self.ctx.name_of(r[2]) or "?", "coach", int(r[3][:4]) if r[3] else None, int(r[5][:4]) if r[5] else None, r[7]))
+            else:
+                keep[r[0]].append(r)
+        gone = {m for m in moved if not keep.get(m)}
+        out["manager_spells"] = [(r[0], i, *r[2:]) for rows in keep.values() for i, r in enumerate(rows, 1)]
+        out["staff_spells"] = [(r[0], i, *r[2:]) for m, rows in staff.items() if m not in gone for i, r in enumerate(sorted(rows, key=lambda r: (r[5] or 9999, r[6] or 9999)), 1)]
+        out["managers"] = [m for m in out["managers"] if m["manager_id"] not in gone]
+        for m in out["managers"]:
+            if m["manager_id"] in moved:
+                self.manager_career(m, keep[m["manager_id"]])
+        log(f"managers: {sum(map(len, moved.values())):,} spells were other coaching jobs (somebody else was in charge); {len(gone):,} people never managed")
+
+    def manager_career(self, m, rows):
+        """First and last year, and the club he manages now, from his rows in manager_spells."""
+        years, ends, cur = [int(r[3][:4]) for r in rows if r[3]], [int(r[5][:4]) for r in rows if r[5]], [r for r in rows if r[7]]
+        senior = [r for r in cur if self.ctx.teams[r[2]]["kind"] in ("club", "national")] or cur
+        m.update(career_start=min(years, default=None), career_end=None if cur else max(ends, default=None), is_active=int(bool(cur)), current_team_id=senior[-1][2] if senior else None)
 
     def nation_from_cats(self, cats):
         out = []
@@ -628,16 +727,11 @@ class Builder:
     # ---------------------------------------------------------------- a manager's rows
     def manager(self, pid, wd, base, heads, staff, is_player):
         out, ctx = self.out, self.ctx
-        years = [int(s["from"][:4]) for s in heads if s["from"]]
-        ends = [int(s["to"][:4]) for s in heads if s["to"]]
-        cur = [s for s in heads if s["current"]] if not base["date_of_death"] else []
-        senior = [s for s in cur if ctx.teams[s["team"]]["kind"] in ("club", "national")] or cur
         tmid = one(wd, "P2447")
-        out["managers"].append({"manager_id": pid, "player_id": pid if is_player else None, **base, "career_start": min(years) if years else None, "career_end": None if cur else max(ends) if ends else None, "is_active": int(bool(cur)),
-                                "current_team_id": senior[-1]["team"] if senior else None, "transfermarkt_id": int(tmid) if tmid and tmid.isdigit() else None})
-        for i, s in enumerate(heads, 1):
-            w = s["wdl"] or (None,) * 4
-            out["manager_spells"].append((pid, i, s["team"], s["from"], s["from_p"] if s["from"] else None, s["to"], s["to_p"] if s["to"] else None, int(s["current"] and not base["date_of_death"]), s["role"], *w, "".join(x for x in "WSLDT" if x in s["src"]), len(s["src"]), int(s["confirmed"])))
+        rows = [(pid, i, s["team"], s["from"], s["from_p"] if s["from"] else None, s["to"], s["to_p"] if s["to"] else None, int(s["current"] and not base["date_of_death"]), s["role"], *(s["wdl"] or (None,) * 4), "".join(x for x in "WSLDT" if x in s["src"]), len(s["src"]), int(s["confirmed"])) for i, s in enumerate(heads, 1)]
+        out["manager_spells"] += rows
+        out["managers"].append({"manager_id": pid, "player_id": pid if is_player else None, **base, "transfermarkt_id": int(tmid) if tmid and tmid.isdigit() else None})
+        self.manager_career(out["managers"][-1], rows)
         for i, s in enumerate(staff, 1):
             out["staff_spells"].append((pid, i, s["team"], (s["name"] or "?")[:120], s["role"][:60], s["start"], s["end"] if not s["start"] or not s["end"] or s["end"] >= s["start"] else None, int(bool(s["open"]))))
 
@@ -718,7 +812,8 @@ class Places:
         venues = {}
         for r in ctx.facts["venue"]:
             venues.setdefault(ti.id_of(r["title"]), r)
-        link = defaultdict(lambda: {"src": set(), "from": None, "to": None, "now": False, "years": set()})
+        training = {sid for sid, r in venues.items() if any(re.search(r"(?i)training (?:grounds|facilities|centres|centers)|football academies", c) for c in r["cats"])}
+        link = defaultdict(lambda: {"src": set(), "from": None, "to": None, "now": False, "open": None, "years": set()})
         ground = lambda title: (g if (g := ti.id_of(title)) in venues else None) if title else None
         ok_team = lambda t: t in ctx.teams and ctx.teams[t]["kind"] in ("club", "national", "reserve", "representative")
         for tid, t in ctx.teams.items():
@@ -741,6 +836,8 @@ class Places:
                         k["from"] = x["start"]
                     if x["end"] and not x["open"]:
                         k["to"] = max(k["to"] or 0, x["end"])
+                    if x["open"]:
+                        k["open"] = x["start"] or 0
         for (tid, y), (season, r) in ctx.team_seasons.items():
             if ok_team(tid) and r["stadiums"]:
                 sid = ground(r["stadiums"][0][0])
@@ -771,6 +868,13 @@ class Places:
                 if sid:
                     link[(tid, sid)]["src"].add("T")
                     link[(tid, sid)]["years"].add(int(s))
+        settled, tenancies = {tid for (tid, _), k in link.items() if k["now"]}, defaultdict(list)
+        for (tid, sid), k in link.items():             # the club's page names no ground we know: the ground that says "since 2023" is the one
+            if tid not in settled and k["open"] is not None and sid not in training and not (ctx.teams[tid]["page"] or {}).get("dissolved"):
+                tenancies[tid].append((k["open"], sid))
+        for tid, found in tenancies.items():
+            link[(tid, max(found)[1])]["now"] = True
+        in_use = {sid for (_, sid), k in link.items() if k["now"] or k["open"] is not None}
         used = {sid for _, sid in link}
         football = re.compile(r"(?i)(?<!american )(?<!college )football (?:venues|stadiums|grounds)|soccer venues|FIFA World Cup|UEFA Euro|Premier League|La Liga|Serie A venues|Bundesliga|Ligue 1|olympic football venues|association football")
         for sid, r in venues.items():
@@ -792,8 +896,9 @@ class Places:
                 coord = (round(float(m.group(2)), 5), round(float(m.group(1)), 5))
             op, opp = (r["opened"], r["opened_precision"]) if r["opened"] else iso_date(wd.one(sid, "P1619") or wd.one(sid, "P571"))
             cl, clp = (r["closed"], r["closed_precision"]) if r["closed"] else iso_date(wd.one(sid, "P3999") or wd.one(sid, "P576"))
-            if op and cl and cl < op:
+            if cl and (op and cl < op or sid in in_use or cl > (self.b.a.dump_date or "9999")):       # closed for a rebuild years ago, or a closure still to come
                 cl = clp = None
+            shut = bool(cl) or sid not in in_use and (bool(r["demolished"]) or any(re.search(r"(?i)^(?:defunct|demolished|former) (?:association )?(?:football|soccer|sports) (?:venues|stadiums|grounds)", c) for c in r["cats"]))
             city = (r["location_links"] or [None])[0]
             loc = r["location"] or ""
             parts = [x.strip() for x in re.split(r"[,\n]", loc) if x.strip()]
@@ -801,9 +906,11 @@ class Places:
                 city = base_title(city).split(",")[0]
             elif len(parts) >= 2:
                 city = parts[-2]
+            else:
+                city = next((wd.label(c) for prop in ("P131", "P276") for c in wd.items(sid, prop) if wd.label(c)), None)
             self.out["stadiums"].append({"stadium_id": sid, "name": base_title(r["title"]), "full_name": r["full_name"] if r["full_name"] and fold(r["full_name"]) != fold(base_title(r["title"])) else None, "search_name": norm(base_title(r["title"])), "city": city[:80] if city else None, "country_id": cid,
                                          "latitude": coord[0] if coord else None, "longitude": coord[1] if coord else None, "capacity": cap if cap is None or cap <= 300000 else None, "opened": op, "opened_precision": opp if op else None, "closed": cl, "closed_precision": clp if cl else None,
-                                         "is_open": int(not cl and not r["demolished"]), "surface": r["surface"], "owner": r["owner"], "architect": r["architect"], "record_attendance": r["record_attendance"] if r["record_attendance"] and r["record_attendance"] > 500 else None, "record_details": r["record_attendance_text"],
+                                         "is_open": int(not shut), "is_training_ground": int(sid in training), "surface": r["surface"], "owner": r["owner"], "architect": r["architect"], "record_attendance": r["record_attendance"] if r["record_attendance"] and r["record_attendance"] > 500 else None, "record_details": r["record_attendance_text"],
                                          "wikidata_id": f"Q{sid}" if sid < NO_WIKIDATA else None, "wikipedia_title": r["title"], "languages": to_int(wd.one(sid, "sitelinks")) or 1, "sources": "W" + ("D" if sid in wd.f else "")})
             names = {}
             for nm, a, z in r["former"]:
@@ -1116,6 +1223,7 @@ def main():
     b.learn_divisions()
     log(f"competitions: {len(b.out['competitions']):,}")
     b.people()
+    b.settle_managers()
     places.stadiums()
     places.team_seasons()
     needed = {r["team_id"] for r in b.out["player_teams"]} | {r[2] for r in b.out["player_spells"]} | {r[2] for r in b.out["manager_spells"]} | {r[2] for r in b.out["staff_spells"]} | {r[2] for r in b.out["player_youth_spells"]} | {r[1] for r in b.out["player_shirt_numbers"]} | {r[1] for r in b.out["tournament_squads"]} | {r[5] for r in b.out["tournament_squads"]}

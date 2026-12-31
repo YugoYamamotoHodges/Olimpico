@@ -23,7 +23,7 @@ SIMPLE = {
     "person": "P21 P106 P413 P27 P1532 P2048 P2446 P2447 P1559 P1477 P552 P641",
     "team": "P31 P17 P571 P576 P749 P361 P2094 P159 P131 P1448 P1813 P1449 P7223 P462 P641 P1532 P155 P156 P1365 P1366 P3441 P1705 P127 P488",
     "venue": "P31 P17 P131 P571 P1619 P576 P3999 P625 P1083 P1448 P2541 P462 P466 P84 P7217 P361 P276 P127 P186 P5816 P1436",
-    "other": "P31 P17 P131 P3441 P298 P1532 P30 P361 P641 P118 P279 P297 P1366 P1365 P576 P571 P2094 P276",
+    "other": "P31 P17 P131 P3983 P3441 P298 P1532 P30 P361 P641 P118 P279 P297 P1366 P1365 P576 P571 P2094 P276",
 }
 # statements that carry dates or numbers: property -> {qualifier: column}
 DATED = {
@@ -32,6 +32,7 @@ DATED = {
     "team": {"P115": {"P580": "start", "P582": "end"}, "P286": {"P580": "start", "P582": "end", "P39": "how"}, "P118": {"P580": "start", "P582": "end"}},
     "venue": {}, "other": {},
 }
+LATIN = ("es", "pt", "pt-br", "fr", "de", "it", "nl", "sv", "nb", "da", "fi", "pl", "cs", "sk", "hu", "ro", "hr", "sl", "tr", "ca", "eu", "gl", "sq", "et", "lt", "lv", "is", "id", "vi")
 COLS = ("start", "end", "apps", "goals", "number", "how", "how2")
 
 
@@ -95,6 +96,13 @@ def batch(kind, ids):
         facts = [(q(a), "sitelinks" if b.endswith("sitelinks") else q(b), q(c)) for a, b, c in ask(f"SELECT ?s ?p ?v WHERE {{ {IN_ORDER} VALUES ?s {{ {vals} }} VALUES ?p {{ {props} wikibase:sitelinks }} ?s ?p ?v }}")]
         for a, b, v, lang in ask(f'SELECT ?s ?p ?v (LANG(?v) AS ?l) WHERE {{ {IN_ORDER} VALUES ?s {{ {vals} }} VALUES ?p {{ rdfs:label skos:altLabel }} ?s ?p ?v FILTER(LANG(?v) IN ("en", "mul")) }}'):
             facts.append((q(a), "alias" if b.endswith("altLabel") else "label" if lang == "en" else "label_mul", v))
+        bare = set(ids) - {int(a[1:]) for a, b, _ in facts if b in ("label", "label_mul")}
+        if bare and kind == "team":                    # no English name: take the first of these languages that has one
+            best = {}
+            for a, v, lang in ask(f"SELECT ?s ?v (LANG(?v) AS ?l) WHERE {{ {IN_ORDER} VALUES ?s {{ {' '.join(f'wd:Q{i}' for i in bare)} }} ?s rdfs:label ?v FILTER(LANG(?v) IN ({', '.join(chr(34) + x + chr(34) for x in LATIN)})) }}"):
+                if a not in best or LATIN.index(lang) < best[a][0]:
+                    best[a] = LATIN.index(lang), v
+            facts += [(q(a), "label_other", v) for a, (_, v) in best.items()]
         if kind == "person":                          # births and deaths need their precision: '1937' is stored as 1 January 1937
             facts += [(q(a), q(p), f"{d}|{prec}") for a, p, d, prec in ask(f"SELECT ?s ?p ?d ?prec WHERE {{ {IN_ORDER} VALUES ?s {{ {vals} }} VALUES (?p ?v) {{ (p:P569 psv:P569) (p:P570 psv:P570) }} ?s ?p ?st . ?st a wikibase:BestRank ; ?v ?n . ?n wikibase:timeValue ?d ; wikibase:timePrecision ?prec }}")]
         else:

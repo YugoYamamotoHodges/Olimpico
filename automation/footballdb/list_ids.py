@@ -46,8 +46,8 @@ def from_links(store):
            "venue": [i for (i,) in con.execute("SELECT DISTINCT target FROM dated WHERE prop = 'P115' AND target IS NOT NULL")],
            "other": [i for (i,) in con.execute("SELECT DISTINCT target FROM dated WHERE prop = 'P118' AND target IS NOT NULL")]}
     for prop, kind in POINTS_TO.items():
-        # only what teams, grounds and leagues point to: a person's citizenship and birthplace are read from other sources
-        rows = con.execute("SELECT DISTINCT f.value FROM facts f JOIN done d ON d.id = f.id WHERE f.prop = ? AND (d.kind <> 'person' OR ? = 'P413')", (prop, prop))
+        # what teams and grounds point to, and the words for a player's position; his citizenship and birthplace are read from other sources
+        rows = con.execute("SELECT DISTINCT f.value FROM facts f JOIN done d ON d.id = f.id WHERE f.prop = ? AND (d.kind IN ('team', 'venue') OR ? = 'P413')", (prop, prop))
         out[kind] += [int(v[1:]) for (v,) in rows if re.fullmatch(r"Q\d+", v)]
     return out
 

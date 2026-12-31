@@ -89,6 +89,7 @@ def career(p, pid, wd, tm, ctx, issues, around):
             if t:
                 local.setdefault(fold(r["name"]), t)
     for t, *_ in wd["P54"] if wd else []:
+        t = ctx.same.get(t, t)
         if t in ctx.teams:
             for nm in ctx.teams[t]["match_names"]:
                 local.setdefault(nm, t)
@@ -96,7 +97,9 @@ def career(p, pid, wd, tm, ctx, issues, around):
     order, youth = [], []
     if p:
         for s in p["senior"] + [dict(x, national=True) for x in p["national"]]:
-            t, how = ctx.resolve(s["team"], s["name"], local, around, s.get("note"))
+            t, how = ctx.resolve(s["team"], s["name"], local, around, s.get("note"), s["start"])
+            if how == "name only" and (x := same_spell(s, wd, local, ctx)):
+                t, how = local.setdefault(fold(s["name"]), x), "Wikidata's list"
             info = ctx.teams.get(t)
             if not info or info["kind"] is None:      # a women's team or something that isn't a team
                 continue
@@ -119,10 +122,12 @@ def career(p, pid, wd, tm, ctx, issues, around):
                 youth.append({"team": t, "name": s["name"], "start": s["start"], "end": s["end"] if not s["open"] else None, "college": part == "college"})
                 if t:
                     get(t).youth = True
+                    if up := ctx.teams[t].get("parent"):   # linked to the academy's own page: he was a youth player of that club
+                        get(up).youth = True
         for r in p.get("seasons", []):
             if (r["league_apps"] or 0) > 75 or (r["apps"] or 0) > 110 or (r["league_goals"] or 0) > 90:
                 continue                              # a year or a total has slipped into the wrong column
-            t, _ = ctx.resolve(r["team"], r["name"], local, around)
+            t, _ = ctx.resolve(r["team"], r["name"], local, around, year=r["start"])
             if t in ctx.teams and ctx.teams[t]["kind"]:
                 e = get(t)
                 e.src.add("S")
@@ -149,12 +154,16 @@ def career(p, pid, wd, tm, ctx, issues, around):
             get(t).lists.append(row)
     if wd:
         for t, start, end, apps, goals, number, how, rank in wd["P54"]:
+            t = ctx.same.get(t, t)
             info = ctx.teams.get(t)
             if not info or info["kind"] is None or rank == "deprecated":
                 continue
             e = get(t)
             e.src.add("D")
-            e.wd.append({"start": as_year(start), "end": as_year(end), "start_date": exact(start), "end_date": exact(end), "apps": to_int(apps), "goals": to_int(goals), "number": to_int(number), "loan": how == LOAN})
+            a, b, n = as_year(start), as_year(end), to_int(apps)
+            if n and a and n > 70 * ((b or NOW) - a + 1):      # his career total typed in for one club
+                n = goals = None
+            e.wd.append({"start": a, "end": b, "start_date": exact(start), "end_date": exact(end), "apps": n, "goals": to_int(goals), "number": to_int(number), "loan": how == LOAN})
     if tm:
         for r in tm["seasons"]:
             t = ctx.tm_team.get(r["club_id"])
@@ -176,6 +185,17 @@ def career(p, pid, wd, tm, ctx, issues, around):
     return ev, order, youth
 
 
+def same_spell(s, wd, local, ctx):
+    """A club that is only a name on his page: the one team in Wikidata's list for him that began in the same year and shares a word, or has the very same number of matches."""
+    found = set()
+    for t, start, end, apps, *_ in wd["P54"] if wd and s["start"] else []:
+        t = ctx.same.get(t, t)
+        if t in ctx.teams and ctx.teams[t]["kind"] and t not in local.values() and as_year(start) == s["start"]:
+            if ctx.alike(s["name"], t) or s["apps"] and s["apps"] >= 5 and to_int(apps) == s["apps"] and (not s["end"] or as_year(end) in (None, s["end"])):
+                found.add(t)
+    return next(iter(found)) if len(found) == 1 else None
+
+
 def exact(v):
     d, prec = iso_date(v)
     return d if prec == "day" or d and d[5:] == "07-01" else None
@@ -190,7 +210,7 @@ def table_covers(e, first, last):
     return years[0] <= first and years[-1] >= end - 1 and all(b - a <= 2 for a, b in zip(years, years[1:]))
 
 
-def judge(pid, p, ev, ctx, issues, tm=None):
+def judge(pid, p, ev, ctx, issues, tm=None, born=None):
     """Decide which teams stand, and with which numbers. Returns player_teams rows (dicts)."""
     rows = []
     has_box = bool(p and p.get("senior"))
@@ -210,7 +230,8 @@ def judge(pid, p, ev, ctx, issues, tm=None):
         if not ok and e.spells:                       # only a guest, trial or indoor spell
             continue
         if not ok:
-            if (e.youth or t in second) and not listed_apps:       # only in their academy or second team: not a senior player there
+            boy = bool(born and e.wd) and all(w["start"] and w["start"] - born < 16 and not w["apps"] and (has_box or w["end"] and w["end"] - born <= 18) for w in e.wd)
+            if (e.youth or t in second or boy) and not listed_apps:       # only in their academy or second team: not a senior player there
                 continue
             backed = support >= 2 or ("C" in e.src and len(e.src) >= 2)
             complete = has_nat if national else has_box

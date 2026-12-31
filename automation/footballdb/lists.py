@@ -4,7 +4,7 @@ import re
 
 from squads import _person, number, template_rows
 from tables import _TOTAL, find_tables, grid, headings, season_of
-from wikitext import date, find_templates, integer, links, plain, strip_noise, years
+from wikitext import date, find_templates, integer, links, plain, spans, strip_noise, years
 
 LIST_PLAYERS = re.compile(r"^List of (.+?) (?:men's )?(?:players|footballers|soccer players|international footballers|international players|internationals|captains|club captains)(?: \(.*\))?$")
 LIST_MANAGERS = re.compile(r"^List of (.+?) (?:managers|head coaches|coaches|managers and head coaches|coaches and managers|managers and coaches)$")
@@ -95,19 +95,28 @@ def read_manager_list(page):
             if fr is not None:
                 f, fp = date(cell(r, fr))
                 t, tp = date(cell(r, to))
-                open_ = bool(re.search(r"(?i)present|current|incumbent", plain(cell(r, to))))
+                found = [(f, fp, t, tp, bool(re.search(r"(?i)present|current|incumbent", plain(cell(r, to)))))]
             else:
-                s, e, open_ = years(cell(r, yc))
-                f, fp, t, tp = (f"{s}-01-01" if s else None), "year", (f"{e}-01-01" if e else None), "year"
-            if not f:
-                continue
+                found = [(f"{s}-01-01" if s else None, "year", f"{e}-01-01" if e else None, "year", o) for s, e, o in spans(cell(r, yc))]
             raw = cell(r, name) + " " + " ".join(str(c) for c in r[name + 1:name + 3])
-            out.append({"title": title, "name": shown, "from": f, "from_precision": fp, "to": t, "to_precision": tp, "open": open_,
-                        "caretaker": bool(re.search(r"(?i)caretaker|interim|\bacting\b|temporary|†|‡|\{\{dagger", raw)), **{k: integer(cell(r, j)) if j is not None else None for k, j in stat.items()}})
+            for f, fp, t, tp, open_ in found:
+                if f:                                 # the matches won and lost belong to one stay only when the row holds one stay
+                    out.append({"title": title, "name": shown, "from": f, "from_precision": fp, "to": t, "to_precision": tp, "open": open_,
+                                "caretaker": bool(re.search(r"(?i)caretaker|interim|\bacting\b|temporary|†|‡|\{\{dagger", raw)), **{k: integer(cell(r, j)) if j is not None and len(found) == 1 else None for k, j in stat.items()}})
     return {"team": m.group(1), "rows": out} if out else None
 
 
 # ---------- navigation boxes ----------
+def _stays(text):
+    """Each stay in '1996c, 1996–97, 2006–09': (start, end, still there, caretaker)."""
+    out = []
+    for piece in re.split(r"[,;&]|\band\b", text):
+        for s, e, o in spans(piece):
+            if s:
+                out.append((s, e, o, bool(re.search(r"(?i)(?<=\d)c\b|\bc\b|caretaker|interim|\bint\b", piece))))
+    return out
+
+
 def read_navbox(page):
     """Squad and manager boxes. Squad: {kind, country/club, comp, rows}. Managers: {kind, team, rows: [title, name, start, end, open, caretaker]}"""
     name = page["t"].split(":", 1)[1]
@@ -142,14 +151,13 @@ def read_navbox(page):
             txt = plain(ln)
             if len(L) > 2:                            # several names on one line: take each with the years that follow it
                 for m in re.finditer(r"\[\[([^\]|]+)(?:\|([^\]]*))?\]\]([^\[]*)", ln):
-                    s, e, o = years(m.group(3))
-                    if s:
-                        rows.append({"title": links(m.group())[0][0] if links(m.group()) else None, "name": plain(m.group(2) or m.group(1)), "start": s, "end": e, "open": o, "caretaker": bool(re.search(r"(?i)\bc\b|caretaker|interim|\bint\b", plain(m.group(3))))})
+                    for s, e, o, c in _stays(plain(m.group(3))):
+                        rows.append({"title": links(m.group())[0][0] if links(m.group()) else None, "name": plain(m.group(2) or m.group(1)), "start": s, "end": e, "open": o, "caretaker": c})
                 continue
-            s, e, o = years(re.sub(r"[^()]*\(([^()]*)\)[^()]*", r"\1 ", txt) if "(" in txt else txt)
-            if not s:
-                continue
-            for t, lab in L:
-                rows.append({"title": t, "name": lab, "start": s, "end": e, "open": o, "caretaker": bool(re.search(r"(?i)<sup>\s*c|caretaker|interim|\(c\)|\bc\b\s*$|\{\{\s*sup\s*\|\s*c", ln + " " + txt)) or bool(re.search(r"(?<=\d)c\b|\bc\b(?=\W*$)", txt))})
+            stays = _stays(re.sub(r"[^()]*\(([^()]*)\)[^()]*", r"\1 ", txt) if "(" in txt else txt)
+            whole = bool(re.search(r"(?i)<sup>\s*c|caretaker|interim|\(c\)|\bc\b\s*$|\{\{\s*sup\s*\|\s*c", ln + " " + txt)) or bool(re.search(r"(?<=\d)c\b|\bc\b(?=\W*$)", txt))
+            for s, e, o, c in stays:
+                for t, lab in L:
+                    rows.append({"title": t, "name": lab, "start": s, "end": e, "open": o, "caretaker": c or whole and len(stays) == 1})
         return {"kind": "managers", "name": name, "team": re.sub(r"(?i)\s*(?:football\s+)?(?:managers|head coaches|coaches)$", "", name), "rows": rows} if len(rows) >= 2 else None
     return None
