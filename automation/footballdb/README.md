@@ -12,6 +12,8 @@ pip install -r requirements.txt
 python run.py
 ```
 
+If you already have a finished `football.db`, put it in a folder `football-data/` here first: the new edition then keeps every id.
+
 It takes a few hours, most of it downloading. Stop it whenever you like and run the same command again: it carries on where it was. The result is `football-data/football.db`. To look inside, open it with [DB Browser for SQLite](https://sqlitebrowser.org/).
 
 | command | what it does |
@@ -19,7 +21,8 @@ It takes a few hours, most of it downloading. Stop it whenever you like and run 
 | `python run.py --fresh` | a new edition with the newest data (Wikipedia publishes a copy on the 1st and 20th of each month) |
 | `python run.py --from build` | rebuild after editing `corrections.csv` (about 10 minutes) |
 | `python check_prompts.py football-data/football.db prompts.json` | compare the database with prompts already played |
-| `python load_postgres.py football-data/football.db` | copy it into Supabase, in a schema the public site can't read |
+| `python load_postgres.py football-data/football.db` | copy it into Supabase, in a schema the public site can't read (about 900 MB) |
+| `python load_postgres.py football-data/football.db --small` | the same without the detail tables: every list of players, managers, teams and stadiums stays complete, but not each season, each separate stay, youth football, assistants or the log of disagreements |
 | `python -m pytest -q` | the tests for the reading and comparing rules |
 
 **The database, `prompts.json` and anything `check_prompts.py` prints contain answers. Never put them in this repository.** `football-data/` is in `.gitignore`.
@@ -45,11 +48,17 @@ data_issues   every disagreement between sources, and which side was taken
 corrections   what was put right by hand
 ```
 
-**Ids** are Wikidata numbers: Lionel Messi is Q615, so his `player_id` is 615. Things that Wikidata doesn't have get a number above 10,000,000,000. An id never changes once given: each build looks at the one before.
+**Ids** are Wikidata numbers: Lionel Messi is Q615, so his `player_id` is 615. Things that Wikidata doesn't have get a number above 1,000,000,000. An id never changes once given: each build looks at the one before.
+
+**Old and new clubs**: many clubs folded and began again under the same name, and each has its own row, because their players, dates and grounds differ (AC Cesena until 2018, Cesena FC since). `teams.lineage_id` joins them: a question about Cesena should take every team with the same `lineage_id`.
 
 **Ready-made views**: `player_cards` (a career on one line), `team_players`, `team_managers`, `stadium_teams`, `season_squads`.
 
 ```sql
+-- everyone who played for Cesena, before and after the restart
+SELECT DISTINCT p.known_as FROM players p JOIN player_teams x USING (player_id) JOIN teams t USING (team_id)
+WHERE t.lineage_id = (SELECT lineage_id FROM teams WHERE wikipedia_title = 'Cesena FC') AND x.has_played IS NOT FALSE;
+
 -- everyone who played for both Arsenal and Chelsea
 SELECT player FROM team_players WHERE team = 'Arsenal' AND has_played IS NOT FALSE
 INTERSECT
@@ -63,6 +72,7 @@ SELECT player FROM team_players WHERE team = 'Chelsea' AND has_played IS NOT FAL
 | `sources` | one letter per source that says so: W infobox, S statistics table, C category, L list or squad page, D Wikidata, T Transfermarkt copy, H corrected by hand |
 | `confirmed` | true when two independent records agree. An Olímpico answer should have this |
 | `has_played` | true: at least one match. False: in the squad but never on the pitch. Empty: no source says |
+| `stadiums.wikipedia_title` | empty when only the club's page names the ground: its name, town and capacity are known, nothing else |
 | `player_leagues.certain` | false when his club was in that league for only part of his time there and no table shows when he played |
 
 ## Where the data comes from
@@ -79,9 +89,13 @@ Sites whose terms forbid copying (FBref, Transfermarkt itself, Sofascore, FotMob
 ## How the sources are compared
 
 * A club goes in when Wikipedia's career box or statistics table lists it, or a match record has him playing for it. A club that only Wikidata or a category names needs a second record; otherwise it is written to `data_issues`.
-* Youth, reserve, guest, trial and wartime football never count as playing for the club.
+* Youth, reserve, guest, trial, wartime and indoor football never count as playing for the club.
+* A link that leads to the wrong club is put right when the years rule it out (a spell in 2005 can't be at a club founded in 2018), or when the page's own category and Wikidata agree on another club.
+* The Transfermarkt copy sometimes files a player under the opponent of the day. Where its list of appearances and its line-up of the same match differ, the line-up decides.
+* The birth date is the one most sources give: the career box, Wikidata, Transfermarkt, the page title and the page's own "1972 births" category each have a vote.
 * Numbers come from the career box. When others disagree, the figure two sources share wins, and the clash is logged.
 * A manager counts as head coach only if the club's own list of managers doesn't say otherwise.
+* Assists and minutes only exist from 2012–13 on, for the leagues in the Transfermarkt copy. Where nobody says, the field is empty: empty never means nought.
 * A bare club name without a link ("Everton" on a Chilean's page) is only taken for the famous club when it fits the rest of his career.
 
 ## Correct something by hand
