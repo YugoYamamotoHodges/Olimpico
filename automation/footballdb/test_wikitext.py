@@ -225,3 +225,17 @@ def test_other_sports_tables_are_skipped():
     soccer = '{| class="wikitable"\n! Season !! Club !! League !! Apps !! Goals\n|-\n| 1994–95 || [[Dallas Burn]] || MLS || 30 || 6\n|}'
     assert not tables.career_table(hockey)[0]
     assert [r["team"] for r in tables.career_table(soccer)[0]] == ["Dallas Burn"]
+
+
+def test_a_career_box_inside_the_box_of_a_politician():
+    from pages import read_person
+    page = lambda x: {"x": x, "t": "George Weah", "id": 1, "rev": 1, "ts": "2026-12-01"}
+    inner = "{{Infobox football biography\n| embed = yes\n| height = {{height|m=1.84}}\n| years1 = 1995–2000\n| clubs1 = [[AC Milan]]\n| caps1 = 114\n| goals1 = 46%s\n}}"
+    outer = "{{Infobox officeholder\n| name = George Weah\n| office = President of Liberia\n| birth_name = George Manneh Oppong Ousman Weah\n| birth_date = {{birth date and age|1966|10|1|df=y}}\n| birth_place = [[Monrovia]], Liberia\n| module = " + inner % "" + "\n}}\n'''George Weah''' is a politician."
+    p = read_person(page(outer))
+    assert (p["dob"], p["birth_place"], p["birth_links"], p["full_name"], p["height"]) == ("1966-10-01", "Monrovia, Liberia", ["Monrovia"], "George Manneh Oppong Ousman Weah", 184)
+    assert len(p["senior"]) == 1 and "AC Milan" in str(p["senior"][0])
+    own = read_person(page("{{Infobox person\n| birth_place = Paris\n| module = " + inner % "\n| birth_place = [[Monrovia]]\n| birth_date = {{birth date|1966|10|1}}\n| death_date = {{circa|1999}}" + "\n}}"))
+    assert (own["birth_place"], own["dob"], own["dod"]) == ("Monrovia", "1966-10-01", "1999-01-01")               # what the football box says itself comes first
+    apart = read_person(page("{{Infobox person\n| birth_place = Paris\n}}\n" + inner % ""))
+    assert apart["birth_place"] is None                                                                               # a box beside it is another person's

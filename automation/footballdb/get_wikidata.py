@@ -88,6 +88,12 @@ def statements(kind, vals):
     return [(st.split("-")[0].split("$")[0].upper(), d["prop"], d["target"], st, *(d.get(c) for c in COLS), d.get("rank")) for st, d in found.items() if d.get("target")]
 
 
+def births(vals):
+    """Where people were born, in words, and the country that place is in today. Some pages don't say."""
+    rows = ask(f'SELECT ?s ?v ?c WHERE {{ {IN_ORDER} VALUES ?s {{ {vals} }} ?s wdt:P19 ?o . ?o rdfs:label ?v FILTER(LANG(?v) = "en") OPTIONAL {{ ?o wdt:P17 ?c }} }}')
+    return list(dict.fromkeys(x for a, v, c in rows for x in [(q(a), "birth_place", v), *([(q(a), "birth_country", q(c))] if c else [])]))
+
+
 def batch(kind, ids):
     """All facts for a group of ids, halving the group if Wikidata finds it too much."""
     vals = " ".join(f"wd:Q{i}" for i in ids)
@@ -105,6 +111,7 @@ def batch(kind, ids):
             facts += [(q(a), "label_other", v) for a, (_, v) in best.items()]
         if kind == "person":                          # births and deaths need their precision: '1937' is stored as 1 January 1937
             facts += [(q(a), q(p), f"{d}|{prec}") for a, p, d, prec in ask(f"SELECT ?s ?p ?d ?prec WHERE {{ {IN_ORDER} VALUES ?s {{ {vals} }} VALUES (?p ?v) {{ (p:P569 psv:P569) (p:P570 psv:P570) }} ?s ?p ?st . ?st a wikibase:BestRank ; ?v ?n . ?n wikibase:timeValue ?d ; wikibase:timePrecision ?prec }}")]
+            facts += births(vals)
         else:
             facts += [(q(a), b, c) for a, b, c in ask(f"""SELECT ?s ?p ?v WHERE {{ VALUES ?s {{ {vals} }} {{ ?s schema:description ?v FILTER(LANG(?v)="en") BIND("description" AS ?p) }}
                 UNION {{ ?a schema:about ?s ; schema:isPartOf <https://en.wikipedia.org/> ; schema:name ?v BIND("enwiki" AS ?p) }} }}""")]

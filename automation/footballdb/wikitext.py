@@ -78,6 +78,18 @@ def find_templates(text, name_rx):
         pos = end
 
 
+def boxes_around(text, start, end):
+    """The values of the infoboxes that text[start:end] stands in, the nearest first: a footballer who became a president has his career in a box within a box."""
+    out = {}
+    for m in reversed(list(re.finditer(r"\{\{\s*infobox\b", text[:start], re.I))):
+        t = read_template(text, m.start())
+        if t and t[2] >= end:
+            for k, v in t[1]:
+                if k and v and "{{infobox" not in re.sub(r"\s", "", v[:40]).lower():
+                    out.setdefault(key(k), v)
+    return out
+
+
 # ---------- text ----------
 _KEEP_FIRST = {"nowrap", "nobold", "small", "smaller", "abbr", "big", "larger", "nobr", "no wrap", "resize", "normal", "noitalic", "nobreak", "center", "allow wrap", "wrap", "midsize", "sort", "tooltip", "bold", "italic correction", "nowr"}
 _LISTS = {"ubl", "unbulleted list", "hlist", "flatlist", "plainlist", "br entries", "bulleted list", "plain list", "flat list", "ublist", "ubli", "br list", "unbulleted", "cslist", "comma separated entries", "blist", "collapsible list", "br separated entries", "brentries"}

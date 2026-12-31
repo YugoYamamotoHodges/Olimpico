@@ -142,3 +142,17 @@ def test_montenegro_is_not_serbia():
     assert states([(4, 2007, None, 36, 2)]) == {"Montenegro": (36, None, None)}
     assert states([(2, 2005, 2006, 3, 0), (4, 2007, 2017, 46, 17)]) == {"Serbia and Montenegro": (3, None, None), "Montenegro": (46, None, None)}          # Mirko Vučinić
     assert states([(3, 2007, 2010, 5, 0)]) == {"Serbia": (5, None, None)}
+
+
+def test_the_country_for_sport_gives_way_to_the_categories():
+    from build import country_for_sport
+    assert country_for_sport([142], [262]) == []                    # Ahmed Ben Bella: France in Wikidata, "Algerian men's footballers" on his page
+    assert country_for_sport([142], [142, 262]) == [142]
+    assert country_for_sport([142], []) == [142]
+    assert country_for_sport([142, 262], []) == []                  # two of them say nothing
+
+
+def test_the_town_of_birth_in_wikidata():
+    from build import birth_town
+    assert [birth_town({"f": {"birth_place": [x]}}) for x in ("Fredrikstad Municipality", "City of Leeds", "Municipality of Maribor", "Mexico City")] == ["Fredrikstad", "Leeds", "Maribor", "Mexico City"]
+    assert birth_town(None) is None

@@ -60,3 +60,28 @@ def test_twice_in_one_year():
     """Lucarelli left Ternana in June 2023 and came back in July: two rows in the box, two in the table."""
     assert jobs(ctx(), [box(NEW, 2023, 2023), box(NEW, 2023, 2023)], [record(NEW, "2023-02-27", "2023-06-21"), record(NEW, "2023-07-02", "2023-11-08")]) \
         == [(NEW, "2023-02-27", "2023-06-21", "SW"), (NEW, "2023-07-02", "2023-11-08", "SW")]
+
+
+def current(managed, wikidata, club_says=None, copied="2026-12-01", today="2026-12-31"):
+    import coaches
+    c = ctx()
+    c.dump_date, c.current_manager = copied, {OTHER: club_says} if club_says else {}
+    before, coaches.TODAY = coaches.TODAY, today
+    try:
+        heads, _ = managing({"managed": managed, "manager_record": [], "known_as": "Man"}, 1, "Man", {"P6087": [(OTHER, *x, "Q3246315", "normal") for x in wikidata], "f": {}}, c, Issues(), {})
+    finally:
+        coaches.TODAY = before
+    return [(s["to"], bool(s["current"])) for s in heads]
+
+
+def test_a_manager_who_is_still_there_has_no_last_day():
+    assert current([box(OTHER, 2011, None)], [("2011-12-23T00:00:00Z", "2024-01-06T00:00:00Z")], {1}) == [(None, True)]               # Diego Simeone: his page and the club's page agree
+    assert current([box(OTHER, 2026, None)], [("2026-06-16T00:00:00Z", "2029-06-30T00:00:00Z")]) == [(None, True)]                    # the end of his contract
+
+
+def test_a_manager_who_left_after_the_copy_of_wikipedia_was_made():
+    assert current([box(OTHER, 2026, None)], [("2026-06-17T00:00:00Z", "2026-12-15T00:00:00Z")], {1}) == [("2026-12-15", False)]
+
+
+def test_a_page_nobody_has_looked_after():
+    assert current([box(OTHER, 2012, None)], [("2012-08-21T00:00:00Z", "2012-09-22T00:00:00Z")]) == [("2012-09-22", False)]

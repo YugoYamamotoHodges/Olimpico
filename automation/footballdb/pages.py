@@ -7,7 +7,7 @@ import re
 
 from names import fold as norm
 from templates import CLUB_BOX, NATIONAL_BOX, PERSON_BOX, VENUE_BOX
-from wikitext import (LINK, categories, date, dates, find_templates, height_cm, integer, links, plain, spans, strip_noise, title_of, years)
+from wikitext import (LINK, boxes_around, categories, date, dates, find_templates, height_cm, integer, links, plain, spans, strip_noise, title_of, years)
 
 # ---------- people ----------
 _LOAN = re.compile(r"\bloans?\b|\bcedido\b|\bon-?loan\b|\bdual[- ]?regist", re.I)
@@ -156,6 +156,9 @@ def positions(text):
     return [n for _, n in sorted(found)]
 
 
+_PERSONAL = {"birthdate": ("dateofbirth", "born"), "birthplace": ("placeofbirth", "cityofbirth"), "deathdate": ("dateofdeath", "died"), "birthname": (), "height": ()}
+
+
 def read_person(page):
     """Everything the infobox, categories and footer templates say about a player or manager; None if there's no such infobox."""
     x = strip_noise(page["x"])
@@ -168,6 +171,11 @@ def read_person(page):
         for k, v in more.items():
             if v and not d.get(k):
                 d[k] = v
+    around = boxes_around(x, boxes[0][2], boxes[0][3])
+    for k, others in _PERSONAL.items():               # Platini, Weah and Shevchenko: the box of the politician holds the birth place
+        says = (lambda v: date(v)[0]) if k.endswith("date") else plain
+        if not says(d.get(k) or ""):
+            d[k] = next((v for o in (k, *others) for v in (d.get(o), around.get(o)) if v and says(v)), d.get(k) or "")
     dob, prec = date(d.get("birthdate", ""))
     dod, dod_prec = date(d.get("deathdate", ""))
     if not dob:                                       # {{death date and age|died…|born…}} also holds the birth date

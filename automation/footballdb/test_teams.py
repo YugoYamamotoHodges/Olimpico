@@ -99,3 +99,13 @@ def test_first_lines_of_a_second_team():
 ])
 def test_academies_that_are_clubs(title, cats, league, lead, want):
     assert team_kind(title, title, "club", cats, [], league=league, lead=lead) == want
+
+
+def test_leagues_from_the_updater_templates():
+    from build import updater_of, updater_tables
+    facts = [{"title": "Template:BRALs", "text": "{{#switch: {{{1}}}\n| SA = {{nowrap|[[Campeonato Brasileiro Série A]]}} | SAr = [[Campeonato Brasileiro Série A|Série A]]\n| PA1 = [[Campeonato Paulista]]\n}}"},
+             {"title": "Template:Brazilian football updater", "text": "{{#switch: {{{1}}}\n<!--Série A-->\n| Santos = {{BRALs|SA}}<br/>{{BRALs|PA1}} | Santos2 = [[2025 Campeonato Brasileiro Série A|2025]]\n| Guarani | GuaraniSP = {{BRALs|PA1}}\n}}"}]
+    table = updater_tables(facts)["brazilian football updater"]
+    assert table == {"santos": "Campeonato Brasileiro Série A", "santos2": "2025 Campeonato Brasileiro Série A", "guarani": "Campeonato Paulista", "guaranisp": "Campeonato Paulista"}
+    assert updater_of({"league_raw": "{{Brazilian football_updater|Santos}}"}) == ("Brazilian football updater", "Santos")
+    assert updater_of({"league_raw": "[[La Liga]]"}) == (None, None)

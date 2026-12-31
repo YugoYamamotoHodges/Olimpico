@@ -96,6 +96,23 @@ def one(wd, prop):
     return v[0] if v else None
 
 
+def birth_town(wd):
+    """Wikidata's birth place, for pages that give none: "Fredrikstad Municipality" is Fredrikstad."""
+    x = one(wd, "birth_place")
+    return re.sub(r"(?i)^(?:municipality|commune|city) of (?:the )?|(?: city)? municipality$", "", x) if x else None
+
+
+def country_for_sport(sport, said):
+    """Wikidata's "country for sport", unless the categories of his page name other countries: Ahmed Ben Bella played in France and is Algerian."""
+    return sport if len(sport) == 1 and (not said or sport[0] in said) else []
+
+
+def career_spells(clubs, college, elsewhere):
+    """The spells that make his career dates: (from, to, still there, team, loan). Beach soccer after the last club (Eric Cantona until 2006) and
+    football at university are not part of it, unless there is nothing else."""
+    return clubs or college or elsewhere
+
+
 def wd_date(wd, prop):
     """Wikidata birth and death dates carry their precision: '1937-10-11T00:00:00Z|11' (11 = day, 10 = month, 9 = year)."""
     best = (None, None)
@@ -198,7 +215,13 @@ class Builder:
         self.open()
         ctx.read(a.facts)
         self.updaters = updater_tables(ctx.facts["updater"])
-        ctx.link(a.pages, [*TM_LEAGUES.values(), *(t for table in self.updaters.values() for t in table.values())])
+        ctx.dump_date = a.dump_date                    # when our copy of Wikipedia was made
+        other = {name[:1].upper() + name[1:] for r in ctx.facts["club"] if (name := updater_of(r)[0]) and fold(name) not in self.updaters}        # {{Vietnam football updater}} is {{Vietnamese football updater}}
+        ctx.link(a.pages, [*TM_LEAGUES.values(), *(t for table in self.updaters.values() for t in table.values()), *("Template:" + x for x in other)])
+        for x in other:
+            real = ctx.titles.final("Template:" + x).split(":", 1)[1]
+            if fold(real) in self.updaters:
+                self.updaters[fold(x)] = self.updaters[fold(real)]
         wd = Wiki(self.wcon)
         wd.team_ids = [i for (i,) in self.wcon.execute("SELECT id FROM done WHERE kind = 'team'")]
         log(f"Wikidata: {len(wd.team_ids):,} teams loaded")
@@ -494,7 +517,7 @@ class Builder:
             dod = own
         if dob and not 1850 <= int(dob[:4]) <= NOW - 13:
             dob = prec = None
-        birth_place = (p.get("birth_place") if p else None) or (re.sub(r"\s+", " ", tp["city_of_birth"]).strip() if tp and tp["city_of_birth"] else None)
+        birth_place = (p.get("birth_place") if p else None) or (re.sub(r"\s+", " ", tp["city_of_birth"]).strip() if tp and tp["city_of_birth"] else None) or birth_town(wd)
         places = [ctx.countries.find("United Arab Emirates" if birth_place == "Emirates" else birth_place), ctx.countries.find(tp["country_of_birth"]) if tp and tp["country_of_birth"] else None]
         birth_country = next((c for c in places if c and not ctx.countries.row[c]["is_former"]), None) or places[0] or places[1]       # today's country where one of the two names it
         if all(places) and places[0] != places[1] and not any(ctx.countries.row[c]["is_former"] for c in places):
@@ -528,7 +551,7 @@ class Builder:
                 citizens[home] = {"C"} if said else {"D"}
         tm_nat = ctx.countries.find(tp["country_of_citizenship"]) if tp else None
         named = sorted(cat_nat, key=lambda c: (c != tm_nat, c != birth_country)) if len(cat_nat) > 1 and not nat_rows else cat_nat
-        ranked = [*(ctx.teams[r["team_id"]]["country"] for r in sorted(nat_rows, key=lambda r: (-(r["league_appearances"] or 0), -(r["last_year"] or 9999)))), *(sport if len(sport) == 1 else []), *reversed(youth_nat), *named, tm_nat, *citizens]
+        ranked = [*(ctx.teams[r["team_id"]]["country"] for r in sorted(nat_rows, key=lambda r: (-(r["league_appearances"] or 0), -(r["last_year"] or 9999)))), *country_for_sport(sport, cat_nat), *reversed(youth_nat), *named, tm_nat, *citizens]
         # today's country where he has one: Oleg Blokhin played for the Soviet Union (that is national_team_id) and is Ukrainian
         nationality = next((c for c in ranked if c and not ctx.countries.row[c]["is_former"]), None) or next((c for c in ranked if c), None)
         langs = to_int(one(wd, "sitelinks")) or (1 if p else 0)
@@ -579,7 +602,7 @@ class Builder:
         nations = [c for c in (int(x[1:]) for x in (wd["f"].get("P27", []) if wd else []) if x[1:].isdigit()) if c in ctx.countries.row] + self.nation_from_cats(p["cats"])
         src = "W" + ("D" if wd else "")
         self.manager(pid, wd, {"first_name": p["first"] or None, "last_name": p["last"], "known_as": p["known_as"], "full_name": p.get("full_name"), "search_name": norm(p["known_as"]), "date_of_birth": dob, "dob_precision": prec,
-                               "date_of_death": p.get("dod") or wd_date(wd, "P570")[0], "birth_place": (p.get("birth_place") or "")[:120] or None, "birth_country_id": ctx.countries.find(p.get("birth_place")), "nationality_id": nations[0] if nations else None,
+                               "date_of_death": p.get("dod") or wd_date(wd, "P570")[0], "birth_place": (p.get("birth_place") or birth_town(wd) or "")[:120] or None, "birth_country_id": ctx.countries.find(p.get("birth_place") or birth_town(wd)), "nationality_id": nations[0] if nations else None,
                                "languages": to_int(one(wd, "sitelinks")) or 1, "sources": src, "n_sources": len(src), "wikidata_id": f"Q{pid}" if pid < NO_WIKIDATA else None, "wikipedia_title": p["title"]}, heads, [], False)
         n["managers"] += 1
         n["women who managed a men's team"] += 1
@@ -735,7 +758,7 @@ class Builder:
                 r["last_year"] = dead if r["last_year"] == dead + 1 else None
         # spells
         k = 0
-        seniors = []
+        seniors, college, elsewhere = [], [], []
         for s in order:
             kind = ctx.teams[s["team"]]["kind"]
             e = ev[s["team"]]
@@ -755,8 +778,8 @@ class Builder:
             sd = exact_day(start, min([d for d in e.ins if start and int(d[:4]) == start], default=None), w and w["start_date"])
             ed = exact_day(end, max([d for d in e.outs if end and int(d[:4]) == end], default=None), w and w["end_date"])
             out["player_spells"].append((pid, k, s["team"], start, end, sd, ed if not (sd and ed and ed < sd) else None, int(bool(s["open"])), int(s["loan"] or bool(w and w["loan"])), s["apps"], s["goals"], s["note"], "".join(x for x in "WDT" if x in sources)))
-            if kind in ("club", "reserve", "college", "other") and start:
-                seniors.append((start, end, s["open"], s["team"], s["loan"]))
+            if start:
+                (seniors if kind in ("club", "reserve") else college if kind == "college" else elsewhere if kind == "other" else []).append((start, end, s["open"], s["team"], s["loan"]))
         in_order = {s["team"] for s in order}
         extra = [r for r in rows if r["team_id"] not in in_order]
         for r in sorted(extra, key=lambda r: (ctx.teams[r["team_id"]]["kind"] in ("national", "national youth"), r["first_year"] or 9999)):
@@ -772,7 +795,7 @@ class Builder:
                                              (w["apps"] if w else None) if len(stints) > 1 else r["league_appearances"], (w["goals"] if w else None) if len(stints) > 1 else r["league_goals"], None, "".join(x for x in "SCLDT" if x in e.src) or "D"))
                 if ctx.teams[r["team_id"]]["kind"] in ("club", "reserve") and start:
                     seniors.append((start, end, False, r["team_id"], bool(w and w["loan"])))
-        # career dates and current club
+        seniors = career_spells(seniors, college, elsewhere)
         age_ok = not base["date_of_birth"] or int(base["date_of_birth"][:4]) >= NOW - 46
         open_ = [s for s in seniors if s[2]] if age_ok and not base["date_of_death"] else []
         current = open_[-1][3] if open_ else None
@@ -1580,9 +1603,9 @@ class Places:
 
     def updater_pages(self, p):
         """The season pages behind {{English football updater|Arsenal2}}: last season's league."""
-        m = re.search(r"\{\{\s*([^|{}]*?updater[^|{}]*?)\s*\|\s*([^|{}]+?)\s*(?:\||\}\})", p.get("league_raw") or "", re.I)
-        table = self.b.updaters.get(fold(re.sub(r"\s+", " ", m.group(1).replace("_", " ")).strip())) if m else None
-        return [table.get(fold(m.group(2).strip()) + "2")] if table else []
+        name, key = updater_of(p)
+        table = self.b.updaters.get(fold(name)) if name else None
+        return [table.get(fold(key) + "2")] if table else []
 
     def season_page_league(self, title):
         """'2025–26 Premier League' -> Premier League"""
@@ -1591,10 +1614,9 @@ class Places:
 
     def updater_league(self, p, tid):
         """{{English football updater|Arsenal}}: the template holds each club's league in one place."""
-        m = re.search(r"\{\{\s*([^|{}]*?updater[^|{}]*?)\s*\|\s*([^|{}]+?)\s*(?:\||\}\})", p.get("league_raw") or "", re.I)
-        if not m:
+        name, key = updater_of(p)
+        if not name:
             return next((c for c, *_ in self.ctx.wd.d.get(tid, {}).get("P118", [])[::-1] if c in {r["competition_id"] for r in self.out["competitions"]}), None) if tid in self.ctx.wd.d else None
-        name, key = re.sub(r"\s+", " ", m.group(1).replace("_", " ")).strip(), m.group(2).strip()
         table = self.b.updaters.get(fold(name))
         t = table.get(fold(key)) if table else None
         return self.b.leagues.get(self.ctx.titles.final(t)) if t else None
@@ -1634,12 +1656,19 @@ def switch_cases(text):
     return out
 
 
+def updater_of(p):
+    """("English football updater", "Arsenal") when that is how a club's page names its league."""
+    m = re.search(r"\{\{\s*([^|{}]*?updater[^|{}]*?)\s*\|\s*([^|{}]+?)\s*(?:\||\}\})", p.get("league_raw") or "", re.I)
+    return (re.sub(r"\s+", " ", m.group(1).replace("_", " ")).strip(), m.group(2).strip()) if m else (None, None)
+
+
 def updater_tables(facts):
     """{updater name: {club key: league page}}, read from the '… football updater' templates and the league codes they use ({{ENGLs|PL}})."""
     texts = {r["title"].split(":", 1)[1]: r["text"] for r in facts if not re.search(r"(?i)/doc|/sandbox|/testcases", r["title"])}
     cases = {name: switch_cases(text) for name, text in texts.items()}
 
     def page(v):
+        v = re.sub(r"(?i)^\s*\{\{\s*(?:nowrap|nobr|no wrap|small|nobold)\s*\|", "", v)
         m = re.match(r"\s*(?:'')?\[\[([^\]|#]+)", v)
         if m:
             return m.group(1).strip()

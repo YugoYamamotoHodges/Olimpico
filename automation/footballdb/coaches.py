@@ -1,9 +1,12 @@
 """A manager's career: head-coach spells with exact dates and records where a source has them, everything else as staff."""
+import datetime
 import re
 
 from pages import role_of
 from people import INDOOR, NOW, exact, to_int
 from teams import as_year
+
+TODAY = datetime.date.today().isoformat()
 
 HEAD = ("manager", "caretaker", "player-manager")
 # what Wikidata's "coach of" can say about the job; without one of these it may be any coach
@@ -22,8 +25,8 @@ def _match(spells, team, start, end, slack=1, src=None):
     if start:
         near = [s for s in same if s["start"] and abs(s["start"] - start) <= slack]
         if near:
-            return min(near, key=lambda s: (abs(s["start"] - start), abs((s["end"] or 2027) - (end or 2027)), src in s["src"]))
-        over = [s for s in same if s["start"] and s["start"] <= start <= (s["end"] or 2027)]
+            return min(near, key=lambda s: (abs(s["start"] - start), abs((s["end"] or NOW + 1) - (end or NOW + 1)), src in s["src"]))
+        over = [s for s in same if s["start"] and s["start"] <= start <= (s["end"] or NOW + 1)]
         if over:
             return over[0]
         return None
@@ -171,6 +174,16 @@ def managing(p, mid, title, wd, ctx, issues, around):
         s["current"] = bool(s["open"]) and (not now or mid in now)
         if s["open"] and now and mid not in now:
             issues.add("manager_spells", mid, s["team"], "is_current", "no", "yes", "club page", "W", 2)
+        if s["current"] and s["to"]:                   # Wikidata has a last day, his page says he is still there
+            copied = getattr(ctx, "dump_date", None) or "9999"
+            if s["to_p"] == "day" and copied <= s["to"] <= TODAY:
+                s["current"] = False                   # he left after our copy of Wikipedia was made
+            elif s["to_p"] == "year" and int(s["to"][:4]) >= NOW or s["to"] > TODAY or now:
+                if s["to"][:4] < str(NOW):
+                    issues.add("manager_spells", mid, s["team"], "end_date", None, s["to"], "W", "D", 1)
+                s["to"], s["to_p"] = None, None        # the end of his contract, or a mistake: Diego Simeone "until 2024"
+            else:
+                s["current"] = False                   # nobody has looked after his page
         groups = len({"A" if c in "WS" else c for c in s["src"]})
         s["confirmed"] = groups >= 2
     heads.sort(key=lambda s: (s["from"] or "9999", s["to"] or "9999"))
