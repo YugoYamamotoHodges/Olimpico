@@ -84,7 +84,8 @@ CREATE TABLE teams (
   parent_team_id     INTEGER REFERENCES teams(team_id),  -- Real Madrid Castilla -> Real Madrid; Spain under-21 -> Spain
   lineage_id         INTEGER REFERENCES teams(team_id),  -- clubs that carried one name one after the other share this number: AC Cesena until 2018, Cesena FC since. Everybody else has his own team_id here
   country_id         INTEGER REFERENCES countries(country_id),
-  city               TEXT,
+  city               TEXT,                              -- the town it is known by: Getafe, Istanbul, London
+  metro_city         TEXT,                              -- the big city around it when that is another one: Brussels for Anderlecht. "Clubs from Brussels": city = 'Brussels' OR metro_city = 'Brussels'
   founded            DATE,
   founded_precision  TEXT CHECK (founded_precision IN ('day','month','year')),
   dissolved          DATE,

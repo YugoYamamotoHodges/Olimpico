@@ -1,8 +1,9 @@
 """The career box, the season table and the match records of one man have to end up at the same clubs."""
+import types
 from collections import defaultdict
 
 from context import Context
-from people import by_category, covers, one_club, two_to_one
+from people import Evidence, Issues, by_category, covers, one_club, split_states, two_to_one
 
 CHARLTON, PLYMOUTH, OLD, NEW, U21, UVA, SC, BELENENSES, BSAD = 1, 2, 3, 4, 5, 6, 7, 8, 9
 
@@ -110,3 +111,34 @@ def test_the_page_category_names_the_older_club():
 def test_covers():
     assert covers({"start": 2006, "end": 2007, "open": False}, 2005) and not covers({"start": 2006, "end": 2007, "open": False}, 2004)
     assert covers({"start": 2006, "end": None, "open": True}, 2020) and not covers({"start": 2006, "end": None, "open": False}, 2008)
+
+
+def states(lines, caps=(), named=()):
+    """split_states() for a player with these lines (team, start, end, apps, goals), this table of caps by year {team: {year: apps}} and these mentions in lists."""
+    names = {1: "Yugoslavia", 2: "Serbia and Montenegro", 3: "Serbia", 4: "Montenegro"}
+    ctx = types.SimpleNamespace(states={1: (1920, 1992), 2: (1993, 2006), 3: (2006, 9999), 4: (2007, 9999)}, teams={t: {"country": t} for t in names}, countries=types.SimpleNamespace(row={t: {"name": n} for t, n in names.items()}), name_of=names.get)
+    order = [{"team": t, "start": a, "end": b, "open": b is None, "apps": n, "goals": g} for t, a, b, n, g in lines]
+    ev = {}
+    for t in {x[0] for x in lines} | set(dict(caps)) | set(named):
+        ev[t] = Evidence(t)
+        ev[t].src = ({"W"} if any(x[0] == t for x in lines) else set()) | ({"L"} if t in named else set())
+        ev[t].caps = [{"year": y, "apps": n, "goals": 0} for y, n in dict(caps).get(t, {}).items()]
+    rows = [{"team_id": t, "sources": "W", "is_current": False, "league_appearances": sum(x[3] or 0 for x in lines if x[0] == t), "has_played": True} for t in sorted(ev)]
+    split_states(rows, ev, order, ctx, 7, Issues())
+    return {names[r["team_id"]]: (r["league_appearances"], r.get("first_year"), r.get("last_year")) for r in rows}
+
+
+def test_caps_belong_to_the_team_of_their_year():
+    one = {3: {y: 10 for y in range(1995, 2004)} | {2004: 11, 2008: 1}}
+    assert states([(3, 1994, 2008, 102, 37)], one) == {"Serbia": (1, 2008, 2008), "Serbia and Montenegro": (101, 1995, 2004)}                 # Savo Milošević
+    assert states([(1, 1988, 1991, 9, 1)]) == {"Yugoslavia": (9, None, None)}                                                             # nothing to split: the row stays as it was
+    assert states([(3, 1994, 2008, 102, 37)])["Serbia"][0] is None                                                                          # without a table nobody knows how many were for whom
+    assert states([(3, 1999, 2004, 20, 1)]) == {"Serbia and Montenegro": (20, 1999, 2004)}                                                # the page says Serbia, the years say otherwise
+    assert states([(3, 1999, 2004, 20, 1)], named={3})["Serbia"] == (None, None, None)                                                       # and a list names him too
+
+
+def test_montenegro_is_not_serbia():
+    assert states([(4, 2008, 2015, 30, 8)]) == {"Montenegro": (30, None, None)}                                                             # Dejan Damjanović
+    assert states([(4, 2007, None, 36, 2)]) == {"Montenegro": (36, None, None)}
+    assert states([(2, 2005, 2006, 3, 0), (4, 2007, 2017, 46, 17)]) == {"Serbia and Montenegro": (3, None, None), "Montenegro": (46, None, None)}          # Mirko Vučinić
+    assert states([(3, 2007, 2010, 5, 0)]) == {"Serbia": (5, None, None)}

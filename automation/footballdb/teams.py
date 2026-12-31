@@ -13,11 +13,21 @@ _NOT_ELEVEN = r"futsal|beach soccer|indoor soccer|arena soccer|\bfive-a-side|min
 _OTHER_SPORT = r"rugby|cricket|hockey|basketball|baseball|softball|gridiron|american football|australian rules|gaelic|hurling|camogie|\bGAA\b|\bcounty (?:football )?team\b|volleyball|handball|water polo|men's tennis|auto racing|motorsport"
 NOT_ELEVEN, OTHER_CODE = re.compile(_NOT_ELEVEN, re.I), re.compile(_NOT_ELEVEN + "|" + _OTHER_SPORT, re.I)
 FOOTBALL_CLUB = re.compile(r"(?i)(?<!futsal )(?<!beach )(?<!indoor )(?<!rules )(?<!gaelic )(?<!american )(?<!women's )(?:association football clubs|(?:football|soccer) clubs (?:in|established|based))")
-RESERVE = re.compile(r"(?:\b(?:reserves?|castilla|atl[eè]tic b|b team|second team|amateure|next gen|futuro|promesas|b-team|juvenil a?)\b|\s(?:II|III|B|C|2|3)$|-(?:[23]|M)(?!\w)|^jong |\s\(?(?:II|B)\)?(?: \(.*\))?$|\bU-?\s?2[0-3]s?$|\bunder-?\s?2[0-3]s?$|\bvilla?real b\b)", re.I)
+RESERVE = re.compile(r"(?:\b(?:reserves?|atl[eè]tic b|b team|second team|amateure|next gen|milan futuro|promesas|b-team)\b|\bjuvenil a$|^(?:real madrid |r\. madrid |rm )?castilla(?: cf)?$|\s(?:II|III|B|C|2|3)$|-(?:[23]|M)(?!\w)|^jong |\s\(?(?:II|B)\)?(?: \(.*\))?$|\bU-?\s?2[0-3]s?$|\bunder-?\s?2[0-3]s?$|\bvilla?real b\b)", re.I)
 SECOND_TEAM = re.compile(r"(?i)(?<!what )\b(?:is|are|was|were) (?:also )?the (?:official |current |former |men's )*(?:reserve|second|B)[ -](?:team|side|squad)s? (?:of|for) (?!(?:the )?(?:city|town|village|region))")     # a page's first lines
-ONCE_A_CLUB = {"Selangor F.C. Under-23": "PKNS"}         # now a second team, but a first-division club of its own for most of its life (until 2019)
+# now a second team or an academy, but a first-division club of its own for most of its life
+ONCE_A_CLUB = {"Selangor F.C. Under-23": "PKNS", "Minerva Academy FC": "Minerva Punjab", "Perak F.C. II": "PKNP"}
+# clubs with a history of their own that a name or a category takes for a second or youth team: some were a farm team for a few years
+OWN_CLUB = {
+    "AC Grand Rapids", "AS Commune II", "Atlanta SC", "Bulls FC Academy", "Atlético Tordesillas", "CD Basconia", "CD Promesas EDF", "CD Robres", "CD Universidad de Zaragoza", "CDE Trival Valderas Promesas Alcorcón", "CF Pobla de Mafumet", "CP Malpartida",
+    "CT United FC", "CU Collado Villalba", "Chicago FC United", "Club Gimnàstic de Manresa", "Club Mariscal Castilla", "Colón C-3 F.C.", "FC Dinamo-93 Minsk", "FC Kovel-Volyn Kovel", "FC Saturn-2 Moscow Region", "FC Vilafranca",
+    "Jong Ambon F.C.", "Juvenil Reyes", "Loudoun United FC", "PS PTPN III", "PVF Football Academy", "Pago Youth FC", "Southern Soccer Academy", "Pumas Morelos", "Rio Grande Valley FC Toros", "SC Berliner Amateure", "SD Juvenil de Ponteareas", "Sorkhpooshan Delvar Afzar F.C.",
+    "Sporting Villanueva Promesas", "Tokyo United FC", "Twin City Toucans FC", "UD Somozas", "UE Vilassar de Mar", "Virginia Beach Piranhas"}
+SELECTIONS = {"London XI", "Riyadh XI", "Tehran XI", "Alliancen", "Bizcaya (football team)", "Helsinki-Alliance", "Stævnet"}      # no clubs, though they entered cups
 RESERVE_NAMES = {"SJK Akatemia", "Barcelona Atlètic", "FC Barcelona Atlètic", "Sevilla Atlético", "Atlético Madrileño", "Atlético Madrid B", "Bilbao Athletic", "Real Madrid Castilla", "Real Sociedad B", "Valencia CF Mestalla", "Atlético Malagueño", "Sporting de Gijón B", "RCD Mallorca B", "Deportivo Fabril", "Celta Fortuna", "Celta de Vigo B", "Betis Deportivo Balompié", "Milan Futuro", "Juventus Next Gen", "Atalanta U23", "Inter Milan U23", "Recreativo Granada", "CA Osasuna B", "Athletic Bilbao B", "Real Valladolid Promesas"}
 YOUTH = re.compile(r"\b(?:academy|youth|juniors? academy|u-?1\d|under-?1\d|cadets?|juvenil(?:es)?|primavera|la masia|la f[aá]brica|jugend|nachwuchs|schoolboys?|development squad|under-?\d\ds? and academy|formation|cantera)\b", re.I)
+JUNIOR_LEAGUE = re.compile(r"(?i)youth|juniors?\b|júnior|juvenil|juniores|jugend|nachwuchs|primavera|reserve|academ|development|elitelor|under-?\s?\d|\bu-?\d\d|\bsub-?\s?\d|mls next$|central league|premier league 2|piala presiden|women|w[- ]league")
+IS_ACADEMY = re.compile(r"(?i)\b(?:youth|reserves?|academy|under-?\s?\d\ds?|u-?\d\ds?) (?:teams?|sides?|squads?|systems?|set-?ups?|sectors?|academy|and development)\b|\b(?:is|was|are|were) (?:the|an?) (?:\w+ )?academy\b|\bacademy of\b|\bwomen's\b")     # a page's first lines
 COLLEGE = re.compile(r"\bmen's soccer\b|college soccer|\bncaa\b", re.I)
 NAT_YOUTH = re.compile(r"under-?\s?\d\d|\bu-?\d\d\b|youth|olympic|schoolboy|\bjunior|amateur|military|\bB\b|\bB'|\bA'|'B'|\bC team|student|university|\blocal\b|\bXI\b", re.I)
 SENIOR = re.compile(r"^(?!History of)(.+?) (?:men's )?national (?:association )?(?:men's )?(?:football|soccer) team$", re.I)
@@ -95,9 +105,9 @@ def as_year(v):
     return int(m.group(1)) if m and 1850 <= int(m.group(1)) <= 2030 else None
 
 
-def team_kind(title, name, box, cats, classes, about=""):
+def team_kind(title, name, box, cats, classes, about="", league="", lead=""):
     """club, reserve, youth, college, national, national youth, representative, other — or None for women's teams, which stay out of this database.
-    classes: what Wikidata calls it ("association football club", "futsal team"); about: its one-line description there."""
+    classes: what Wikidata calls it ("association football club", "futsal team"); about: its one-line description there; league and lead: the league in the page's box and the page's first lines."""
     cat = " | ".join(cats)
     if any(re.search(r"(?i)football|soccer", c) and not WOMEN.search(c) and not OTHER_CODE.search(c) for c in classes):
         classes = [c for c in classes if not WOMEN.search(c) and not OTHER_CODE.search(c)]         # Benfica is also a "basketball club"
@@ -110,23 +120,27 @@ def team_kind(title, name, box, cats, classes, about=""):
     club = box != "national" and FOOTBALL_CLUB.search(cat)
     if NOT_ELEVEN.search(f"{title or ''} | {cls}") or not club and (OTHER_CODE.search(f"{title or ''} | {cls}") or box != "national" and re.search(r"(?i)futsal clubs|beach soccer clubs|indoor soccer (?:teams|clubs)|american football teams|rugby|major arena soccer|major indoor soccer|gaelic", cat)):
         return "other"
-    if box == "national" or SENIOR.match(t) or re.search(r"(?i)national .*(?:football|soccer) team|national football .* team|\bolympic (?:football|soccer) team$", t):
+    if box == "national" or SENIOR.match(t) or re.search(r"(?i)national .*(?:football|soccer) team|national football .* team|\bolympic (?:football|soccer) team$", t) and not re.search(r"(?i)\bfootball clubs?\b", cls):
         rest = re.sub(r"(?i)national (?:association )?(?:football|soccer) team|men's", "", t)
         if NAT_YOUTH.search(rest) or NAT_YOUTH.search(t.split("national")[-1]) or re.search(r"(?i)under-\d\d|youth|olympic|amateur|military|student", cls):
             return "national youth"
         return "national" if SENIOR.match(t) else "representative"
     if re.search(r"(?i)college|university sport", cls) and COLLEGE.search(t + cat) or COLLEGE.search(t) or box == "wikidata" and re.search(r"(?i)universit|college|school", " | ".join(classes)) and not re.search(r"(?i)football club|soccer club|football team", " | ".join(classes)):
         return "college"                              # "Georgetown University" in Wikidata's list means its student team
+    if t in ONCE_A_CLUB or t in OWN_CLUB:
+        return "club"
+    if re.search(r"(?i)\((?:[^()]* )?youth(?: academy| team)?\)$", title or ""):
+        return "youth"
     if re.search(r"(?i)\b(?:reserves?|under-2\ds?|b team|II) (?:and|&) academy\b", t):       # one page for the second team and the boys: whoever is listed there as a senior played for the second team
         return "reserve"
-    if YOUTH.search(t) and not re.search(r"(?i)football clubs in", cat) or re.search(r"(?i)\byouth team|football academy|academies", cls + cat) and not re.search(r"(?i)football clubs in|soccer clubs in", cat):
-        return "youth"
-    if t in ONCE_A_CLUB:
-        return "club"
+    if YOUTH.search(t) and not re.search(r"(?i)football clubs in", cat) or re.search(r"(?i)\byouth team|football academy|academies", cls + cat) and not re.search(r"(?i)football clubs in|soccer clubs in", cat) and not RESERVE.search(t):
+        # Puskás Akadémia plays in the first division and Muhoroni Youth is a men's club, whatever they are called
+        own = league and not JUNIOR_LEAGUE.search(league) and not IS_ACADEMY.search(lead[:400]) and not re.search(r"(?i)\(youth\)$|\bU-?\s?\d\d\b|\bunder-?\s?\d\d|\bcantera\b", t)
+        return "club" if own else "youth"
     if t in RESERVE_NAMES or RESERVE.search(t) or re.search(r"(?i)reserve team|reserve side", cls) or re.search(r"(?i)reserve teams?\b", cat):
         return "reserve"
-    if re.search(r"(?i)representative teams|all-star|\bXI\b|Santosh Trophy teams", cat + t):
-        return "representative"
+    if re.search(r"(?i)representative teams|Santosh Trophy teams", cat) or title in SELECTIONS or not club and (re.search(r"\bXI\b(?!['’])", t) or re.search(r"(?i)representative teams|all-star", t)):
+        return "representative"                      # "The Football League XI"; Irvine Meadow XI and New York Hakoah are clubs
     return "club"
 
 

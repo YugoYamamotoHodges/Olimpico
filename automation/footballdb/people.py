@@ -492,8 +492,9 @@ def split_states(rows, ev, order, ctx, pid, issues):
     if not lines:
         return
     until = lambda s: NOW if s["open"] else s["end"] or s["start"]
+    nation = lambda t: ctx.countries.row[ctx.teams[t]["country"]]["name"]
     def fits(s):                                       # the teams that existed in those years; 2006 alone proves neither side of the break
-        there = [t for t, (a, b) in era.items() if s["start"] <= b and until(s) >= a and (s["team"] == t or ctx.countries.row[ctx.teams[t]["country"]]["name"] != "Montenegro")]
+        there = [t for t, (a, b) in era.items() if s["start"] <= b and until(s) >= a and (s["team"] == t or nation(t) != "Montenegro" and (nation(t), nation(s["team"])) != ("Serbia", "Montenegro"))]
         return [t for t in there if not (len(there) > 1 and max(s["start"], era[t][0]) == min(until(s), era[t][1]) == 2006)]
     if all(fits(s) == [s["team"]] for s in lines):
         return

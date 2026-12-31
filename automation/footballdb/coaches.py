@@ -16,18 +16,45 @@ def _year(s):
     return int(s[:4]) if s else None
 
 
-def _match(spells, team, start, end, slack=1):
-    """The spell at this team that starts within a year of the given start, or overlaps it."""
+def _match(spells, team, start, end, slack=1, src=None):
+    """The spell at this team that starts within a year of the given start, or overlaps it. Of two that fit equally well (twice in one year), the one this source hasn't spoken of yet."""
     same = [s for s in spells if s["team"] == team]
     if start:
         near = [s for s in same if s["start"] and abs(s["start"] - start) <= slack]
         if near:
-            return min(near, key=lambda s: (abs(s["start"] - start), abs((s["end"] or 2027) - (end or 2027))))
+            return min(near, key=lambda s: (abs(s["start"] - start), abs((s["end"] or 2027) - (end or 2027)), src in s["src"]))
         over = [s for s in same if s["start"] and s["start"] <= start <= (s["end"] or 2027)]
         if over:
             return over[0]
         return None
     return same[0] if len(same) == 1 else None
+
+
+def one_job(heads, ctx, mid, issues):
+    """A club's list of managers starts before the club does (Cesena FC names the men of AC Cesena), and his statistics table may link the whole sports club or a namesake. The same years at two clubs
+    that share a name or a history are one job: at the club his career box names, unless only the other existed then."""
+    def close(a, b):
+        ends = [NOW if s["open"] else s["end"] or s["start"] for s in (a, b)]
+        return a["start"] and b["start"] and abs(a["start"] - b["start"]) <= 1 and abs(ends[0] - ends[1]) <= 1
+    club = lambda t: ctx.teams[t]["kind"] == "club"
+    weight = lambda s: ("W" in s["src"], len(s["src"]))
+    for s in sorted(heads, key=weight):
+        if "W" in s["src"] or not club(s["team"]):
+            continue
+        same = [x for x in heads if x["team"] != s["team"] and club(x["team"]) and weight(x) > weight(s) and close(x, s) and (x["team"] in ctx.line.get(s["team"], ()) or ctx.related(x["team"], s["team"]))]
+        if len(same) != 1:
+            continue
+        x, other = same[0], s["team"]
+        years = x["start"], NOW if x["open"] else x["end"] or x["start"]
+        if ctx.cannot_be(x["team"], *years) and not ctx.cannot_be(other, *years):
+            x["team"], other = other, x["team"]
+        issues.add("manager_spells", mid, x["team"], "team_id", ctx.name_of(x["team"]), ctx.name_of(other), "".join(sorted(x["src"])), "".join(sorted(s["src"])), 1)
+        x["src"] |= s["src"]
+        for a, b in (("from", "from_p"), ("to", "to_p")):
+            if s[a] and (not x[a] or s[b] == "day" and x[b] != "day"):
+                x[a], x[b] = s[a], s[b]
+        x["wdl"] = x["wdl"] or s["wdl"]
+        heads.remove(s)
 
 
 def managing(p, mid, title, wd, ctx, issues, around):
@@ -71,7 +98,7 @@ def managing(p, mid, title, wd, ctx, issues, around):
         note = (r.get("note") or "").lower()
         if any(w in note for w in ("assistant", "youth", "u1", "u2", "women")):
             continue
-        s = _match(heads, t, _year(r["from"]), _year(r["to"]))
+        s = _match(heads, t, _year(r["from"]), _year(r["to"]), src="S")
         if not s:
             if any(x["team"] == t and x["start"] and abs(x["start"] - _year(r["from"])) <= 1 for x in staff):
                 continue
@@ -83,7 +110,8 @@ def managing(p, mid, title, wd, ctx, issues, around):
             s["wdl"] = w
     # manager lists and navigation boxes of the clubs
     for t, r in ctx.managed_lists.get(title, ()):
-        s = _match(heads, t, r["start"], r["end"])
+        t = ctx.in_time(t, r["start"], r["end"])
+        s = _match(heads, t, r["start"], r["end"], src="L")
         if s:
             s["src"].add("L")
             if r.get("caretaker") and s["role"] == "manager" and (r["end"] or 0) - (r["start"] or 0) <= 1 and "S" not in s["src"]:
@@ -127,6 +155,7 @@ def managing(p, mid, title, wd, ctx, issues, around):
         elif r["games"] >= 3 and not any(x["team"] == t for x in staff):
             s = add(t, _year(r["first"]), _year(r["last"]), False, "manager" if r["games"] >= 10 else "caretaker", "T")
             s["from"], s["to"], s["from_p"], s["to_p"] = r["first"], r["last"], "month", "month"
+    one_job(heads, ctx, mid, issues)
     for s in heads:
         if s["from"] and s["to"] and s["to"] < s["from"]:
             s["to"], s["to_p"] = None, None

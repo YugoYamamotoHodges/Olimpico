@@ -409,7 +409,7 @@ class Builder:
         ctx, n = self.ctx, Counter()
         self.out, self.issues, ctx.new_teams = defaultdict(list), Issues(), []
         if kind == "pages":
-            for batch in chunks(read_file(job), 1500):
+            for batch in chunks((p for p in read_file(job) if ctx.copy_in.get(p["title"], job) == job), 1500):
                 ids = {p["title"]: ctx.titles.id_of(p["title"]) for p in batch}
                 wdp = load_wikidata_people(self.wcon, [i for i in ids.values() if i < NO_WIKIDATA])
                 twins = [i for i in ids.values() if i in self.twins]
@@ -911,13 +911,29 @@ def pulled_down(r):
     return any(d and not (r["opened"] and d < r["opened"]) for d in (r["closed"], r["demolished"]))
 
 
-_NO_TOWN = re.compile(r"(?i)\b(?:road|street|avenue|boulevard|highway|motorway|lane|drive|university|college|campus|stadium|park|square|plaza|way|route|weg|allee|ulitsa|prospekt|rue|via|calle|avenida|rua|carretera|interstate|complex)\b|\bst(?:$|\.?\s*&)|stra(?:ß|ss)e\b|\d|^.$")
 _TOWN_KIND = re.compile(r"(?i)\b(?:city|town|municipality|municipalit[àé]|village|commune|comune|settlement|metropolis|capital|megacity|seat|locality|burgh|borough|urban|rural community|community of cyprus|populated place|chōchō)\b")
 _REGION_KIND = re.compile(r"(?i)\b(?:state|province|county|region|governorate|prefecture|council area|country|autonomous|oblast|krai|department|voivodeship|territory|division|constituent)\b")
 _PART_KIND = re.compile(r"(?i)\b(?:district|borough|area|part|quarter|suburb|neighbou?rhood|ward|demarcation|arrondissement|barrio|locality|sector)s? (?:of|in) (?:the )?([^|]+?)(?: \||$)")
 _REGION = re.compile(r"(?i)\((?:[\w.]+ )*(?:state|province|region|department|county|governorate|prefecture)\)$|\b(?:province|county|region|department|governorate|prefecture|oblast|krai|voivodeship|state)$")
 _PART = re.compile(r"(?i)\((?:area|suburb|district|neighbou?rhood|quarter|borough|ward)\)$|\bdistrict$")
 _NO_TOWN = re.compile(r"(?i)\b(?:road|street|avenue|boulevard|blvd|highway|motorway|lane|drive|way|route|weg|allee|ulitsa|ulica|prospekt|rue|via|viale|piazza|piazzale|corso|calle|avenida|av|rua|carretera|calzada|jalan|marg|interstate|university|college|campus|stadium|park|square|plaza|complex|postcodes?|postal)\b|\bst(?:$|\.?\s*&)|stra(?:ß|ss)e\b|\d|^.$")
+
+
+# where a club's page says it is at home: "Football clubs in London", "Sport in Grimsby", "is a football club based in Horwich, Greater Manchester"
+_CLUBS_IN = re.compile(r"(?i)^(?:(?:defunct|former|professional|amateur|men's|association|military|jewish) )*(?:football|soccer|association football) (?:clubs?|teams?)(?: (?:based|established))? in (?:the )?(?:city of )?(.+)$")
+_SPORT_IN = re.compile(r"(?i)^(?:(?:defunct|multi-sport) )*sports?(?: clubs| teams)?(?: and teams| clubs)? in (?:the )?(?:city of )?(.+)$")
+_CAPITAL = r"[A-ZÀ-ÞĀ-ŽȘȚ‘’'ʻ0-9][\w’'‘ʻ`.\-–/]*"
+_BASED_IN = re.compile(r"\b(?:based|located|situated|headquartered|hailing|playing|plays|club|team|side|representing) (?:in|from|at|out of) (?:the )?((?:[a-z]+ ){0,5}?" + _CAPITAL + r"[^;(\n]{0,90})")
+_THEN = re.compile(r"(?<!\bSt)(?<!\bSta)(?<!\bSte)\. |\.$|\b(?:which|that|who|and|currently|founded|playing|competing|where|with|whose|competes?|plays?|established|formed|moving|being|on the|based)\b")
+_WITHIN = re.compile(r",? (?:a |an |the )?(?:[a-z-]+ )?(?i:neighbou?rhoods?|districts?|areas?|regions?|suburbs?|suburban town|parts?|quarters?|sections?|boroughs?|settlement|town|village|municipality|city|wards?) (?:of|in|outside|near) (?:the )?(?:city of |capital )?| in (?:the )?(?:city of |capital )?")
+_AROUND = re.compile(r"(?i)[ -](?:metropolitan area|metroplex|metro area|agglomeration|urban area|conurbation|capital[- ]region|area(?! (?:of|in)\b))\b.*$")
+_QUARTER = re.compile(r"^(?:(?:North|South|East|West|Central|Greater|Inner|Outer|Northern|Southern|Eastern|Western|Downtown)[- ]?(?:East|West|Eastern|Western|Central)? ?)+(?=[A-ZÀ-Þ])")
+_A_NAME = re.compile(r"(?:[A-ZÀ-ÞĀ-ŽȘȚ‘’'ʻ][\w’'‘ʻ`.\-–]+|de|del|la|las|los|el|al|da|do|dos|di|du|des|le|les|sur|sous|am|an|der|im|bei|ob|unter|upon|on|the|y|e|i|ved|på)(?: |$)")
+_LEAGUE = re.compile(r"(?i)\b(?:liga|league|division|divisi[oó]n|divis[ãa]o|serie|championship|deild|stadium|stadion|arena|cup|premier|first|second|third|tier|ligue|bundesliga|superliga|eredivisie|veikkausliiga|allsvenskan|eliteserien|campionato|campeonato)\b")
+_NOT_A_CITY = {fold(x) for x in "Bedfordshire Berkshire Buckinghamshire Cambridgeshire Cheshire Cornwall Cumbria Derbyshire Devon Dorset Essex Gloucestershire Hampshire Herefordshire Hertfordshire Kent Lancashire Leicestershire Lincolnshire Merseyside Norfolk "
+               "Northamptonshire Northumberland Nottinghamshire Oxfordshire Rutland Shropshire Somerset Staffordshire Suffolk Surrey Sussex Warwickshire Wiltshire Worcestershire Yorkshire Trafford Tameside Wirral Sefton Kirklees Calderdale Knowsley Mayenne Vienne Creuse Meuse".split()}
+_TOWN_OF = {"Orlando Pirates F.C.": "Johannesburg"}                 # from the township of Orlando in Soweto, not from Florida
+_CITY_STATES = {"singapore", "san marino", "gibraltar", "monaco", "macau", "hong kong"}
 
 
 class Towns:
@@ -938,7 +954,7 @@ class Towns:
         self.known, self.towns = regions, towns
         self.own_title = {fold(base_title(t)) for links in venues for t in links if re.search(r"\(.*\)$", t) and _REGION.search(t)}       # there is a "São Paulo (state)", so a link to "São Paulo" means the city
         self.loose = {fold(name) for name, kind, _ in places if re.search(r"(?i)\bdistrict of|\bquarter\b|\binner city\b", kind)}
-        self.city = {x: c for x, c in parts.items() if self.plain(c) in self.seats and self.plain(c) != x and regions[fold(c)] * 2 < towns[self.plain(c)]}
+        self.city = {x: c for x, c in parts.items() if self.plain(c) in self.seats and self.plain(c) != x and fold(c) not in self.countries and regions[fold(c)] * 2 < towns[self.plain(c)]}
         self.before = defaultdict(set)
         for links in venues:
             names = [fold(x) for x in self.names(links)]
@@ -972,13 +988,124 @@ class Towns:
             near += [x for x in (re.sub(r"(?i) (?:city|town)$", "", a), a) if x and fold(x) not in self.countries | self.regions and not _REGION.search(x)]      # "Glasgow City" is Glasgow; Salt Lake City keeps its name
         same = {fold(x) for x in near}
         linked, written = self.names(links), self.names([x for x in re.split(r"[,\n]", text) if x.strip()])
+        if "Cape Verde" in text or "Cape Verde" in links:                 # Santiago is an island there
+            linked, written = ([x for x in xs if fold(x) != "santiago"] for xs in (linked, written))
         town = lambda x: fold(x) not in self.regions and (not _NO_TOWN.search(x) or fold(x) in same)
         return self.best(linked, written) or self.best(written) or self.best(near) or next((x for x in linked if fold(x) in same), None) or next(filter(town, linked + written), None) \
             or (near[-1] if near else None) or next((x for x in linked + written if self.towns[fold(x)]), None) or next((base_title(x).split(",")[0] for x in links if _PART.search(x) or fold(base_title(x)) in self.countries and self.towns[fold(base_title(x))]), None)
 
 
+    def tidy(self, x):
+        """"La Plata Partido" is La Plata, "Westfield Falkirk Scotland" is Falkirk, and "Arthur & Mary Sts" is no town."""
+        if not x:
+            return None
+        y = re.sub(r"^London Borough of .+", "London", x)
+        y = re.sub(r"(?i)^(?:canton|commune|municipality|city|(?:(?:county|metropolitan|royal) )?borough) of (?:the )?| (?:partido|canton|municipality|city municipality)$", "", y)
+        if y != x and (self.is_town(y) or x.endswith("Partido")):
+            return y
+        if self.is_town(x):
+            return x
+        if x.startswith("Canton of ") or re.search(r"(?i)&|\bcnr\b|\bcorner\b|\b(?:sts?|ave?|rd)\.?$", x):
+            return None
+        words = re.sub(r"(?i) district$", "", x).split()
+        if x.endswith("istrict") and self.is_town(" ".join(words)):
+            return " ".join(words)
+        if len(words) > 2 and fold(words[-1]) in self.countries:
+            return next((w for a in range(len(words) - 1) if self.towns[fold(w := " ".join(words[a:-1]))]), x)
+        return x
+
+    def abroad(self, areas, own=()):
+        """Armenia in Colombia and Trinidad in Bolivia bear the names of countries. own: the names of the country the club is in."""
+        return next((a for a in areas if a and fold(a) in self.countries and fold(a) not in own and self.towns[fold(a)]), None)
+
+    def in_category(self, cats, rx):
+        """The best known town of those that the categories name."""
+        got = {}
+        for c in cats:
+            if (m := rx.match(c)) and not _REGION.search(m[1]) and not re.search(r"(?i)\((?:county|state|province|region|island|autonomous community|department|canton|district|prefecture|governorate|voivodeship|oblast|republic|country)\)|\bcounty\b|\bprovince\b|\bmetropolitan|\bstate\b", m[1]):
+                x = base_title(m[1]).split(",")[0].strip()                     # "Birmingham, West Midlands", "Rio de Janeiro (city)"
+                if fold(x) not in self.countries | _NOT_A_CITY and (self.is_town(x) or re.search(r"\((?:city|town|municipality|commune)\)$", m[1])):
+                    got[x] = self.towns[fold(x)]
+        return max(got, key=got.get) if got else None
+
+    def is_town(self, x):
+        return fold(x) in _CITY_STATES or fold(x) in self.seats or fold(x) in self.own_title and self.towns[fold(x)] > 0
+
+    def told(self, text):
+        """(the first town we know in "Stratford, East London, England", "the Boavista neighborhood of Porto" or "the Philadelphia metropolitan area", the first name of any kind);
+        a part of a city counts as the city."""
+        written = spare = None
+        parts = _WITHIN.sub(", ", " " + _AROUND.sub("", re.sub(r"^[^,]*\bcapital(?: city)? (?=[A-ZÀ-Þ])", "", text))).split(",")
+        for n, part in enumerate(parts):
+            x = re.sub(r"^(?:[a-zà-ÿ'’\-]+ )+|^(?:City|Town|Municipality|Commune) of | (?:City )?Municipality$|\s*\.$", "", part.strip(" .\"“”"))
+            for x in dict.fromkeys((x, _QUARTER.sub("", x))):
+                if fold(x) in self.countries and fold(" ".join(parts[n + 1:n + 2])) in self.countries - {fold(x)}:
+                    return x, None                                  # "Armenia, Colombia"
+                if not x or not x[0].isupper() or fold(x) in self.countries - _CITY_STATES or _REGION.search(x) or fold(x) in _NOT_A_CITY:
+                    continue
+                if fold(x) in self.city or self.is_town(x):
+                    return self.city.get(fold(x), x), written
+                if fold(x) in self.regions:
+                    spare = spare or x
+                elif not written and not _LEAGUE.search(x) and not _NO_TOWN.search(x) and re.fullmatch(f"(?:{_A_NAME.pattern}){{1,5}}", x):
+                    written = x
+        return None, written or spare                              # Falkirk is a town and a council area
+
+    def of_club(self, names, cats, lead, areas, ground=None, own=()):
+        """(the town a club is known by, the big city around it if that is another one): Getafe is in Getafe, Aston Villa in Birmingham, Anderlecht in Anderlecht and Brussels.
+        names: all its names; areas: the places Wikidata has; ground: the town of its stadium; own: the names of its country. The category "Football clubs in London" counts for more than an office in Formello,
+        and of two towns the one in the club's own name wins."""
+        big, small, near, written = self.in_category(cats, _CLUBS_IN), self.in_category(cats, _SPORT_IN), None, None
+        if names[0] in _TOWN_OF:
+            return _TOWN_OF[names[0]], None
+        first, namesake = (lead or "")[:700], self.abroad(areas, own)
+        for m in _BASED_IN.finditer(first):
+            near, other = self.told(_THEN.split(m[1])[0])
+            written = written or other
+            if near:
+                break
+        areas = [re.sub(r"^London Borough of .+|(?i:^(?:canton|municipality|commune|city) of | (?:city )?municipality$| district$|-(?:shi|ku)$)", lambda m: "London" if m[0].startswith("London B") else "", a) for a in areas
+                 if not _NO_TOWN.search(a) and not re.search(r"(?i)\b(?:cent(?:re|er)|palace|domaine|rating|barrio|headquarters)\b", a)]
+        seat, ground = self.pick("", [], areas) if areas else None, self.city.get(fold(ground or ""), ground)
+        called = " " + " ".join(fold(x) for x in names if x) + " "
+        inside = lambda x: x and f" {fold(x)} " in called
+        if big and near and fold(big) == fold(near):
+            town = big
+        else:
+            town = next(filter(inside, (big, near, small)), None) or (None if near else next(filter(inside, (seat, ground)), None)) \
+                or (written if inside(written) and self.towns[fold(near or "")] < 15 else None)                 # "Macedo de Cavaleiros, Bragança", but Istanbul for "Karagümrük, Istanbul"
+        if not town and big and (f" {fold(big)}" in " " + fold(first) or fold(big) in {fold(x or "") for x in (seat, ground, *areas)} or not (near or seat)):
+            town = big
+        town = town or near or small or seat or big or (ground if ground and self.is_town(ground) else None)
+        if not town or not self.is_town(town):                     # nothing we know: a town in its name ("Gold Coast United"), or what its page says
+            words = re.findall(r"[\w'’.\-]+", base_title(names[0] or ""))
+            runs = [" ".join(words[a:b]) for n in range(len(words), 0, -1) for a in range(len(words) - n + 1) for b in [a + n]]
+            town = next((x for x in runs if fold(x) in self.seats and self.towns[fold(x)] >= 2 and len(x) > 3 and x[0].isupper() and not x.isupper()), None) or town or written or ground or next((a for a in areas if fold(a) not in self.countries - _CITY_STATES), None)
+        if not town:
+            return namesake, None
+        town = self.tidy(town) or town
+        town = next((a for a in areas if a != town and base_title(a).split(",")[0] == town), town)          # "Frankfurt (Oder)", "Washington, D.C."
+        own = fold(base_title(town).split(",")[0])
+        around = next((x for x in (big, small, near if town != big else None) if x and fold(x) != own and self.towns[fold(x)] > self.towns[own] and (f" {fold(x)}" in " " + fold(first) or fold(x) in map(fold, areas))), None)
+        return town, around
+
+
 def display_name(ctx, t):
-    """The everyday name: what most players' pages call it."""
+    """The everyday name; a second or youth team never bears the bare name of its club."""
+    name = everyday_name(ctx, t)
+    if t["kind"] in ("reserve", "youth"):
+        up = ctx.teams.get(t.get("parent"))
+        own = base_title(t["title"]) if t["title"] else t.get("label") or ""
+        above = everyday_name(ctx, up) if up else None
+        if re.search(r"(?i)\((?:[^()]* )?youth(?: academy| team)?\)$", t["title"] or ""):
+            return f"{above or everyday_name(ctx, {**t, 'kind': 'club'})} youth"       # "Real Madrid CF (youth)"
+        if above and fold(name) == fold(above):
+            return own if fold(own) not in {fold(above), fold(base_title(up["title"] or ""))} else f"{above} {'B' if t['kind'] == 'reserve' else 'youth'}"
+    return name
+
+
+def everyday_name(ctx, t):
+    """What most players' pages call it."""
     c = ctx.shown.get(t["id"])
     page = t["page"]
     if t["title"] in ONCE_A_CLUB:
@@ -1140,7 +1267,10 @@ class Places:
                             k["to"] = as_year(e)
         name_of = {}
         here = Counter(c for i in (*ctx.teams, *venues) for prop in ("P159", "P131") for c in wd.items(i, prop))
-        towns = Towns(ctx.countries.by_name, [(wd.label(c) or "", " | ".join(wd.label(k) or "" for k in wd.items(c, "P31")), n) for c, n in here.items()], [r["location_links"] or [] for r in venues.values()])
+        towns = self.towns = Towns(ctx.countries.by_name, [(wd.label(c) or "", " | ".join(wd.label(k) or "" for k in wd.items(c, "P31")), n) for c, n in here.items()], [r["location_links"] or [] for r in venues.values()])
+        names_of = self.names_of = defaultdict(set)
+        for nm, c in ctx.countries.by_name.items():
+            names_of[c].add(fold(nm))
         for sid, r in venues.items():
             for nm in [base_title(r["title"]), r["name"], *[f[0] for f in r["former"]], *r["nicknames"], *ti.names.get(r["title"], [])]:
                 name_of.setdefault(fold(re.sub(r"\s*\(.*?\)\s*$", "", nm)), set()).add(sid)
@@ -1186,8 +1316,9 @@ class Places:
             if cl and (op and cl < op or sid in in_use or cl > (self.b.a.dump_date or "9999")):       # closed for a rebuild years ago, or a closure still to come
                 cl = clp = None
             shut = bool(cl) or sid not in in_use and (pulled_down(r) or any(re.search(r"(?i)^(?:defunct|demolished|former) (?:association )?(?:football|soccer|sports) (?:venues|stadiums|grounds)", c) for c in r["cats"]))
-            city = towns.pick(r["location"] or "", r["location_links"] or [], [wd.label(c) for prop in ("P131", "P276") for c in wd.items(sid, prop)]) \
-                or towns.pick("", [], [wd.label(c) for x in r["tenants"] for t in [ctx.team_id(x["team"])] if t for c in wd.items(t, "P159")])       # only a street is given: the town of the club that plays there
+            near, own = [wd.label(c) for prop in ("P131", "P276") for c in wd.items(sid, prop)], names_of[cid]
+            city = towns.tidy(towns.pick(r["location"] or "", r["location_links"] or [], near)) or towns.abroad([*near, *(base_title(x).split(",")[0] for x in r["location_links"] or [])], own) \
+                or towns.tidy(towns.pick("", [], [wd.label(c) for x in r["tenants"] for t in [ctx.team_id(x["team"])] if t for c in wd.items(t, "P159")]))       # only a street is given: the town of the club that plays there
             self.out["stadiums"].append({"stadium_id": sid, "name": base_title(r["title"]), "full_name": r["full_name"] if r["full_name"] and fold(r["full_name"]) != fold(base_title(r["title"])) else None, "search_name": norm(base_title(r["title"])), "city": city[:80] if city else None, "country_id": cid,
                                          "latitude": coord[0] if coord else None, "longitude": coord[1] if coord else None, "capacity": cap if cap is None or cap <= 300000 else None, "capacity_most": max([x for x in (cap, r.get("capacity_most")) if x and x <= 300000], default=None), "opened": op, "opened_precision": opp if op else None, "closed": cl, "closed_precision": clp if cl else None,
                                          "is_open": int(not shut), "is_training_ground": int(sid in training), "surface": r["surface"], "owner": r["owner"], "architect": r["architect"], "record_attendance": r["record_attendance"] if r["record_attendance"] and r["record_attendance"] > 500 else None, "record_details": r["record_attendance_text"],
@@ -1313,7 +1444,7 @@ class Places:
         tm_of = {}
         for c, t in ctx.tm_team.items():
             tm_of.setdefault(t, c)
-        rows = {}
+        rows, ground_in = {}, {s["stadium_id"]: s["city"] for s in self.out["stadiums"]}
         for tid, t in ctx.teams.items():
             if t["kind"] is None or t["kind"] == "other" and tid not in needed or (not t["page"] and tid not in needed):
                 continue
@@ -1323,8 +1454,9 @@ class Places:
             if league not in comp:
                 league = self.updater_league(p, tid)
             name = display_name(ctx, t) or t["title"] or str(tid)
-            city = next((wd.label(c) for prop in ("P159", "P131") for c in wd.items(tid, prop) if wd.label(c)), None)
-            rows[tid] = {"team_id": tid, "name": name[:120], "full_name": p.get("full_name"), "short_name": p.get("short_name"), "search_name": norm(name), "team_type": t["kind"], "parent_team_id": None, "country_id": t["country"], "city": city,
+            areas = [wd.label(c) for prop in ("P159", "P131") for c in wd.items(tid, prop) if wd.label(c)]
+            city, metro = self.towns.of_club([t["title"], p.get("name"), p.get("full_name"), t.get("label"), name], p.get("cats") or (), p.get("lead"), areas, ground_in.get(self.main_ground.get(tid)), self.names_of[t["country"]]) if t["kind"] in ("club", "reserve", "youth", "college") else (None, None)
+            rows[tid] = {"team_id": tid, "name": name[:120], "full_name": p.get("full_name"), "short_name": p.get("short_name"), "search_name": norm(name), "team_type": t["kind"], "parent_team_id": None, "country_id": t["country"], "city": city, "metro_city": metro,
                          "founded": f, "founded_precision": fp if f else None, "dissolved": g, "is_active": int(not gone), "league_id": league, "stadium_id": self.main_ground.get(tid), "shirt_colour": p.get("home_shirt"), "shorts_colour": p.get("home_shorts"), "socks_colour": p.get("home_socks"),
                          "owner": p.get("owner"), "chairman": p.get("chairman"), "website": p.get("website"), "wikidata_id": f"Q{tid}" if tid < NO_WIKIDATA else None, "wikipedia_title": t["title"], "transfermarkt_id": tm_of.get(tid), "languages": to_int(wd.one(tid, "sitelinks")) or (1 if p else 0),
                          "sources": ("W" if p else "") + ("D" if tid in wd.f else "") + ("T" if tid in tm_of else "") or "W"}

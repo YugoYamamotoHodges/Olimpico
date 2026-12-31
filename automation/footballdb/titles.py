@@ -54,9 +54,13 @@ def read_file(path):
             yield json.loads(line)
 
 
+def fact_files(folder, suffix):
+    return sorted(glob.glob(os.path.join(folder, "*" + suffix)))
+
+
 def read_facts(folder, suffix):
     """Every record in the .people.zst or .facts.zst files, one at a time."""
-    for path in sorted(glob.glob(os.path.join(folder, "*" + suffix))):
+    for path in fact_files(folder, suffix):
         yield from read_file(path)
 
 

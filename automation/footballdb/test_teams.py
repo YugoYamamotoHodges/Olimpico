@@ -33,6 +33,17 @@ from teams import SECOND_TEAM, team_kind, written_ground
     ("Spain national under-21 football team", "national", [], [], "", "national youth"),
     ("Hammarby IF", "wikidata", [], [], "women's association football team in Stockholm, Sweden", None),
     ("The Football League XI", "club", [], [], "", "representative"),
+    ("Irvine Meadow XI F.C.", "club", ["Football clubs in Scotland"], ["association football club"], "", "club"),
+    ("London XI", "club", ["Football clubs in London"], [], "", "representative"),
+    ("Beijing Chengfeng F.C.", "club", ["Football clubs in Xi'an", "Football clubs in China"], ["association football club"], "", "club"),
+    ("National Sports Training Center football team", "club", ["Football in Taiwan"], ["association football club"], "", "club"),
+    ("Taichung Futuro F.C.", "club", ["Football clubs in Taiwan"], ["association football club"], "", "club"),
+    ("Milan Futuro", "club", ["Football clubs in Milan"], [], "", "reserve"),
+    ("C.D. Clan Juvenil", "club", ["Football clubs in Honduras"], [], "", "club"),
+    ("Barcelona Juvenil A", "wikidata", [], [], "", "youth"),
+    ("Loudoun United FC", "club", ["Reserve team soccer in the United States"], [], "", "club"),
+    ("Real Monarchs", "club", ["Reserve team soccer in the United States"], [], "", "reserve"),
+    ("Puskás Akadémia FC II", "club", ["Football academies in Europe"], [], "", "reserve"),
 ])
 def test_team_kind(title, box, cats, classes, about, want):
     assert team_kind(title, title, box, cats, classes, about) == want
@@ -76,3 +87,15 @@ def test_first_lines_of_a_second_team():
     assert SECOND_TEAM.search("Estudiantes de Murcia ... Founded in 2016, it was the reserve team of FC Jumilla")
     assert not SECOND_TEAM.search("The club was a reserve team of SD Huesca from 2011 to 2019")
     assert not SECOND_TEAM.search("founded on 14 October 1925 by what was the reserve side of VfL 05 Heide")
+
+
+@pytest.mark.parametrize("title, cats, league, lead, want", [
+    ("Puskás Akadémia FC", ["Football academies in Europe"], "Nemzeti Bajnokság I", "Puskás Akadémia Football Club is a professional football club based in Felcsút, Hungary.", "club"),
+    ("Muhoroni Youth F.C.", ["Kenyan Premier League clubs"], "Kenyan Premier League", "Muhoroni Youth Football Club is a football club from Muhoroni, Kenya", "club"),
+    ("Chelsea F.C. Academy", [], "Professional Development League", "The Chelsea F.C. Academy is the academy of Chelsea Football Club", "youth"),
+    ("Ottawa Fury FC Academy", [], "Première Ligue de soccer du Québec", "Ottawa Fury FC Academy was the youth academy and development system of Canadian soccer club Ottawa Fury FC.", "youth"),
+    ("Real Madrid CF (youth)", [], "División de Honor Juvenil de Fútbol", "", "youth"),
+    ("FC Flora U19", [], "II Liiga", "FC Flora U19 Tallinn is a football club, based in Tallinn, Estonia.", "youth"),
+])
+def test_academies_that_are_clubs(title, cats, league, lead, want):
+    assert team_kind(title, title, "club", cats, [], league=league, lead=lead) == want
