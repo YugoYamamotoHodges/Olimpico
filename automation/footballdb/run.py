@@ -1,6 +1,6 @@
 """Builds the whole football database with one command, on Windows, Mac or Linux.
 
-    pip install -r requirements.txt
+    python -m pip install -r requirements.txt
     python run.py                      everything, into the folder football-data next to this file
 
 It can be stopped at any time. Run the same command again and it carries on from the step it was at.

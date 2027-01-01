@@ -4,11 +4,11 @@ One relational database of players, clubs, stadiums and managers, joined by ids.
 
 ## Build it on your own computer
 
-You need [Python 3.10 or newer](https://www.python.org/downloads/) (on Windows, tick "Add python.exe to PATH"), about 8 GB of free disk and 8 GB of memory.
+You need [Python](https://www.python.org/downloads/) 3.11 or newer, about 8 GB of free disk and 8 GB of memory. On Windows that page offers the Python install manager: install it and open a new Command Prompt, then the lines below work.
 
 ```
 cd automation/footballdb
-pip install -r requirements.txt
+python -m pip install -r requirements.txt
 python run.py
 ```
 
@@ -22,7 +22,7 @@ It takes a few hours, most of it downloading. Stop it whenever you like and run 
 | `python run.py --from build` | rebuild after editing `corrections.csv` (about 10 minutes) |
 | `python check_prompts.py football-data/football.db prompts.json` | compare the database with prompts already played |
 | `python load_postgres.py football-data/football.db` | copy it into Supabase, in a schema the public site can't read (about 830 MB) |
-| `python load_postgres.py football-data/football.db --small` | the same in about 450 MB, for a free Supabase project: every list of players, managers, first teams, countries and stadiums stays complete, and so do the university teams. Left out: each season and each stay on its own, youth and second teams, leagues below the fourth level, assistants and the log of disagreements |
+| `python load_postgres.py football-data/football.db --small` | the same in about 450 MB, for a free Supabase project. Give that project an organization of its own: the 500 MB of the free plan [count for a whole organization](https://supabase.com/docs/guides/platform/billing-on-supabase), and when they are passed every project in it can be restricted. Every list of players, managers, first teams, countries and stadiums stays complete, and so do the university teams. Left out: each season and each stay on its own, youth and second teams, leagues below the fourth level, assistants and the log of disagreements |
 | `python -m pytest -q` | the tests for the reading and comparing rules |
 
 **The database, `prompts.json` and anything `check_prompts.py` prints contain answers. Never put them in this repository.** `football-data/` is in `.gitignore`.
@@ -72,10 +72,11 @@ WHERE n.name = 'Scotland' AND c.kind = 'league' AND x.level = 1 AND x.certain AN
 -- every ground that was the home of a Premier League club
 SELECT DISTINCT s.name FROM team_seasons x JOIN stadiums s USING (stadium_id) JOIN competitions c ON c.competition_id = x.league_id WHERE c.wikipedia_title = 'Premier League';
 
--- everyone who played for both Arsenal and Chelsea
-SELECT player FROM team_players WHERE team = 'Arsenal' AND has_played IS NOT FALSE
+-- everyone who played for both Arsenal and Chelsea. Ask by id: there are four clubs called Arsenal, and two players called Glen Johnson
+SELECT team_id, name, city, languages FROM teams WHERE name IN ('Arsenal', 'Chelsea') ORDER BY languages DESC;
+SELECT player_id, player FROM team_players WHERE team_id = 9617 AND has_played IS NOT FALSE
 INTERSECT
-SELECT player FROM team_players WHERE team = 'Chelsea' AND has_played IS NOT FALSE;
+SELECT player_id, player FROM team_players WHERE team_id = 9616 AND has_played IS NOT FALSE;
 ```
 
 ### Columns that say how sure we are

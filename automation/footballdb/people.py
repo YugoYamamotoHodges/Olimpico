@@ -606,12 +606,15 @@ def judge(pid, p, ev, ctx, issues, tm=None, born=None, footballer=True, fame=0):
     has_box = bool(p and p.get("senior"))
     has_nat = bool(p and p.get("national"))
     moves = len(tm["moves"]) if tm else 0
+    guests = {c.split(" wartime guest")[0].split(" guest")[0] for c in (p or {}).get("cats", ()) if c.endswith("guest players")}
     second = {ctx.teams[t].get("parent") for t, e in ev.items() if (e.spells or e.seasons) and ctx.teams[t]["kind"] in ("reserve", "youth")}
     for t, e in ev.items():
         info = ctx.teams[t]
         kind = info["kind"]
         national = kind in ("national", "national youth")
         real = [s for s in e.spells if not (s["note"] and (NOT_REAL.search(s["note"]) or INDOOR.search(s["note"])))]
+        if guests and "C" not in e.src and info.get("title") in guests:      # Eddie Hapgood at Chelsea in 1944, whose page says "guest" only in a category
+            real = [s for s in real if s["start"] and not (1914 <= s["start"] <= 1919 or 1939 <= s["start"] <= 1946)]
         tm_apps = add_up(r["apps"] for r in e.tm)
         listed_apps = max([r["apps"] for r in e.lists if r.get("apps") is not None] or [0])
         support = len({"A" if s in "WSC" else s for s in e.src})

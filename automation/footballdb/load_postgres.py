@@ -1,10 +1,13 @@
 """Copies football.db into a Postgres database such as Supabase.
 
-    pip install "psycopg[binary]"
+    python -m pip install "psycopg[binary]"
     set DATABASE_URL=postgresql://...        (Windows; on Mac and Linux: export DATABASE_URL=...)
     python load_postgres.py football.db
 
-In Supabase the address is under Project > Connect > Session pooler. Keep it secret: it opens the whole database.
+In Supabase the address is under Connect > Session pooler. Keep it secret: it opens the whole database.
+
+A free Supabase project has room for the smaller edition only (--small). Give that project an organization of its own: the 500 MB of the free plan count for a whole
+organization, and when they are passed Supabase can restrict every project in it. Add --drop-old from the second time on.
 
 Everything goes into a schema of its own called "football". Visitors of the site can't reach it: Supabase's public API only serves the schema "public", and on top
 of that every table here is locked for the public roles. The new edition is loaded next to the old one and takes its place in one go once every row has been

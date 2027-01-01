@@ -419,6 +419,21 @@ def test_caps_nobody_can_have():
     assert caps(137, 1976, 1990) == 137 and caps(50, 1993, 1994) == 50
 
 
+def test_a_guest_in_the_war():
+    """Eddie Hapgood played for Chelsea as a guest in 1944. His career box doesn't say so, but a category does."""
+    import types
+    from people import Evidence, Issues, judge
+    ctx = types.SimpleNamespace(teams={1: {"kind": "club", "title": "Chelsea F.C.", "match_names": {"chelsea"}}}, tm_season={}, tm_caps={}, on_tm=set(), all_listed=set(), unlinked={}, today="2026-12-01")
+    def there(start, cats, more=""):
+        e = Evidence(1)
+        e.src |= {"W", *more}
+        e.spells.append({"team": 1, "start": start, "end": start, "open": False, "loan": False, "apps": 2, "goals": 0, "note": None})
+        return bool(judge(1, {"title": "Eddie Hapgood", "senior": e.spells, "national": [], "cats": cats}, {1: e}, ctx, Issues()))
+    guest = ["English men's footballers", "Chelsea F.C. wartime guest players"]
+    assert not there(1944, guest) and not there(None, guest) and there(1944, ["Arsenal F.C. wartime guest players"]) and there(1944, [])
+    assert there(1936, guest) and there(1944, guest, "C")              # he was also there in peace
+
+
 def test_internationals_that_only_one_source_names():
     """Brazil's student team at the Universiade, Italy's under-21s and men who were only called up stand on some pages as if they had played for the national team."""
     import types
