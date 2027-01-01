@@ -119,6 +119,8 @@ def team_kind(title, name, box, cats, classes, about="", league="", lead=""):
         return "other"
     if WOMEN.search(title or "") or WOMEN.search(cls) or re.search(r"(?i)women's (?:association )?(?:football|soccer)(?: clubs)? (?:clubs|teams)|\bwomen's national", cat) and not re.search(r"(?i)\bmen's", cat):
         return None
+    if WOMEN.search(league or "") and re.search(r"(?i)women's (?!futsal|beach)(?:[\w'-]+ ){1,5}(?:teams|clubs)\b", cat) and not re.search(r"(?i)\bmen\b", f"{league} {cat}"):
+        return None                                   # "Women's Professional Soccer teams" (FC Gold Pride)
     club = box != "national" and FOOTBALL_CLUB.search(cat)
     if NOT_ELEVEN.search(f"{title or ''} | {cls}") or not club and (OTHER_CODE.search(f"{title or ''} | {cls}") or box != "national" and re.search(r"(?i)futsal clubs|beach soccer clubs|indoor soccer (?:teams|clubs)|american football teams|rugby|major arena soccer|major indoor soccer|gaelic", cat)):
         return "other"

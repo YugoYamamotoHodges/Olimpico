@@ -29,10 +29,17 @@ def spelt_alike(a, b):
     return last >= 0.9 or last >= 0.75 and (a[0][0] == b[0][0] or first >= 0.5) or last >= 0.7 and first >= 0.6
 
 
-_SHORT = {w: i for i, line in enumerate("""nikos nikolaos nick nikolas|dimitris dimitrios|kostas konstantinos costas|giorgos georgios george yiorgos|thodoris theodoros|vangelis evangelos|sotiris sotirios|giannis ioannis yiannis john
+_SHORT = {}                                            # first name -> the numbers of the groups it stands in
+for _i, _line in enumerate("""nikos nikolaos nick nikolas nicholas nicky|dimitris dimitrios|kostas konstantinos costas|giorgos georgios george yiorgos|thodoris theodoros|vangelis evangelos|sotiris sotirios|giannis ioannis yiannis john
     stathis efstathios|manolis emmanouil|panos panagiotis|spyros spyridon|tasos anastasios|thanasis athanasios|stelios stylianos|babis charalampos charalambos|vasilis vasileios|lefteris eleftherios|michalis michail
-    pat patrick paddy|manny imanuel emanuel emmanuel|mitch mitchell|andy andrew|jim james jimmy|joe joseph guzi|mike michael mick|dan daniel danny|tom thomas tommy|bill william billy|bob robert bobby rob|alex alexander alejandro alexandre aleksandr|tony antonio anthony
-    md mohd mohammed mohamed muhammad mohammad mohamad muhammed muhamad|sam samuel|steve steven stephen|dave david|chris christopher|nacho ignacio|pepe jose|paco francisco|xavi xavier javier|manu manuel|matt matthew matthias""".replace("\n", "|").split("|")) for w in line.split()}
+    pat patrick paddy|manny imanuel emanuel emmanuel|mitch mitchell|andy andrew|jim james jimmy jamie|joe joseph joey guzi|mike michael mick micky|dan daniel danny|tom thomas tommy|bill william billy will willie willy|bob robert bobby rob robbie bert
+    alex alexander alejandro alexandre aleksandr sandy alec|tony antonio anthony|md mohd mohammed mohamed muhammad mohammad mohamad muhammed muhamad|sam samuel sammy|steve steven stephen|dave david davie|chris christopher|nacho ignacio|pepe jose
+    paco francisco|xavi xavier javier|manu manuel|matt matthew matthias|jack john johnny jackie jock|harry henry harold|bert albert herbert bertram hubert bertie|fred frederick alfred freddie freddy|alf alfred alfie|ted edward edwin eddie ed ned teddy
+    charlie charles charley|dick richard dickie rick ricky|frank francis frankie|syd sidney sydney sid|wilf wilfred|wally walter walt|len leonard lennie|les leslie|ron ronald ronnie|ken kenneth kenny|stan stanley|reg reginald|phil philip phillip|pete peter
+    ray raymond|gerry gerald gerard jerry|vic victor|don donald donny|doug douglas dougie|terry terence|archie archibald|hughie hugh|laurie lawrence lawrie larry|greg gregory gregor|jeff geoff geoffrey jeffrey|stu stuart stewart|tim timothy|ben benjamin benny
+    jon jonathan|nat nathaniel nathan|percy percival|ernie ernest|gus augustus august|cliff clifford|norman norrie|eric erik|derek deryk|nobby norbert|bernie bernard|arthur artie|maurice morris|geordie george|josh joshua|gabe gabriel|ollie oliver|max maximilian""".replace("\n", "|").split("|")):
+    for _w in _line.split():
+        _SHORT.setdefault(_w, set()).add(_i)
 _KOREAN = set("kim lee yi park pak choi choe jung jeong chung kang cho jo yoon yun jang chang lim im han oh seo shin sin kwon hwang ahn an song ryu yoo yu hong ko go moon mun son yang bae baek paik heo hur nam sim shim noh roh ha gwak kwak sung seong cha joo ju woo koo gu min jin ji ok bang byun byeon eom um pyo do ki ma seol hyun".split())
 
 
@@ -49,7 +56,7 @@ def same_man(a, b):
         return False
     if set(x) <= set(y) or set(y) <= set(x):           # "Mario Mendoza", "Mario Rubén Mendoza"
         return True
-    rest = lambda z: [w for w in z if _SHORT.get(w) != _SHORT["mohamed"]]
+    rest = lambda z: [w for w in z if _SHORT.get(w, 0) != _SHORT["mohamed"]]
     if rest(x) == rest(y) and max(map(len, rest(x)), default=0) > 3:                 # "Mohd Faizal Muhammad", "Faizal Muhamad"
         return True
     if x[-1] == y[-1] and min(len(x[0]), len(y[0])) == 1 and x[0][0] == y[0][0]:     # "P. J. Roberts", "Paul Roberts"
@@ -62,7 +69,7 @@ def same_man(a, b):
     korean = lambda w: (w[0], "".join(w[1:])) if w[0] in _KOREAN and w[-1] not in _KOREAN else (w[-1], "".join(w[:-1])) if w[-1] in _KOREAN else None
     if len(x) > 1 and len(y) > 1 and (k := korean(x)) and (m := korean(y)):
         return (ratio(k[1], m[1]) > 0.9 or bones(k[1]) == bones(m[1]) and ratio(k[1], m[1]) >= 0.8) and ratio(k[0], m[0]) >= 0.5
-    if (like(x[0], y[0]) or _SHORT.get(x[0], -1) == _SHORT.get(y[0], -2)) and (like(x[-1], y[-1]) or len(bones(x[-1])) > 1 and bones(x[-1]) == bones(y[-1]) or ratio(x[-1], y[-1]) >= 0.75):
+    if (like(x[0], y[0]) or _SHORT.get(x[0], set()) & _SHORT.get(y[0], set())) and (like(x[-1], y[-1]) or len(bones(x[-1])) > 1 and bones(x[-1]) == bones(y[-1]) or ratio(x[-1], y[-1]) >= 0.75):
         return True
     return any(ratio("".join(z), "".join(y)) >= 0.85 and z[0] != x[0] for z in (x[1:] + x[:1], x[-1:] + x[:-1]))             # "Shin Kwang-hoon", "Kwang-hoon Shin"
 
@@ -73,6 +80,9 @@ def near_dates(a, b, clubs):
         return clubs > 1
     years = abs(int(a[:4]) - int(b[:4]))
     return years == 0 or years == 1 and (clubs > 1 or a[4:] == b[4:])
+
+
+ONE_NAME = {"Brazil", "Portugal", "Spain", "Angola", "Mozambique", "Cape Verde", "Guinea-Bissau", "São Tomé and Príncipe", "Indonesia"}             # where many players go by one name (Cerezo); elsewhere one word is a surname without its first name
 
 
 _NOBODY = re.compile(r"(?i)\d|[&/;=|]|\b(?:and|vacant|committee|unknown|board|directors?|various|none|others?|caretakers?|interim|selection|seasons?|managers?|coach|coaches|coaching|staff|own goals?|trialists?|total|see|list|not|no|with|by|tba|tbd|players?|positions?|first team|football club)\b")

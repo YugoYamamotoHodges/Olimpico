@@ -79,9 +79,10 @@ def main():
                 cur.execute(s)
         for t, cols in tables:
             truth = [types[t][c] == "BOOLEAN" for c in cols]
+            key = ", ".join(f'"{r[1]}"' for r in sorted(src.execute(f"PRAGMA table_info({t})"), key=lambda r: r[5]) if r[5])           # in order of the key, so that its index stays small
             n = 0
             with cur.copy(sql.SQL("COPY {} ({}) FROM STDIN").format(sql.Identifier(t), sql.SQL(", ").join(map(sql.Identifier, cols)))) as copy:
-                for row in src.execute(f"SELECT {', '.join(cols)} FROM {t}" + (f" WHERE {PART[t]}" if a.small and t in PART else "")):
+                for row in src.execute(f"SELECT {', '.join(cols)} FROM {t}" + (f" WHERE {PART[t]}" if a.small and t in PART else "") + (f" ORDER BY {key}" if key else "")):
                     copy.write_row([bool(v) if is_bool and v is not None else v for v, is_bool in zip(row, truth)])
                     n += 1
             got = cur.execute(sql.SQL("SELECT count(*) FROM {}").format(sql.Identifier(t))).fetchone()[0]

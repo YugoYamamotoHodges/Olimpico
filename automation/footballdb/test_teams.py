@@ -116,3 +116,10 @@ def test_leagues_from_the_updater_templates():
     thai = {"title": "Template:Thailand football updater", "text": "{{#switch: {{{1}}}\n| Port = [[Thai League 1|Thai League]]\n| Port2 = [[2025–26 Thai League 1|2025–26]]\n}}\n\n{{#switch: {{{1}}}\n<!--Thai League 2-->\n| Muangthong = [[Thai League 2]]\n}}<noinclude>{{documentation}}</noinclude>"}
     assert updater_tables([thai])["thailand football updater"] == {"port": "Thai League 1", "port2": "2025–26 Thai League 1", "muangthong": "Thai League 2"}
     assert updater_of({"league_raw": "[[La Liga]]"}) == (None, None)
+
+
+def test_womens_teams_by_their_league():
+    from teams import team_kind
+    pride = ["Women's Professional Soccer teams", "Defunct soccer clubs in California", "Professional soccer clubs in the United States"]
+    assert team_kind("FC Gold Pride", "FC Gold Pride", "club", pride, [], league="2010 Women's Professional Soccer season") is None
+    assert team_kind("VV Pernis", "VV Pernis", "club", ["Women's futsal clubs", "Football clubs in Rotterdam"], [], league="Futsal Eredivisie (women)") == "club"

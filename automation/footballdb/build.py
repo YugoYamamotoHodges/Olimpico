@@ -24,7 +24,7 @@ import standings
 import totals
 from coaches import managing
 from context import SIDE, Context
-from names import fold, korean_name, near_dates, norm, person_name, same_man, spelt_alike
+from names import ONE_NAME, fold, korean_name, near_dates, norm, person_name, same_man, spelt_alike
 from pages import base_title, positions, split_name
 from people import (CAT_POSITION, NOW, TM_POSITION, WD_POSITION, Issues, add_up, career, judge, split_states, to_int, vote)
 from tables import SEASON, season_of
@@ -555,24 +555,41 @@ class Builder:
         Returns the ids of both, which now stand in the lists in place of a page."""
         ctx, n, line = self.ctx, Counter(), lambda t: self.ctx.lineage.get(t, t)
         wanted = {line(t) for _, t, _ in ctx.strangers}
-        at, names, called, new, ids, fresh = defaultdict(list), defaultdict(set), defaultdict(set), defaultdict(list), set(), []
+        at, names, called, new, ids, fresh, born = defaultdict(list), defaultdict(set), defaultdict(set), defaultdict(list), set(), [], {}
         for r in self.out["player_teams"]:             # (club and its predecessors, player) -> his rows there
             if line(r["team_id"]) in wanted:
                 at[line(r["team_id"]), r["player_id"]].append(r)
         here = {pid for _, pid in at}
         for r in self.out["players"]:
             if r["player_id"] in here:
+                born[r["player_id"]] = int(r["date_of_birth"][:4]) if r.get("date_of_birth") else None
                 names[r["player_id"]] |= {norm(x) for x in (r["known_as"], r["full_name"], f"{r['first_name'] or ''} {r['last_name'] or ''}") if x}
         for pid, name in self.out["player_names"]:
             if pid in here:
                 names[pid].add(norm(name))
+        begins = defaultdict(set)                      # (club, the first three letters of a word of the name) -> players
         for t, pid in at:
             for x in names[pid]:
                 called[t, x].add(pid)
+                for w in x.split():
+                    begins[t, w[:3]].add(pid)
         for people, t, q in ctx.strangers:
             keys = {norm(x) for x in (q["name"], base_title(q["title"] or "")) if x} - {""}
             same = {pid: min(at[line(t), pid], key=lambda r: years_apart(r, q)) for k in keys for pid in called.get((line(t), k), ())}
             found = [pid for pid, r in same.items() if years_apart(r, q) <= 2]
+            unsure = not keys or found or any(years_apart(r, q) <= 8 for r in same.values())        # two men of that name, or one of the two has his years wrong
+            if not unsure:                             # "Dave Syrett" in the list and "David Syrett" on his page
+                for pid in set().union(*(begins.get((line(t), w[:3]), ()) for k in keys for w in k.split())):
+                    r = min(at[line(t), pid], key=lambda r: years_apart(r, q))
+                    if one_stay(r, q, True, born.get(pid)) is not False and (pairs := [(a, b) for a in keys for b in names[pid] if same_man(a, b)]):
+                        fits = one_stay(r, q, any(len(a.split()) > 1 < len(b.split()) and min(len(a.split()[0]), len(b.split()[0])) > 1 for a, b in pairs), born.get(pid))
+                        if fits:
+                            found.append(pid)
+                            same[pid] = r
+                        unsure |= fits is None
+                if len(found) == 1:
+                    self.out["player_names"].append((found[0], q["name"]))
+                    n["of them spelt in another way"] += 1
             if len(found) == 1:
                 r = same[found[0]]
                 r["has_played"], r["confirmed"] = True, True
@@ -580,8 +597,10 @@ class Builder:
                 people.append((found[0], q))
                 ids.add(found[0])
                 n["had already"] += 1
-            elif not keys or found or any(years_apart(r, q) <= 8 for r in same.values()):       # two men of that name, or one of the two has his years wrong
+            elif unsure or found:
                 n["nobody can tell who"] += 1
+            elif " " not in q["name"] and ctx.countries.row.get(ctx.teams[t]["country"], {}).get("name") not in ONE_NAME:
+                n["only a surname"] += 1
             else:
                 fresh.append((people, t, q))
         stays, same_as = defaultdict(list), {}         # a man can stand in a list twice, once for each stay: same name, and the years touch
@@ -2409,6 +2428,23 @@ def years_apart(r, q):
     if not r["first_year"] or not q["start"]:
         return 0
     return max(0, r["first_year"] - (q["end"] or q["start"]), q["start"] - (r["last_year"] or (NOW if r["is_current"] else r["first_year"])))
+
+
+def one_stay(r, q, full, born):
+    """Is a row of the club's list about this player's time there? True, False when the years or figures speak against it, None when nobody can tell.
+    full: both names have a first name and a surname."""
+    first, last = q["start"], q["end"] or q["start"]
+    came, left = r["first_year"] or r["last_year"], r["last_year"] or (NOW if r["is_current"] else r["first_year"])
+    figures = [x for x in (r["league_appearances"], r["all_appearances"]) if x is not None] if q["apps"] else []
+    near = any(abs(q["apps"] - x) <= max(3, q["apps"] // 10) for x in figures)
+    if figures and not near and all(max(x, q["apps"]) > 1.5 * min(x, q["apps"]) + 5 for x in figures) or first and born and first - born < 14:
+        return False
+    if first and came:
+        if abs(first - came) > 3 and abs(last - left) > 3:
+            return False
+        ends = (abs(first - came) <= 1) + (abs(last - left) <= 1)
+        return True if ends == 2 or near or ends and full else None
+    return True if near or full else None
 
 
 def unique(rows, key):

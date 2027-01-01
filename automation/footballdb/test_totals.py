@@ -109,22 +109,22 @@ def test_players_known_only_from_the_clubs_list():
     from collections import defaultdict
     from types import SimpleNamespace
     from build import Builder
-    row = lambda pid, a, b, team=9: {"player_id": pid, "team_id": team, "first_year": a, "last_year": b, "is_current": False, "has_played": None, "confirmed": False, "sources": "D", "n_sources": 1}
+    row = lambda pid, a, b, team=9: {"player_id": pid, "team_id": team, "first_year": a, "last_year": b, "is_current": False, "has_played": None, "confirmed": False, "sources": "D", "n_sources": 1, "league_appearances": None, "all_appearances": None}
     man = lambda pid, name: {"player_id": pid, "known_as": name, "full_name": None, "first_name": None, "last_name": name}
     b, people = Builder.__new__(Builder), []
     b.out = defaultdict(list, player_teams=[row(1, 2014, 2018), row(2, 1900, 1902), row(3, 1950, 1951), row(4, 1951, 1952), row(5, 1990, 1991, team=8)],
                         players=[man(1, "Brian Wilson"), man(2, "Jack Smith"), man(3, "Tom Hall"), man(4, "Tom Hall"), man(5, "Jim Poole")], player_names=[(1, "Brian J. Wilson")])
     listed = lambda name, a, b, title=None: {"title": title, "name": name, "start": a, "end": b, "apps": 12, "goals": 1}
-    b.ctx = SimpleNamespace(lineage={8: 9}, known_by={}, listed={}, strangers=[(people, 9, q) for q in (
+    b.ctx = SimpleNamespace(lineage={8: 9}, known_by={}, listed={}, teams={9: {"country": 1}}, countries=SimpleNamespace(row={1: {"name": "Brazil"}}), strangers=[(people, 9, q) for q in (
         listed("Brian Wilson", 2014, 2018, "Brian Wilson"), listed("Jack Smith", 1965, 1966), listed("Jack Smith", 1966, 1969), listed("Jack Smith", 1907, 1908), listed("Tom Hall", 1951, 1951), listed("J. Poole", 1990, 1991), listed("Jim Poole", 1990, 1991), listed("Cerezo", 1994, 1996, "Ivanir dos Santos"))])
     made = []
     b.person = lambda pid, p, wd, n: made.append((b.ctx.known_by[pid], b.ctx.listed[pid][0][1]["start"]))
     ids = b.only_on_a_list()
-    assert made == [("Jack Smith", 1965), ("J. Poole", 1990), ("Cerezo", 1994)]                  # not the Jack Smith of 1907: our Jack Smith left in 1902, one of the two has his years wrong
-    assert [q["name"] for who, q in people if who in (1, 5)] == ["Brian Wilson", "Jim Poole"] and {1, 5} < ids and len(ids) == 5
+    assert made == [("Jack Smith", 1965), ("Cerezo", 1994)]                  # not the Jack Smith of 1907: our Jack Smith left in 1902, one of the two has his years wrong
+    assert [q["name"] for who, q in people if who in (1, 5)] == ["Brian Wilson", "J. Poole", "Jim Poole"] and {1, 5} < ids and len(ids) == 4
     assert b.out["player_teams"][0]["confirmed"] and b.out["player_teams"][0]["sources"] == "LD"
     assert len({who for who, q in people if q["name"] == "Jack Smith"}) == 1                     # 1965–1966 and 1966–1969 are two stays of one man
-    assert [name for _, name in b.out["player_names"]] == ["Brian J. Wilson", "Ivanir dos Santos"]
+    assert [name for _, name in b.out["player_names"]] == ["Brian J. Wilson", "J. Poole", "Ivanir dos Santos"]
 
 
 def test_twice_in_a_list_with_one_link():
@@ -134,3 +134,15 @@ def test_twice_in_a_list_with_one_link():
     people = [("Jim Poole", {"apps": 50, "goals": 3, "start": 1990, "end": 1992}), (1, {"apps": 9, "goals": 0, "start": 1995, "end": 1996})] + [q for _, q in others]
     from_lists([("List of Foo F.C. players", 2026, 9, people)], [r] + [o for o, _ in others], {"Jim Poole": 1, **{i: i for i in range(1, 12)}}, set(), Issues())
     assert r["all_appearances"] is None
+
+
+def test_is_a_row_of_the_list_about_him():
+    from build import one_stay
+    r = lambda a, b, league=None, every=None: {"first_year": a, "last_year": b, "is_current": False, "league_appearances": league, "all_appearances": every}
+    q = lambda a, b, apps=None: {"start": a, "end": b, "apps": apps}
+    assert one_stay(r(1973, 1977, 122), q(1973, 1977, 135), True, 1956)                                # Dave Syrett, David Syrett
+    assert one_stay(r(1981, 1992), q(1984, 1992, 188), True, 1964) and one_stay(r(2003, 2004, 13), q(None, None, 13), True, 1977)
+    assert one_stay(r(1983, 1999, 65), q(1997, 2000, 7), True, 1966) is False                          # Sigurður Jónsson, Sigurður Örn Jónsson
+    assert one_stay(r(1902, 1902), q(1924, 1924), True, 1881) is False and one_stay(r(None, 1925, 0), q(1903, 1905, 8), False, 1904) is False
+    assert one_stay(r(1909, 1909, 1), q(1909, 1909, 1), False, 1885) and one_stay(r(1981, 1987, 80), q(1981, 1981), False, 1963) is None      # "D Coupe"; "Carlos" of Santos may be Toninho Carlos
+    assert one_stay(r(None, None), q(None, None), False, None) is None and one_stay(r(None, None), q(None, None), True, None)
