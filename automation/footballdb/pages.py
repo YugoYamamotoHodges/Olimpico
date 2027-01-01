@@ -157,6 +157,35 @@ def positions(text):
     return [n for _, n in sorted(found)]
 
 
+_BACK, _MID = r"(?:full[- ]?)?backs?\b", r"mid-?\s?field(?:er)?s?\b"
+ROLES = [("Goalkeeper", r"goal-?\s?keep\w*|\bgk\b|\bkeeper|goalie"),
+         ("Left wing-back", r"left[- ]?wing[- ]?backs?\b|\blwb\b"), ("Right wing-back", r"right[- ]?wing[- ]?backs?\b|\brwb\b"), ("Wing-back", r"\bwing[- ]?backs?\b|\bwb\b"),
+         ("Left-back", rf"left[- ]?{_BACK}|left(?: side)?[- ](?:sided )?defender|\blb\b"), ("Right-back", rf"right[- ]?{_BACK}|right(?: side)?[- ](?:sided )?defender|\brb\b"),
+         ("Centre-back", r"cent(?:re|er|ral)[- ]?backs?\b|cent(?:re|er|ral)[- ]?defen[dcs]\w*|\bcb\b|stopper"), ("Centre half", r"cent(?:re|er)[- ]?hal(?:f|ves)\b(?:[- ]?backs?\b)?"),
+         ("Full-back", r"\bfull[- ]?backs?\b|\bfb\b"), ("Sweeper", r"sweeper|libero"),
+         ("Defensive midfielder", rf"(?:defen[cs]ive|holding)[- ]?{_MID}|\bc?dm\b|volante|anchor"), ("Attacking midfielder", rf"(?:attacking|attack|offensive)[- ]?{_MID}|\bc?am\b|play-?\s?maker|enganche|trequartista"),
+         ("Central midfielder", rf"cent(?:re|er|ral)[- ]?{_MID}|\bcm\b|regista"), ("Left midfielder", rf"left[- ]?(?:sided )?{_MID}|\blm\b"), ("Right midfielder", rf"right[- ]?(?:sided )?{_MID}|\brm\b"),
+         ("Wide midfielder", rf"(?:wide|wing)[- ]?{_MID}"), ("Left half", r"left[- ](?:wing[- ])?half\b(?:[- ]?backs?\b)?"), ("Right half", r"right[- ](?:wing[- ])?half\b(?:[- ]?backs?\b)?"),
+         ("Wing half", r"\bwing[- ]?hal(?:f|ves)\b(?:[- ]?backs?\b)?"), ("Half-back", r"\bhalf[- ]?backs?\b"),
+         ("Left winger", r"left[- ]?wing(?:er)?s?\b|\blw\b"), ("Right winger", r"right[- ]?wing(?:er)?s?\b|\brw\b"), ("Winger", r"\bwing(?:er)?s?\b"),
+         ("Outside left", r"outside[- ]left"), ("Outside right", r"outside[- ]right"), ("Outside forward", r"outside[- ]forward"),
+         ("Inside left", r"inside[- ]left"), ("Inside right", r"inside[- ]right"), ("Inside forward", r"inside[- ]forward"),
+         ("Second striker", r"(?:secondary|second|support(?:ing)?)[- ](?:striker|forward)s?\b|\bss\b"), ("Striker", r"strikers?\b|cent(?:re|er|ral)[- ]?forwards?\b|\bst\b|\bcf\b")]
+ROLE_IS = {"Goalkeeper": ("Goalkeeper",), **{r: ("Defender",) for r in ("Left-back", "Right-back", "Centre-back", "Full-back", "Sweeper")}, **{r: ("Defender", "Midfielder") for r in ("Left wing-back", "Right wing-back", "Wing-back", "Centre half")},
+           **{r: ("Midfielder",) for r in ("Defensive midfielder", "Attacking midfielder", "Central midfielder", "Left midfielder", "Right midfielder", "Wide midfielder", "Left half", "Right half", "Wing half", "Half-back")},
+           **{r: ("Forward", "Midfielder") for r in ("Left winger", "Right winger", "Winger", "Outside left", "Outside right", "Outside forward")}, **{r: ("Forward",) for r in ("Inside left", "Inside right", "Inside forward", "Second striker", "Striker")}}
+_ROLE = re.compile("|".join(f"(?P<r{i}>{rx})" for i, (_, rx) in enumerate(ROLES)))
+_SIDES = re.compile(r"\b(left|right)[- ]?(?:/|,|&|and|or)[- ]?(left|right)[- ]?((?:wing[- ]?)?(?:full[- ]?)?backs?\b|wing(?:er)?s?\b|mid-?field(?:er)?s?\b|half\b)")
+
+
+def roles(text, broad=None):
+    """The exact positions named in the infobox, each under one name: "Left back/CB" -> ["Left-back", "Centre-back"]. "Defender" alone says none. broad: the positions he counts as; a role that fits none of them is left out."""
+    t = re.sub(r"[‐‑‒–—−]", "-", plain(text or "").lower()).replace(" / ", "/")
+    t = _SIDES.sub(r"\1 \3, \2 \3", t)
+    found = dict.fromkeys(ROLES[int(m.lastgroup[1:])][0] for m in _ROLE.finditer(t))
+    return [r for r in found if r != "Goalkeeper" and (broad is None or set(ROLE_IS[r]) & set(broad))]
+
+
 _CATEGORY = re.compile(r"\[\[\s*[Cc]ategory\s*:[^\]]*\]\]")
 _ANY_CLUB = set("football soccer club clube clubs united city town sporting sport sports athletic atletico real deportivo deportes racing union association futbol futebol calcio associazione sociedad sociedade esporte esportivo sportive".split())
 

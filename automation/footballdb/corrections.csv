@@ -1,3 +1,39 @@
 table_name,row_key,field,value,reason,made_on
 teams,5424883,league_id,,"FC Diepoldsau-Schmitter plays in the Swiss 3. Liga; its page links the German league of that name",2027-01-01
 teams,141404772,country_id,811,"Real Granada FC is a Nicaraguan club based in Granada, says its page; only its category says Guatemala",2027-01-01
+team_seasons,427446/1965,league_id,606832,the table of Ecuador means Universidad Católica of Quito; the Chilean club was in its own first division,2027-01-01
+team_seasons,740637/1998,DELETE,,"the table means Santa Clara of El Salvador, not the club in the Azores",2027-01-01
+team_seasons,740637/1999,DELETE,,"the table means Santa Clara of El Salvador, not the club in the Azores",2027-01-01
+team_seasons,740637/2000,DELETE,,"the table means Santa Clara of El Salvador, not the club in the Azores",2027-01-01
+team_seasons,72844/2002,DELETE,,"the table means Al-Ettifaq of Bahrain, not the Saudi club",2027-01-01
+team_seasons,318307/1927,DELETE,,"the table means a club of that name in Uruguay, not the Argentine one",2027-01-01
+team_seasons,16838884/2020,DELETE,,the table means Everton of Cork,2027-01-01
+team_seasons,7828451/1990,DELETE,,the table means a South African club called Tottenham Hotspur,2027-01-01
+team_seasons,288544/2015,DELETE,,the table means Hurriyya SC of the Maldives,2027-01-01
+team_seasons,7927548/2014,DELETE,,the table means Victory SC of the Maldives,2027-01-01
+team_seasons,2905454/1994,DELETE,,"the table means a Japanese club, not Black Rhinos of Zimbabwe",2027-01-01
+team_seasons,27964157/2009–10,DELETE,,the table means Future SC of the Cayman Islands; the Egyptian club is from 2011,2027-01-01
+team_seasons,27964157/2010–11,DELETE,,the table means Future SC of the Cayman Islands; the Egyptian club is from 2011,2027-01-01
+team_seasons,27964157/2011–12,DELETE,,the table means Future SC of the Cayman Islands; the Egyptian club is from 2011,2027-01-01
+team_seasons,2487919/1999–2000,league_id,,the table means Ribeira Brava of Madeira,2027-01-01
+team_seasons,2487919/2003–04,league_id,,the table means Ribeira Brava of Madeira,2027-01-01
+team_seasons,2487919/2004–05,league_id,,the table means Ribeira Brava of Madeira,2027-01-01
+team_seasons,2487919/2006–07,league_id,,the table means Ribeira Brava of Madeira,2027-01-01
+team_seasons,2487919/2007–08,league_id,,the table means Ribeira Brava of Madeira,2027-01-01
+team_seasons,2487919/2011–12,league_id,,the table means Ribeira Brava of Madeira,2027-01-01
+team_seasons,2487919/2012–13,league_id,,the table means Ribeira Brava of Madeira,2027-01-01
+team_seasons,2487919/1993–94,league_id,,the table means Ribeira Brava of Madeira,2027-01-01
+team_seasons,2487919/1998–99,league_id,,the table means Ribeira Brava of Madeira,2027-01-01
+team_seasons,2487919/2000–01,league_id,,the table means Ribeira Brava of Madeira,2027-01-01
+team_seasons,2487919/2001–02,league_id,,the table means Ribeira Brava of Madeira,2027-01-01
+team_seasons,2487919/2002–03,league_id,,the table means Ribeira Brava of Madeira,2027-01-01
+team_seasons,2487919/2009–10,league_id,,the table means Ribeira Brava of Madeira,2027-01-01
+team_seasons,166141/2012–13,league_id,,the table means Central United of Samoa,2027-01-01
+team_seasons,7089069/2015–16,league_id,,the table means Olympic FC of Niamey,2027-01-01
+team_seasons,5758566/2011–12,league_id,,the table means Highgate United of Jamaica,2027-01-01
+team_seasons,5212771/2023–24,league_id,,"the table means a Thai club, not Fleet Town",2027-01-01
+team_seasons,3492442/1955–56,league_id,,the table means the club of Linares in Spain,2027-01-01
+team_seasons,24828730/1980–81,league_id,,"the table means a Spanish club, not Sporting of Costa Rica",2027-01-01
+team_seasons,24828730/1981–82,league_id,,"the table means a Spanish club, not Sporting of Costa Rica",2027-01-01
+team_seasons,24828730/1982–83,league_id,,"the table means a Spanish club, not Sporting of Costa Rica",2027-01-01
+team_seasons,2980349/1955–56,league_id,,the table means the club of Montijo in Spain,2027-01-01

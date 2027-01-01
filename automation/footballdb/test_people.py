@@ -379,13 +379,13 @@ def test_goals_nobody_can_have_scored():
     assert goals_after("Defender", 1981, W=[(1, 99, 99), (2, 99, 99), (3, 99, 99), (4, 12, 1)]) == [None, None, None, 1]        # somebody filled in the box
 
 
-def judged(known=10, seasons={}, apps=37, quiet=True, start=2014, end=2016, more=None, listed=(), fame=3, unlinked={}):
+def judged(known=10, seasons={}, apps=37, quiet=True, start=2014, end=2016, more=None, listed=(), fame=3, unlinked={}, no_page={}, still=False):
     import types
     from people import Evidence, Issues, judge
-    ctx = types.SimpleNamespace(teams={1: {"kind": "club", "known": known, "match_names": {"a"}}}, tm_season=seasons, tm_caps={}, on_tm=set(), all_listed=set(listed), unlinked=unlinked, today="2026-12-01")
+    ctx = types.SimpleNamespace(teams={1: {"kind": "club", "known": known, "match_names": {"a"}}}, tm_season=seasons, tm_caps={}, on_tm=set(), all_listed=set(listed), unlinked=unlinked, no_page=no_page, today="2026-12-01")
     e = Evidence(1)
     e.src |= {"W", *(more or ())}
-    e.spells.append({"team": 1, "start": start, "end": end, "open": False, "loan": False, "apps": apps, "goals": 0, "note": None, **({"quiet": True} if quiet else {})})
+    e.spells.append({"team": 1, "start": start, "end": end, "open": still, "loan": False, "apps": apps, "goals": 0, "note": None, **({"quiet": True} if quiet else {})})
     return [r["has_played"] for r in judge(1, {"title": "Dom Sullivan (footballer)", "senior": e.spells, "national": []}, {1: e}, ctx, Issues(), fame=fame)]
 
 
@@ -406,6 +406,47 @@ def test_a_club_that_only_the_career_box_names():
     assert judged(seasons=all_there, quiet=False) == [] and judged(seasons=all_there, quiet=False, fame=52) == [True]      # Nacer Chadli did come back to Standard Liège
     assert judged(seasons=all_there, apps=None) == [False]             # in the squad, never on the pitch
     assert judged(seasons={(1, y): "all" for y in range(2011, 2017)}, start=2012, end=2013) == [True]      # he may have played in the spring of 2012, before the records begin
+    assert judged(known=150, start=1983, end=1983, apps=1, no_page={1: [("Dominic Sullivan", 1983)]}) == [True]           # the list has him in that year
+    assert judged(known=150, start=1983, end=1983, apps=1, no_page={1: [("Dominic Sullivan", 1951), ("Con Sullivan", 1983)]}) == []
+
+
+def test_a_debut_after_the_match_records_end():
+    """Javison Idele has been Atalanta's since 2025 and played his first match in October 2026; the copy of the line-ups ends in July."""
+    from people import NOW
+    all_there = {(1, y): "all" for y in range(2013, NOW)}
+    now = dict(seasons=all_there, start=NOW - 1, end=None, still=True)
+    assert judged(**now, quiet=False, apps=1) == [True] and judged(**now, quiet=False, apps=0) == [False]
+    assert judged(**now, quiet=False, apps=60) == []                   # too many for one autumn
+    assert judged(**now, apps=1) == []                                 # the text of his page doesn't name the club
+
+
+def test_a_club_written_over_another():
+    """Somebody changed Puebla to Real Madrid in the career box of Nicolás Vikonis. His page is still in the category of Puebla's players."""
+    import types
+    from people import Evidence, Issues, judge
+    club = lambda name, known=10: {"kind": "club", "known": known, "match_names": {name}}
+    ctx = types.SimpleNamespace(teams={1: club("real madrid", 150), 2: club("puebla"), 3: club("necaxa")}, tm_season={}, tm_caps={}, on_tm=set(), all_listed=set(), unlinked={}, no_page={}, today="2026-12-01")
+    def clubs(*named, apps=79):
+        ev = {1: Evidence(1), **{t: Evidence(t) for t in named}}
+        ev[1].src.add("W")
+        ev[1].spells.append({"team": 1, "start": 2018, "end": 2020, "open": False, "loan": False, "apps": apps, "goals": 0, "note": None, "quiet": True})
+        for t in named:
+            ev[t].src.add("C")
+        return [(r["team_id"], r["has_played"]) for r in judge(1, {"title": "Nicolás Vikonis", "senior": ev[1].spells, "national": []}, ev, ctx, Issues(), fame=10)]
+    assert clubs(2) == [(2, None)] and clubs() == []
+    assert clubs(2, 3) == []                                           # two such clubs: nobody can tell
+    assert clubs(2, apps=None) == [(1, False)]                         # nothing wrong in the box: a category alone isn't enough
+
+
+def test_exact_positions():
+    from pages import roles
+    assert roles("Left back/CB") == ["Left-back", "Centre-back"] and roles("Centre-Back") == roles("central defender") == roles("Center back") == ["Centre-back"]
+    assert roles("Defender, midfielder") == roles("Goalkeeper") == roles(None) == []
+    assert roles("Left/right-back, winger") == ["Left-back", "Right-back", "Winger"] and roles("Right and left winger") == ["Right winger", "Left winger"]
+    assert roles("Left wing-back") == ["Left wing-back"] and roles("Wing half, inside-left") == ["Wing half", "Inside left"] and roles("Left half") == ["Left half"]
+    assert roles("[[Midfielder#Defensive midfielder|Defensive midfielder]]") == ["Defensive midfielder"] and roles("Central Midfield") == ["Central midfielder"] and roles("Attacking Midfield") == ["Attacking midfielder"]
+    assert roles("Centre-Forward") == roles("Striker") == roles("ST") == ["Striker"] and roles("Second striker, striker") == ["Second striker", "Striker"]
+    assert roles("Goalkeeper, winger", ["Goalkeeper"]) == [] and roles("Full-back", ["Defender"]) == ["Full-back"] and roles("Winger", ["Midfielder"]) == ["Winger"]
 
 
 def test_caps_nobody_can_have():
@@ -425,7 +466,7 @@ def test_a_guest_in_the_war():
     """Eddie Hapgood played for Chelsea as a guest in 1944. His career box doesn't say so, but a category does."""
     import types
     from people import Evidence, Issues, judge
-    ctx = types.SimpleNamespace(teams={1: {"kind": "club", "title": "Chelsea F.C.", "match_names": {"chelsea"}}}, tm_season={}, tm_caps={}, on_tm=set(), all_listed=set(), unlinked={}, today="2026-12-01")
+    ctx = types.SimpleNamespace(teams={1: {"kind": "club", "title": "Chelsea F.C.", "match_names": {"chelsea"}}}, tm_season={}, tm_caps={}, on_tm=set(), all_listed=set(), unlinked={}, no_page={}, today="2026-12-01")
     def there(start, cats, more=""):
         e = Evidence(1)
         e.src |= {"W", *more}
@@ -453,7 +494,7 @@ def test_a_big_clubs_futsal_team_is_not_the_club():
     import types
     from people import Evidence, Issues, judge
     teams = {i: {"kind": kind, "title": title, "match_names": {title.lower()}} for i, kind, title in ((1, "club", "AS Roma"), (2, "club", "São Paulo FC"), (3, "other", "Sporting CP (futsal)"), (4, "national", "Brazil national football team"))}
-    ctx = types.SimpleNamespace(teams=teams, tm_season={}, tm_caps={}, on_tm=set(), all_listed=set(), unlinked={}, today="2026-12-01")
+    ctx = types.SimpleNamespace(teams=teams, tm_season={}, tm_caps={}, on_tm=set(), all_listed=set(), unlinked={}, no_page={}, today="2026-12-01")
     def clubs(lead, src, note=None):
         ev = {}
         for t, marks in src.items():
@@ -496,7 +537,7 @@ def test_a_university_that_the_page_only_names():
 def test_ages_that_cannot_be():
     """Wikidata lists boys of Athletic Bilbao's academy from the day they joined at ten, and coaches as if they played at 46. A player who started at 8 has a slip in his years."""
     from people import Evidence, Issues, judge
-    ctx = types.SimpleNamespace(teams={1: {"kind": "club", "title": "Athletic Bilbao", "match_names": {"athletic bilbao"}}}, tm_season={}, tm_caps={}, on_tm=set(), all_listed=set(), unlinked={}, today="2026-12-01")
+    ctx = types.SimpleNamespace(teams={1: {"kind": "club", "title": "Athletic Bilbao", "match_names": {"athletic bilbao"}}}, tm_season={}, tm_caps={}, on_tm=set(), all_listed=set(), unlinked={}, no_page={}, today="2026-12-01")
     def row(born, start, src="D", apps=None, end=None, box=None, listed=None):
         e = Evidence(1)
         e.src |= set(src)
@@ -528,7 +569,7 @@ def test_internationals_that_only_one_source_names():
     import types
     from people import Evidence, Issues, judge
     def played(src, apps, year=2017, listed=(), team="Brazil", box=True, unlinked={}, kind="national"):
-        ctx = types.SimpleNamespace(teams={1: {"kind": kind, "title": f"{team} national football team", "match_names": set()}}, tm_season={}, tm_caps={}, on_tm=set(), all_listed=set(listed), unlinked=unlinked, today="2026-12-01")
+        ctx = types.SimpleNamespace(teams={1: {"kind": kind, "title": f"{team} national football team", "match_names": set()}}, tm_season={}, tm_caps={}, on_tm=set(), all_listed=set(listed), unlinked=unlinked, no_page={}, today="2026-12-01")
         e = Evidence(1)
         e.src |= set(src)
         row = {"team": 1, "start": year, "end": year, "open": False, "loan": False, "apps": apps, "goals": 0, "note": None}

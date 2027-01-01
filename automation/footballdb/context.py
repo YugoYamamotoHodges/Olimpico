@@ -93,6 +93,7 @@ class Context:
         self.club_lists = []                           # [(page, year of its last edit, team id, [(person title, row)])]
         self.unnamed = []                              # [(team id, row)] of the managers in lists who have no page, or no link to it
         self.unlinked = defaultdict(set)               # team -> surnames that stand in its list without a link to a page, and the whole names of those with one
+        self.no_page = defaultdict(list)               # team -> [(name, first year)] of the players in its list without a link to a page
         self.strangers, self.known_by = [], {}           # [(that list of people, team id, row)] for the players in those lists who have no page; id -> what such a man is called
         self.numbers = defaultdict(list)               # person title -> [(team id, season, start year, number, source)]
         self.squads = defaultdict(list)                # person title -> [(team id, tournament, year, number, club title, caps)]
@@ -1090,6 +1091,8 @@ class Context:
             for q in r["rows"]:
                 if words := fold(q["name"] or "").split():
                     self.unlinked[tid].add(" ".join(words) if person(q["title"]) else words[-1])       # the whole name where the link leads to somebody: that can be a namesake
+                    if not person(q["title"]):
+                        self.no_page[tid].append((q["name"], q.get("start")))
             if self.teams[tid]["kind"] == "club":
                 self.club_lists.append((r["title"], int((r.get("ts") or "9999")[:4]), tid, people))
             if self.teams[tid]["kind"] == "club" and not CAPS_ONLY.search(r["title"]) or self.teams[tid]["kind"] == "national" and re.search(r"(?i)international footballers|national (?:football|soccer) team players", r["title"]):

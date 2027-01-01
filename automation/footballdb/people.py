@@ -9,7 +9,7 @@ The rules, in one place:
 import re
 from collections import Counter, defaultdict
 
-from names import fold
+from names import fold, norm, same_man
 from teams import BRITISH, as_year, iso_date
 from titles import NOW, sports_words
 
@@ -627,6 +627,7 @@ def judge(pid, p, ev, ctx, issues, tm=None, born=None, footballer=True, fame=0):
     moves = len(tm["moves"]) if tm else 0
     guests = {c.split(" wartime guest")[0].split(" guest")[0] for c in (p or {}).get("cats", ()) if c.endswith("guest players")}
     second = {ctx.teams[t].get("parent") for t, e in ev.items() if (e.spells or e.seasons) and ctx.teams[t]["kind"] in ("reserve", "youth")}
+    false, only_named = 0, []                          # clubs in his career box that can't be right; clubs that only his categories name
     game = small_game(p)
     if game and (at := [bool(e.src & {"S", "C", "L", "T"}) for t, e in ev.items() if ctx.teams[t]["kind"] in ("club", "national")]) and sum(at) > len(at) / 2:
         game = None                                    # a footballer first, whatever his page calls him (Elinton Andrade)
@@ -668,14 +669,18 @@ def judge(pid, p, ev, ctx, issues, tm=None, born=None, footballer=True, fame=0):
                 ok = True                             # the club's own list has him with matches, the years fit the rest of his career, and he has no other club of that name (Santos of Cape Town)
             elif "D" in e.src or "L" in e.src or "T" in e.src and kind == "club":
                 issues.add("player_teams", pid, t, "played for", "left out", "listed", "W", "".join(sorted(e.src)), 3 if kind in ("club", "national") and "D" in e.src and not {"C", "T"} & e.src or listed_apps else 2 if kind in ("club", "national") else 1)
+            elif kind == "club" and e.src == {"C"}:
+                only_named.append(t)
         never = False                                  # he was there, but something tells that he had no match
         if ok and e.src == {"W"} and kind == "club" and real:       # nothing but the career box names this club
             a, b = min([s["start"] for s in real if s["start"]] or [0]) or None, None if any(s["open"] for s in real) else max([s["end"] or s["start"] or 0 for s in real]) or None
-            quiet, apps = all(s.get("quiet") for s in real), any(s["apps"] for s in real)
-            silent = ((t, a) in ctx.all_listed and not without_a_link(p, t, ctx) or tm_silent(t, a, b, ctx)) and (quiet or fame < 15)       # the match records lack a few men (Nacer Chadli at Standard Liège), and many people watch over a famous player's page
-            joke = quiet and info.get("known", 0) >= FAMOUS and 1960 <= (a or 0) < NOW - 1
+            quiet, apps = all(s.get("quiet") for s in real), add_up(s["apps"] for s in real)
+            fresh = not quiet and any(s["open"] for s in real) and (apps or 0) <= 25           # he is still there, and a few matches can be this autumn's, after the match records end: Javison Idele at Atalanta
+            silent = not fresh and ((t, a) in ctx.all_listed and not without_a_link(p, t, ctx) or tm_silent(t, a, b, ctx)) and (quiet or fame < 15)       # the match records lack a few men (Nacer Chadli at Standard Liège), and many people watch over a famous player's page
+            joke = quiet and info.get("known", 0) >= FAMOUS and 1960 <= (a or 0) < NOW - 1 and not named_there(p, t, a, ctx)
             if apps and (silent or joke):
                 issues.add("player_teams", pid, t, "played for", "left out", "listed", "not in the club's list or the match records" if silent else "nothing else names this club", "W", 3)
+                false += 1
                 continue
             never = silent or joke
         if ok and kind == "national" and SOVIET.match(info.get("title") or "") and (years := [y for s in real + e.wd for y in (s["start"], s["end"]) if y]) and max(years) < 1990:
@@ -785,6 +790,8 @@ def judge(pid, p, ev, ctx, issues, tm=None, born=None, footballer=True, fame=0):
         rows.append({"player_id": pid, "team_id": t, "first_year": first, "last_year": last, "is_current": is_open, "spells": max(1, len(real) or len(e.wd)), "only_on_loan": bool(real) and all(s["loan"] for s in real),
                      "league_appearances": apps, "league_goals": goals, "all_appearances": all_apps, "all_goals": all_goals, "all_assists": assists, "totals_cover": cover, "assists_since": since, "main_number": None, "has_played": played,
                      "sources": "".join(s for s in "WSCLDT" if s in e.src), "n_sources": len(e.src), "confirmed": support >= 2 or ("C" in e.src and bool(e.src & {"W", "S"}))})
+    if false and len(only_named) == 1:                 # somebody wrote another club over the right one: Nicolás Vikonis was with Puebla in the years that his box now gives to Real Madrid
+        rows += judge(pid, {**p, "senior": []}, {only_named[0]: ev[only_named[0]]}, ctx, issues, tm, born, footballer, fame)
     return rows
 
 
@@ -858,6 +865,12 @@ def without_a_link(p, team, ctx):
     """Does a list of the team's players have somebody of his surname without a link to a page, or of his whole name with a link to somebody else? It can be him: "Dominic Sullivan" in Manchester City's list is Dom Sullivan."""
     name = fold(re.sub(r"\s*\(.*\)$", "", p.get("title") or "")).split() if p else []
     return bool(name) and bool({name[-1], " ".join(name)} & ctx.unlinked.get(team, set()))
+
+
+def named_there(p, team, year, ctx):
+    """Does a list of the team's players have him without a link, in the years of his career box? "Dominic Sullivan, 1983" in Manchester City's list is Dom Sullivan."""
+    name = norm(re.sub(r"\s*\(.*\)$", "", p.get("title") or "")) if p else ""
+    return bool(name) and any(same_man(name, norm(other)) and (not year or not start or abs(start - year) <= 1) for other, start in ctx.no_page.get(team, ()))
 
 
 def tm_silent(team, first, last, ctx):

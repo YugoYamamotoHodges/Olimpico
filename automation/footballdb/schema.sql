@@ -163,7 +163,7 @@ CREATE TABLE players (
   birth_country_id   INTEGER REFERENCES countries(country_id),   -- today's country of his birthplace, where that is known
   nationality_id     INTEGER REFERENCES countries(country_id),   -- the country he played for, otherwise his citizenship; today's name for it (a Soviet international from Kyiv: Ukraine). All his countries: player_nationalities
   position           TEXT CHECK (position IN ('Goalkeeper','Defender','Midfielder','Forward')),
-  position_detail    TEXT,                              -- as described: 'Left winger, second striker'
+  position_detail    TEXT,                              -- his exact positions, each under one name: 'Left winger, Second striker'; empty when the sources only say defender, midfielder or forward
   foot               TEXT CHECK (foot IN ('left','right','both')),
   height_cm          SMALLINT CHECK (height_cm BETWEEN 140 AND 215),
   career_start       SMALLINT,                          -- first and last year of his senior career

@@ -73,6 +73,21 @@ def _value(text, kind):
     return text
 
 
+def season_leagues(path):
+    """{(club, season): league, or None} for the lines that change the league of a club's season or delete the season."""
+    if not path or not os.path.exists(path):
+        return {}
+    with open(path, encoding="utf-8-sig", newline="") as f:
+        lines = [r for r in csv.DictReader(f) if (r.get("table_name") or "").strip() == "team_seasons" and (r.get("field") or "").strip() in ("league_id", "DELETE")]
+    found = {}
+    for r in lines:
+        team, _, season = (r.get("row_key") or "").partition("/")
+        league = (r.get("value") or "").strip() if r["field"].strip() == "league_id" else ""
+        if team.strip().isdigit() and (not league or league.isdigit()):
+            found[int(team), season.strip()] = int(league) if league else None
+    return found
+
+
 def corrections(con, path):
     """Apply every line of the file. Returns the lines that could not be applied, each with the reason."""
     if not path or not os.path.exists(path):

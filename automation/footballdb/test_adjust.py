@@ -77,3 +77,12 @@ def test_short_ids():
     got = {s(a), s(b), s(clash)}
     assert len(got) == 3 and all(1_500_000_000 <= x < 2 ** 31 for x in got)
     assert ShortIds([clash, b, a])(a) == s(a)             # the order they come in makes no difference
+
+
+def test_a_season_put_right_by_hand(tmp_path):
+    """The league of a club's season is read early: the leagues of its players come from it."""
+    path = tmp_path / "corrections.csv"
+    path.write_text("table_name,row_key,field,value,reason,made_on\nteam_seasons,427446/1965,league_id,77,the list means the club of Quito,2027-01-01\nteam_seasons,740637/1998,DELETE,,another Santa Clara,2027-01-01\n"
+                    "team_seasons,5/2022–23,league_id,,another Salamanca,2027-01-01\nteams,5,league_id,3,x,2027-01-01\nteam_seasons,5/2021–22,stadium_id,3,x,2027-01-01\n", encoding="utf-8")
+    assert adjust.season_leagues(str(path)) == {(427446, "1965"): 77, (740637, "1998"): None, (5, "2022–23"): None}
+    assert adjust.season_leagues(None) == {}

@@ -25,7 +25,7 @@ import totals
 from coaches import managing, namesakes_on_a_list, no_longer_in_charge
 from context import SIDE, Context
 from names import ONE_NAME, fold, korean_name, near_dates, norm, person_name, same_man, spelt_alike
-from pages import base_title, positions, split_name
+from pages import base_title, positions, roles, split_name
 from people import (CAT_POSITION, INDOOR, NOT_REAL, NOW, SMALL_GAME, TM_POSITION, WD_POSITION, WD_WING, Issues, add_up, career, clean_goals, doubtful_keeper, judge, scores_too_often, split_states, to_int, vote, with_state)
 from tables import SEASON, season_of
 from teams import BRITISH, OLD_STATE, ONCE_A_CLUB, PARTS, UK, WOMEN, Wiki, as_year, country_from_cats, iso_date, one_market, uk_nation, written_ground
@@ -1028,6 +1028,10 @@ class Builder:
             pos = (c_pos if len(c_pos) == 1 else w_pos or d_pos)[0]
         return pos, {"W": w_pos, "C": c_pos, "D": d_pos, "T": [t_pos] if t_pos else []}, wide
 
+    def wd_roles(self, wd, dob):
+        """Wikidata's exact positions as text: "centre-back, full-back"."""
+        return ", ".join("winger" if v == WD_WING else self.role_names.get(v, "") for v in (wd["f"].get("P413", []) if wd else []) if v != WD_WING or (dob or "0") >= "1940")
+
     # ---------------------------------------------------------------- a player's rows
     def player(self, pid, p, wd, tm, tp, tm_id, base, rows, order, youth, ev, main_nat, citizens, cats):
         ctx, out, issues = self.ctx, self.out, self.issues
@@ -1160,7 +1164,11 @@ class Builder:
             cand = [(y, no) for (team, season, no), (s, g, y) in nums.items() if team == current and y >= NOW - 1]
             number = p["number"] if p and p.get("number") and p.get("current") and ctx.team_id(p["current"][0]) == current else max(cand)[1] if cand else None
         foot = tp["foot"] if tp and tp["foot"] in ("left", "right", "both") else None
-        detail = (p.get("position_text") if p else None) or (tp["sub_position"] if tp else None)
+        ranked = list(dict.fromkeys(x for x in [pos, *w_pos, t_pos, *c_pos, *d_pos, "Midfielder" if wide else None] if x))
+        told = {x: "".join(s for s in "WCDT" if x in says[s]) or "W" for x in ranked}
+        odd = doubtful_keeper(ranked, told)
+        ranked = [x for x in ranked if x not in odd]
+        detail = next((", ".join(r) for text in (p.get("position_text") if p else None, tp["sub_position"] if tp else None, self.wd_roles(wd, base["date_of_birth"])) if text and (r := roles(text, ranked))), None)
         line = {t for t, (a, b) in ctx.states.items() if ctx.countries.row[ctx.teams[t]["country"]]["name"] != "Montenegro"}
         whole = next((r["line_total"] for r in rows if r["team_id"] in line and r.get("line_total")), None)
         def side(t):                                   # the Soviet Union and Russia, East Germany and Germany, Yugoslavia and Serbia count as one team, as FIFA counts them
@@ -1177,12 +1185,9 @@ class Builder:
         out["player_teams"] += rows
         for c, s in citizens.items():
             out["player_nationalities"].append((pid, c, "".join(sorted(s))))
-        ranked = list(dict.fromkeys(x for x in [pos, *w_pos, t_pos, *c_pos, *d_pos, "Midfielder" if wide else None] if x))
-        told = {x: "".join(s for s in "WCDT" if x in says[s]) or "W" for x in ranked}
-        odd = doubtful_keeper(ranked, told)
         for x in odd:
             issues.add("players", pid, None, "position", pos, x, told[pos], told[x], 1)
-        for i, x in enumerate((x for x in ranked if x not in odd), 1):
+        for i, x in enumerate(ranked, 1):
             out["player_positions"].append((pid, x, i, told[x]))
         for i, y in enumerate(youth, 1):
             out["player_youth_spells"].append((pid, i, y["team"], (y["name"] or "?")[:120], y["start"], y["end"] if not y["start"] or not y["end"] or y["end"] >= y["start"] else None, int(y["college"])))
@@ -1906,6 +1911,7 @@ class Places:
     def __init__(self, b):
         self.b, self.ctx, self.out = b, b.ctx, b.out
         self.more_seasons = []                         # rows for team_seasons: the second season that began in one year
+        self.by_hand = {}                              # (club, season) -> its league, from corrections.csv
 
     def competitions(self):
         """Leagues and cups named in season tables, club pages and tournament pages."""
@@ -2350,6 +2356,9 @@ class Places:
         for (tid, y), v in votes.items():
             if ctx.teams[tid]["kind"] in ("club", "reserve"):
                 lg = v["league"].most_common(1)[0][0] if v["league"] else None
+                home = ctx.teams[tid]["country"]
+                if lg and home and b.league_home.get(lg) not in {*one_market(home), None} and not (ctx.countries.row.get(b.league_home[lg]) or {}).get("is_former"):
+                    lg = next((x for x, k in v["league"].most_common() if k >= v["league"][lg] and b.league_home.get(x) == home), lg)       # a Mexican league's list links "Salamanca" to the Spanish club, which stands in Spain's too
                 found = b.league_tables.get((tid, y), {})
                 level = {x: b.level_in(x, y) for x in found if b.league_kind[x] == "league" and x not in b.systems}
                 if lg in second_teams(level, found)[1]:
@@ -2360,6 +2369,8 @@ class Places:
                 label = v["label"].most_common(1)[0][0]
                 label = label if not editions or label in editions else next(iter(editions))
                 place = editions.get(label) or (v["place"] if y < SEASON_NOW and not editions else None)
+                if (tid, label) in self.by_hand:        # corrections.csv: here already, because the leagues of its players come from it
+                    lg, place = self.by_hand[tid, label], None
                 self.out["team_seasons"].append((tid, label, y, lg, place, self.season_ground.get((tid, y)), "".join(x for x in "WSLT" if x in v["src"])))
                 for x, there in [(lg, editions), *((x, e) for x, e in v["places"].items() if x != lg and b.league_kind[x] == "league" and x not in b.systems)]:
                     self.more_seasons += [(tid, other, y, x, n, None, "L") for other, n in there.items() if other != label]       # 1992 and 1992–93 began in one year
@@ -2652,15 +2663,16 @@ def main():
     ap.add_argument("--jobs", type=int, default=4)
     a = ap.parse_args()
     b = Builder(a)
-    b.leagues, b.tm_comp, b.wd_position = {}, {}, {}
+    b.leagues, b.tm_comp, b.wd_position, b.role_names = {}, {}, {}, {}
     b.prepare()
     b.learn_demonyms()
     wd = b.ctx.wd
     for (v,) in b.wcon.execute("SELECT DISTINCT value FROM facts WHERE prop = 'P413'"):
         label = wd.label(int(v[1:])) if v[1:].isdigit() else None
         if label and (x := positions(label)):
-            b.wd_position[v] = x[0]
+            b.wd_position[v], b.role_names[v] = x[0], label
     places = Places(b)
+    places.by_hand = adjust.season_leagues(a.corrections)
     places.competitions()
     b.check_lives()
     b.learn_divisions()
