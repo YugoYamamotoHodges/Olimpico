@@ -1558,7 +1558,7 @@ class Builder:
         if not team:
             return None
         team = ctx.in_time(team, year)
-        if ctx.teams[team]["kind"] == "club" and SIDE.search(name) and not SIDE.search(ctx.name_of(team)) and fold(name) not in ctx.teams[team]["match_names"]:       # "Willem II" is the club itself
+        if ctx.teams[team]["kind"] == "club" and ctx.is_side(name, team):
             team = ctx.side_of(team, name)             # [[FC Bayern Munich|Bayern Munich II]]
         return team if ctx.teams[team]["kind"] in ("club", "reserve", "youth", "college", "other") else None
 
@@ -1603,8 +1603,8 @@ class Builder:
         """(team, league) of one season row. When the league isn't the one that his club was in, the row is about its second team ("Club Brugge" in
         the second division, where Club NXT played), or one of the two is a slip."""
         lg, own, kind = self.league_id(page, words, team, year), self.club_league(team, year), self.ctx.teams[team]["kind"]
-        if not own or lg == own or lg and (self.league_kind[lg] != "league" or (self.title_of(lg) or "").startswith(f"{self.title_of(own)} ")) or kind not in ("club", "reserve"):
-            return team, lg                            # the Regionalliga Süd is a part of the Regionalliga
+        if not own or lg == own or lg and (self.league_kind[lg] != "league" or self.group_of(lg, own, year)) or kind not in ("club", "reserve"):
+            return team, lg
         low, high, there = self.level_in(lg, year), self.level_in(own, year), self.league_tables.get((team, year), {})
         told = own in there and lg not in there and not (low and high and low - high > 1)       # the league's own list of that season knows
         if kind == "reserve":
@@ -1615,6 +1615,8 @@ class Builder:
         for side in sides:
             if self.club_leagues.get((side, year), {}).get(lg):
                 return side, lg
+        if lg in there:                                # India's qualifiers of autumn 2021 and its league of 2021-22 both had Rajasthan United
+            return team, lg
         if lg in (self.club_league(team, year - 1), self.club_league(team, year + 1)):       # they went up or down that year
             return team, own if told else lg           # Arne Friedrich's page has Arminia Bielefeld in the Bundesliga in 2000–01, when they were 13th of the second one
         for side in sides:                             # nobody says where the second team was that year, but it was in this league just before or after
@@ -1625,6 +1627,11 @@ class Builder:
         if low and high and low - high >= 2 and not (low <= deep and year <= until):
             return self.ctx.side_of(team, "B"), lg     # no club falls two levels for one season
         return team, own
+
+    def group_of(self, lg, whole, year):
+        """The Regionalliga Süd is one of the groups of the Regionalliga. The Segunda División B isn't a part of the Segunda División: it was a level lower."""
+        low, high = self.level_in(lg, year), self.level_in(whole, year)
+        return (self.title_of(lg) or "").startswith(f"{self.title_of(whole)} ") and (not low or not high or low == high)
 
     def homonym(self, team, name, page, words, year):
         """The one other club of this name in the table of the league that a season row gives, when the club it links to isn't there."""
@@ -2512,8 +2519,13 @@ class Places:
         there, count = defaultdict(list), Counter()
         for k in rows:
             there[k[:2]].append(k)
+        title = {lg: b.title_of(lg) or "?" for lg in ours}
+        groups = {lg: [x for x in ours if title[x].startswith(f"{title[lg]} ")] for lg in set().union(*named.values(), ()) & ours}
         for pid, lgs in named.items():
             for lg in lgs & ours:
+                if (pid, lg) not in there and (pid, lg) not in maybe:      # "Regionalliga players", and his club was in the Regionalliga Süd
+                    his_group = [x for x in groups[lg] if (pid, x) in there and b.group_of(x, lg, rows[there[pid, x][0]][0]) or (ys := maybe.get((pid, x))) and b.group_of(x, lg, min(ys))]
+                    lg = his_group[0] if len(his_group) == 1 else lg
                 if (pid, lg) in there:
                     for k in there[(pid, lg)]:
                         rows[k][3] = True

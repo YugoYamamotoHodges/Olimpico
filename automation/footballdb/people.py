@@ -254,7 +254,10 @@ def career(p, pid, wd, tm, ctx, issues, around, born=None, nations=()):
         for a, b, marks in namesake_abroad(order, table, p, wd, tm, ctx, nations):
             issues.add("player_teams", pid, b, "team", ctx.teams[b]["title"] or ctx.name_of(b), ctx.teams[a]["title"] or ctx.name_of(a), marks, "W", 1)
         by_league(order, table, p, wd, tm, ctx)
-        moved = one_club(order, table, tm, ctx)
+        named = {ctx.cat_team.get(c) for c in p.get("cats", [])} | {ctx.in_time(ctx.same.get(x[0], x[0]), as_year(x[1]), as_year(x[2])) for x in (wd["P54"] if wd else ())}
+        if tm:
+            named |= {ctx.tm_club(r["club_id"], int(r["season"])) for r in tm["seasons"]} | {ctx.tm_club(r[k], int(r["date"][:4])) for r in tm["moves"] for k in ("to_club_id", "from_club_id")}
+        moved = one_club(order, table, tm, ctx, named - {None})
         second_team(order, table, ctx, tm)
         for row in order:
             e = get(row["team"])
@@ -496,10 +499,12 @@ def namesake_abroad(order, table, p, wd, tm, ctx, nations):
     return out
 
 
-def one_club(order, table, tm, ctx):
+def one_club(order, table, tm, ctx, named=()):
     """The career box and the season table of a page speak of the same clubs. When a row of the table leads to a club that the box doesn't have that year, while the box has a club of
     that name which the table lacks, one club is meant: the link goes astray ([[Plymouth Argyle|Charlton Athletic]]) or leads to the club that folded instead of its successor.
-    The one that existed that year stands, otherwise the box's. Changes order and table in place; returns {club: the club it became}."""
+    The one that existed that year stands; then the one that his categories, Wikidata or Transfermarkt name (named) while they don't know the other; otherwise the box's.
+    Once the box proves wrong, the table also stands where nobody else knows: somebody had typed Evian and RC Paris into Jonathan Clauss's box for his years at Raon-l'Étape
+    and in Linx. Changes order and table in place; returns {club: the club it became}."""
     club = lambda t: ctx.teams[t]["kind"] == "club"
     def alive(t, y):
         first, last = ctx.lifetime(t)
@@ -519,17 +524,26 @@ def one_club(order, table, tm, ctx):
         r, t = x
         if r["start"] and club(t) and not any(o["team"] == t and covers(o, r["start"]) for o in order):
             strays.setdefault(t, []).append(x)
-    for t, rows in strays.items():
+
+    def partners(t, rows):
+        """The spells of the box that these rows of the table speak of, under another club: the same name, or else the same matches and goals."""
         free = [o for o in order if o["team"] != t and club(o["team"]) and all(covers(o, x[0]["start"]) and x[0]["start"] not in years.get(o["team"], ()) for x in rows)]
         name = rows[0][0]["name"]
         same = [o for o in free if ctx.alike(name, o["team"]) or sports_words(name) and sports_words(name) == sports_words(o["shown"])]
         if not same and all(x[0]["league_apps"] is not None for x in rows):
             apps, goals = sum(x[0]["league_apps"] for x in rows), sum(x[0]["league_goals"] or 0 for x in rows)
             same = [o for o in free if apps >= 5 and o["apps"] == apps and o["goals"] == goals]
-        if len({o["team"] for o in same}) != 1:
+        return same if len({o["team"] for o in same}) == 1 else []
+
+    def sure(t, u, rows):
+        return t in named and u not in named and alive(t, rows[0][0]["start"]) and ctx.alike(rows[0][0]["name"], t)
+    wrong = any(same and sure(t, same[0]["team"], rows) for t, rows in strays.items() for same in [partners(t, rows)])
+    for t, rows in strays.items():
+        same = partners(t, rows)
+        if not same:
             continue
-        u, y = same[0]["team"], rows[0][0]["start"]
-        if alive(t, y) and not alive(u, y):
+        u, y, name = same[0]["team"], rows[0][0]["start"], rows[0][0]["name"]
+        if alive(t, y) and not alive(u, y) or sure(t, u, rows) or wrong and u not in named and alive(t, y) and ctx.alike(name, t) and not ctx.alike(name, u):
             for o in same:
                 o["team"] = t
         else:

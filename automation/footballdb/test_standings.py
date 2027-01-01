@@ -1,6 +1,7 @@
 from collections import Counter, defaultdict
 from types import SimpleNamespace
 
+from context import SIDE
 from standings import final_places, read_standings, read_table_page
 from test_leagues import Titles
 
@@ -115,7 +116,7 @@ def builder(pages):
     b = Builder.__new__(Builder)
     number = {"Leeds United F.C.": 1, "Everton F.C.": 2, "Stoke City F.C.": 3, "Everton F.C. Reserves": 4, "Derby County F.C.": 5, "Burnley F.C.": 6, "Fulham F.C.": 7}
     teams = {i: {"country": 21, "kind": "reserve" if i == 4 else "club", "match_names": set()} for i in number.values()}
-    b.ctx = SimpleNamespace(wd=SimpleNamespace(one=lambda i, prop: None), titles=Titles(), countries=SimpleNamespace(row={21: {"name": "England"}}), teams=teams, team_id=number.get, in_time=lambda t, year, end=None: t, sides={2: [4]}, side_of=lambda t, words: 4, name_of={v: k for k, v in number.items()}.get,
+    b.ctx = SimpleNamespace(wd=SimpleNamespace(one=lambda i, prop: None), titles=Titles(), countries=SimpleNamespace(row={21: {"name": "England"}}), teams=teams, team_id=number.get, in_time=lambda t, year, end=None: t, sides={2: [4]}, side_of=lambda t, words: 4, is_side=lambda words, t: bool(SIDE.search(words)), name_of={v: k for k, v in number.items()}.get,
                             usual=lambda k, near, known, year=None: {"burnley": 6, "hampton": 7}.get(k), at_home=lambda *a: None, alike=lambda name, t: name == "Burnley", facts={"competition": pages})
     b.leagues, b.other_leagues = {"Football League First Division": 1, "English Football League": 3, "Lancashire League": 4, "Football League Second Division": 5}, {"Women's League"}
     b.systems, b.unnamed, b.league_kind, b.league_home = {3}, {}, dict.fromkeys(range(1, 6), "league"), dict.fromkeys(range(1, 6), 21)
@@ -208,6 +209,24 @@ def test_a_table_without_league_figures():
     assert got[11, 1] == (1950, 1952) and got[12, 1] == (1950, 1952)
     assert got[13, 1] == (1950, 1950)                                  # his other season has the matches, so 0 is 0
     assert got[14, 4] == (1951, 1951) and not any(p == 15 for p, _ in got)
+
+
+def test_a_category_of_a_league_in_groups():
+    """Koen Casteels is among the "Regionalliga players", and his club was in the Regionalliga Süd: that is the one, not a league of its own."""
+    from build import Places
+    b = builder([])
+    b.leagues.update({"Regionalliga": 8, "Regionalliga Süd": 9}), b.league_levels.update({8: [(4, None, None)], 9: [(4, None, None)]}), b.league_kind.update({8: "league", 9: "league"})
+    b.out["competitions"] = [{"competition_id": i, "kind": "league"} for i in (1, 5, 8, 9)]
+    b.out["team_seasons"] = [(1, f"{y}–{y - 1899}", y, 9 if y < 1953 else 5, None, None, "L") for y in range(1950, 1956)]
+    b.out["player_spells"] = [(pid, 1, 1, a, z, None, None, 0, 0, 20, None, None, "W") for pid, a, z in ((11, 1950, 1952), (12, 1954, 1955))]
+    b.out["player_seasons"], b.out["league_cats"] = [], [(11, 8), (12, 8)]
+    b.out["player_teams"] = [{"player_id": p, "team_id": 1, "has_played": True} for p in (11, 12)]
+    places = Places.__new__(Places)
+    places.b, places.ctx, places.out = b, b.ctx, b.out
+    places.player_leagues()
+    got = {(pid, lg): (sure, src) for pid, lg, a, z, level, n, sure, src in b.out["player_leagues"]}
+    assert got[11, 9] == (1, "WC") and (11, 8) not in got
+    assert (12, 9) not in got
 
 
 def test_players_leagues():

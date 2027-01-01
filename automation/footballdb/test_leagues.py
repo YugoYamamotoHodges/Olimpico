@@ -307,6 +307,20 @@ def test_a_part_of_a_league():
     assert b.placed(7, "Regionalliga", "Regionalliga", 2010) == (7, 12)
 
 
+def test_a_league_that_only_sounds_like_a_part():
+    """Spain's Segunda División B was a level below the Segunda División: a row that names it for a club of the Segunda División is about the second team, or a slip."""
+    b = builder()
+    b.leagues.update({"Segunda División": 11, "Segunda División B": 12}), b.league_kind.update({11: "league", 12: "league"}), b.league_home.update({11: 21, 12: 21})
+    b.league_levels.update({11: [(2, None, None)], 12: [(3, 1977, 2021)]}), b.league_life.update({11: (1929, None), 12: (1977, 2021)})
+    row = lambda: b.placed(7, "Segunda División B", "Segunda División B", 2010)
+    b.club_leagues = {(7, 2010): Counter({11: 12})}
+    assert row() == (7, 11)
+    b.club_leagues[9, 2011] = Counter({12: 3})
+    assert row() == (9, 12)
+    b.league_tables = {(7, 2010): {11: ("2010–11", 3), 12: ("2010", 1)}}
+    assert row() == (7, 12)                                                             # its own list has the club too
+
+
 def test_the_league_of_the_match_records():
     """Transfermarkt's "SC1" goes on through the change of name in 2013."""
     b = builder()

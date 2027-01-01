@@ -51,6 +51,20 @@ def test_the_club_that_existed_that_year():
     assert order[0]["team"] == OLD and table[0][1] == OLD
 
 
+def test_a_box_that_names_the_wrong_clubs():
+    """Somebody typed Evian and RC Paris into Jonathan Clauss's box for his years at Raon-l'Étape and in Linx. His categories know Raon-l'Étape, and nobody knows the other two."""
+    def both(named):
+        order = [spell(PLYMOUTH, "RC Paris", 2013, 2015, 62, 9), spell(CHARLTON, "Evian", 2015, 2016, 24, 1)]
+        table = [season(UVA, "Tochigi City FC", 2013, 30, 4), season(UVA, "Tochigi City FC", 2014, 32, 5), season(BELENENSES, "C.F. Os Belenenses", 2015, 24, 1)]
+        one_club(order, table, None, context(), named)
+        return [o["team"] for o in order], [x[1] for x in table]
+    assert both({BELENENSES}) == ([UVA, BELENENSES], [UVA, UVA, BELENENSES])
+    assert both({BELENENSES, PLYMOUTH}) == ([PLYMOUTH, BELENENSES], [PLYMOUTH, PLYMOUTH, BELENENSES])           # somebody knows this one: it stands
+    assert both(()) == ([PLYMOUTH, CHARLTON], [PLYMOUTH, PLYMOUTH, CHARLTON])
+    order, table = [spell(CHARLTON, "Charlton Athletic", 2005, 2006, 18, 2)], [season(PLYMOUTH, "Charlton Athletic", 2005, 18, 2)]
+    assert one_club(order, table, None, context(), {PLYMOUTH}) == {PLYMOUTH: CHARLTON}   # he played for Plymouth later; what the reader sees here is Charlton
+
+
 def test_two_clubs_stay_two():
     order, table = [spell(CHARLTON, "Charlton Athletic", 2015, 2017)], [season(U21, "Charlton Athletic U21", 2015, 3, 0), season(CHARLTON, "Charlton Athletic", 2016, 9, 0)]
     one_club(order, table, None, context())

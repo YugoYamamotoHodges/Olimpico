@@ -115,7 +115,7 @@ def test_a_club_once_called_like_a_second_team():
     c.teams[3]["title"] = "FC Kazanka Moscow"
     for t in ("FC Kazanka Moscow", "FC Lokomotiv-2 Moscow"):
         c.titles.add(t, 3, "club")
-    c.side_of = lambda t, words: 9
+    c.side_of, c.countries = lambda t, words: 9, Countries()
     assert c.link_id("FC Lokomotiv-2 Moscow", "FC Lokomotiv-2 Moscow") == 9
     c.learn()
     assert c.link_id("FC Lokomotiv-2 Moscow", "FC Lokomotiv-2 Moscow") == c.link_id("FC Kazanka Moscow", "FC Lokomotiv-2 Moscow") == 3
@@ -263,3 +263,19 @@ def test_a_club_from_a_television_series():
     """Ted Lasso's A.F.C. Richmond has a page with a club's box; it has never been in the Premier League."""
     from context import _NO_CLUB_CATS
     assert _NO_CLUB_CATS.search("Fictional association football clubs") and not _NO_CLUB_CATS.search("Association football clubs established in 1897")
+
+
+def test_a_letter_in_brackets_is_a_town_in_argentina():
+    """Central Córdoba (R) play in Rosario, Talleres (C) in Córdoba. In Germany "(A)" are the amateurs. And "(amateurs)" behind a Ukrainian club is the championship it played in."""
+    c = context()
+    c.countries = Countries()
+    for i, land in ((31, "Argentina"), (32, "Germany"), (33, "Ukraine"), (34, "England")):
+        c.countries.add(i, land)
+    for i, title, home in ((41, "Talleres de Córdoba", 31), (42, "FC Bayern Munich", 32), (43, "FC Rukh Lviv", 33), (44, "Croydon F.C.", 34), (45, "Liverpool F.C.", 34)):
+        c.teams[i] = {"id": i, "title": title, "kind": "club", "country": home, "page": None, "box": "club", "match_names": {c.fold(title)}}
+        c.titles.add(title, i, "club")
+        c.titles.qid[i] = i
+    c.side_of = lambda t, words: -t
+    assert c.link_id("Talleres de Córdoba", "Talleres (C)") == 41 and c.link_id("FC Bayern Munich", "Bayern Munich (A)") == -42
+    assert c.link_id("FC Rukh Lviv", "Rukh Vynnyky", "amateurs") == 43 and c.link_id("FC Rukh Lviv", "Rukh Vynnyky", "reserves") == -43
+    assert c.link_id("Croydon F.C.", "Croydon Amateurs") == 44 and c.link_id("Liverpool F.C.", "Liverpool Reserves") == -45

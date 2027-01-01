@@ -51,6 +51,7 @@ SIDE = re.compile(r"(?:[\s-](?:B|C|II|III|2|3)|\s\((?:A|B|C|R|res\.?|II)\))$|-[2
 _THIRD = re.compile(r"(?:[\s-](?:C|III|3)|\(C\))$|-3\b", re.I)
 _A_CLUB = re.compile(r"(?i)club|team|franchise|squad|sports organi[sz]ation|\bside\b")
 _NOT_PLAYED = re.compile(r"(?i)\bguest$|\bbandy$|\btrialists?$")         # "Celtic F.C. wartime guest players"
+_BRITAIN = {"England", "Scotland", "Wales", "Northern Ireland"}
 _YOUNG = re.compile(r"\bU-?\s?1\d|\bunder-?\s?1\d|\byouth\b|\bacademy\b|\bprimavera\b|\bjuvenil\b", re.I)
 _ABOUT_TEAMS = re.compile(r"^\w+ reserve (?:football|soccer) teams$|league record by opponent$|^Football club \(East Germany\)$| proposal$|^(?:Histor(?:y|ies) of|[Ll]ists? of|(?:Football|Soccer) in|Oldest|World Team of|Foreign footballers in) | at the (?:FIFA|UEFA|AFC|CAF|\d{4}|Summer|Olympic|Africa|Copa) ?| in (?:European|African|Asian|South American|international|continental) football$|\b(?:clubs|teams) in | (?:derby|rivalry|bid|Bid|season|Stadium|Recreation Ground|representative matches)(?: \([^()]*\))?$| Derby \(| Player of the Year$|^[A-Z]\w+ football clubs$| F\.C\. in Asia$| in the (?:First|Second|Premier) League$")
 _ABOUT_ONE = re.compile(r"^(?:History|List) of |(?: players| records and statistics)$| \(\d{4}[–-](?:\d{4}|present)\)$|^\d{4}(?:[–-]\d\d)? | season$")
@@ -546,13 +547,21 @@ class Context:
             self.new_teams.append(self.teams[sid])
         return sid
 
+    def is_side(self, words, tid):
+        """Do these words mean the second team of a club? In Argentina the letter in brackets is the town: Central Córdoba (R) play in Rosario. And Croydon Amateurs were Croydon FC."""
+        m, t = SIDE.search(words or ""), self.teams[tid]
+        if not m or fold(words) in t["match_names"] or SIDE.search(self.name_of(tid) or ""):       # "Willem II" is the club itself
+            return False
+        land = (self.countries.row.get(t["country"]) or {}).get("name")
+        return not (land == "Argentina" and re.fullmatch(r"\s\(\w\)", m[0]) or land in _BRITAIN and m[0].lower() == "amateurs")
+
     def link_id(self, title, name, note=None):
-        """The team behind a link in a career table, minding what the reader sees: [[FC Metz|Metz B]] is the second team."""
+        """The team behind a link in a career table, minding what the reader sees: [[FC Metz|Metz B]] is the second team. The note "(amateurs)" isn't: Ukrainian pages
+        say so when the club itself played in the amateur championship."""
         tid = self.team_id(title)
         if tid and self.teams[tid]["kind"] == "club":
-            t = self.teams[tid]
-            for words in (name, note):
-                if words and SIDE.search(words) and fold(words) not in t["match_names"] and not SIDE.search(base_title(t["title"]) if t["title"] else t.get("label") or ""):       # "Willem II" is the club itself
+            for words in (name, re.sub(r"(?i)\bamateurs\b", "", note or "")):
+                if self.is_side(words, tid):
                     return self.side_of(tid, words)
         elif tid and name and self.teams[tid]["kind"] == "national":        # [[Netherlands national football team|Netherlands U17]]
             nation, side = self.nation_side(name)
@@ -743,7 +752,11 @@ class Context:
             club = fold(re.sub(r"\s+", " ", SIDE.sub(" ", words)).strip(" -()"))
             t = local.get(club) or self.usual(club, near, known, year=year)
             if t and self.teams[t]["kind"] == "club" and self.teams[t]["box"] != "name":
-                return self.side_of(t, words), "second team"
+                if self.is_side(words, t):
+                    return self.side_of(t, words), "second team"
+                m = re.search(r"\((\w)\)$", words)
+                if m and any(w.startswith(m[1].lower()) for w in fold(self.name_of(t)).split()):
+                    return t, "usual meaning"              # Talleres (C) are the ones of Córdoba
         if land:                                       # "Bulgaria, 1992–93" among his clubs: he played there, nobody says where
             return None, "only a country"
         return self.small_team(words, title), "name only"
