@@ -43,7 +43,7 @@ MOVED = {"Premier League": ((1888, 1991, "Football League First Division"),), "E
          "North American Soccer League": ((2011, None, "North American Soccer League (2011–2017)"),), "USL First Division": ((1990, 1995, "American Professional Soccer League"),),
          "Torneo Federal A": ((1995, 2013, "Torneo Argentino A"),)}
 # divisions that have no page of their own: country, levels, what they are called, on which page and until when
-DIVISIONS = {"Scottish Division One": ("Scotland", [(1, 1893, 1974)], r"\b(?:first|one|a|1)\b"), "Scottish Division Two": ("Scotland", [(2, 1893, 1974)], r"\b(?:second|two|b|2)\b"),
+DIVISIONS = {"Scottish Division One": ("Scotland", [(1, 1890, 1974)], r"\b(?:first|one|a|1)\b"), "Scottish Division Two": ("Scotland", [(2, 1893, 1974)], r"\b(?:second|two|b|2)\b"),
              "Scottish Division Three": ("Scotland", [(3, 1923, 1954)], r"\b(?:third|three|c|3)\b"),
              "Japan Soccer League Division 2": ("Japan", [(2, 1972, 1991)], r"\b(?:second|two|2|ii)\b"),
              "Irish Football League": ("Northern Ireland", [(1, 1890, 2007)], r"^(?!.*\b(?:first|second|b|intermediate|championship|ireland)\b).*\b(?:irish|n?ifl)\b"),
@@ -60,6 +60,9 @@ _ELSEWHERE = re.compile(r"(?i)highland|junior|\beast|\bsouth|\bwest|\bnorth|\bcu
 # a page about a whole system of leagues; the words of the link ("Second Division") say which one is meant. The years are those in which it had one division only.
 SYSTEMS = {"English Football League": [(1, 1888, 1891)], "Scottish Football League": [(1, 1890, 1892)], "National League (English football)": [(5, 1979, 2003)], "League of Ireland": [(1, 1921, 1984)],
            "United Soccer League": [], "Northern Ireland Football League": [], "Scottish Professional Football League": []}
+# the division that such a system had in the years when it had only one, and the start years of the first and last of these seasons
+ONE_DIVISION = {"English Football League": ("Football League First Division", ((1888, 1891),)), "Scottish Football League": ("Scottish Division One", ((1890, 1892), (1915, 1920))),
+                "National League (English football)": ("National League (division)", ((1979, 2003),))}
 # the box gives only today's level. Checked against the history that each of these pages tells.
 LEVELS = {"Danish 1st Division": [(1, 1945, 1990), (2, 1991, None)], "Danish 2nd Division": [(2, 1945, 1990), (3, 1991, None)],      # the Superliga was put on top in 1991
           "Azadegan League": [(1, 1991, 2000), (2, 2001, None)], "Indian Football League": [(1, 2007, 2021), (2, 2022, None)],
@@ -69,6 +72,13 @@ LEVELS = {"Danish 1st Division": [(1, 1945, 1990), (2, 1991, None)], "Danish 2nd
           "Division 2 (Swedish football)": [(2, 1924, 1986), (3, 1987, 2005), (4, 2006, None)], "Division 3 (Swedish football)": [(3, 1928, 1986), (4, 1987, 2005), (5, 2006, None)],
           "Oberliga Niederrhein": [(5, 2012, None)], "Oberliga Mittelrhein": [(5, 2012, None)], "Oberliga Nord": [(3, 1974, 1993), (4, 2004, 2007)],
           "Football League (Greece)": [(2, 1962, 2018), (3, 2019, 2020)],
+          "Norwegian Second Division": [(2, 1963, 1990), (3, 1991, None)], "Norwegian Third Division": [(3, 1963, 1990), (4, 1991, None)],      # "1. divisjon" was the top flight until 1990
+          "Norwegian Fourth Division": [(4, 1963, 1990), (5, 1991, None)], "Liga Premier de México": [(2, 1950, 1993), (3, 1994, None)],          # the Primera A came in between in 1994
+          "Liga Indonesia First Division": [(2, 1994, 2007), (3, 2008, 2014)], "Liga Indonesia Second Division": [(3, 1994, 2007), (4, 2008, 2013)],
+          "I-League 2": [(2, 2008, 2021), (3, 2022, None)], "Liga Perdana 2": [(2, 1998, 2003)], "National Amateur Football League": [(3, 2010, 2019)],
+          "Derde Divisie": [(3, 2010, 2015), (4, 2016, None)], "Vierde Divisie": [(3, 1974, 2009), (4, 2010, 2015), (5, 2016, None)],            # once the Topklasse and the Hoofdklasse
+          "NOFV-Oberliga": [(1, 1990, 1990), (3, 1991, 1993), (4, 1994, 2007), (5, 2008, None)],                                                # East Germany's last top flight had this name
+          "East Region Premiership": [], "SJFA West Region Premiership": [],                                                                    # Scotland's juniors stood outside the system
           # the leagues below England's Football League: one more level above them since 1979 (the Alliance, now the National League) and since 2004 (its North and South)
           "Southern Football League": [(4, 1921, 1957), (5, 1958, 1978), (6, 1979, 2003), (7, 2004, None)], "Northern Premier League": [(5, 1968, 1978), (6, 1979, 2003), (7, 2004, None)],
           "Isthmian League": [(4, 1921, 1957), (5, 1958, 1978), (6, 1979, 2003), (7, 2004, None)]}
@@ -79,7 +89,7 @@ _GERMAN = ((re.compile(r"Regionalliga\b"), 4, [(3, 1994, 2007), (4, 2008, None)]
 LIFE = {"EFL Championship": (2004, None), "EFL League One": (2004, None), "EFL League Two": (2004, None), "Super League Greece 2": (2019, None), "Championship (Indonesia)": (2017, None),
         "Scottish Football League First Division": (1975, 2012), "Scottish Football League Second Division": (1975, 2012), "Scottish Football League Third Division": (1994, 2012),
         "Ettan Fotboll": (1987, None), "Division 2 (Swedish football)": (1924, None), "Division 3 (Swedish football)": (1928, None), "Japan Soccer League": (1965, 1991),
-        "Ykkösliiga": (2024, None), "China League One": (1989, None)}
+        "Ykkösliiga": (2024, None), "China League One": (1989, None), "J1 League": (1993, None)}
 COUNTRY = {"Torneio Rio–São Paulo": "Brazil", "Campeonato Sergipano Série A2": "Brazil", "Campeonato Piauiense Second Division": "Brazil"}     # neither box nor categories say it
 NOT_OURS = ("other sport", "women", "futsal", "beach", "indoor", "college")          # played by others, or indoors
 OUTDOOR = {"North American Soccer League"}             # it also held indoor seasons

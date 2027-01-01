@@ -161,6 +161,55 @@ def test_first_and_second_team_on_one_page():
     assert list(b.league_tables[2, 1950]) == list(b.league_tables[4, 1950]) == [1]
 
 
+def test_the_box_of_another_section():
+    """New Zealand's clubs play in three leagues first and then in the "Championship phase". The last box above its table is the one of the Southern League."""
+    from build import stray_box
+    box = ["Lancashire League", "Lancashire League"]
+    first, final = table(box, "Leeds United F.C.", "Stoke City F.C.", at=["Qualifying leagues", "1950 Lancashire League", "Table"]), table(box, "Everton F.C.", "Leeds United F.C.", "Derby County F.C.", "Fulham F.C.", at=["Championship phase", "League table"])
+    assert [stray_box(t, [first, final]) for t in (first, final)] == [False, True]
+    assert not stray_box(table(box, "Everton F.C."), [table(box, "Everton F.C.")]) and not stray_box(table([None, None], "Everton F.C."), [first])
+    b = builder([page("1950 Football League First Division", first, final)])
+    b.read_tables()
+    assert b.league_tables[2, 1950] == {1: ("1950", 1)} and b.league_tables[1, 1950][1] == ("1950", 2)
+
+
+def test_a_system_with_one_division():
+    """The Football Conference had one division until 2004. Its clubs stand in that division, not in "the system"."""
+    b = builder([page("1950–51 English Football League", table(None, "Leeds United F.C.", "Stoke City F.C.", "Everton F.C.")), page("1890–91 English Football League", table(None, "Leeds United F.C.", "Stoke City F.C.", "Everton F.C."))])
+    b.read_tables()
+    assert list(b.league_tables[1, 1890]) == [1] and list(b.league_tables[1, 1950]) == [3]
+
+
+def test_a_list_that_means_the_second_team():
+    """Singapore's second league lists "Lion City Sailors" for their second team. Ten players' pages have the club in the first league."""
+    from build import above_the_list
+    b = builder([])
+    assert above_the_list(5, 1950, Counter({1: 10}), b) == 1
+    assert above_the_list(5, 1950, Counter({1: 3}), b) is None and above_the_list(5, 1950, Counter({1: 6, 5: 4}), b) is None and above_the_list(1, 1950, Counter({5: 10}), b) is None
+    assert above_the_list(5, 1950, Counter(), b) is None
+
+
+def test_a_table_without_league_figures():
+    """Héctor Chumpitaz's table lists his seasons but no matches, and a new signing's table still says 0. Their career boxes count the matches."""
+    from build import Places
+    b = builder([])
+    b.out["competitions"] = [{"competition_id": i, "kind": "league"} for i in (1, 4, 5)]
+    b.out["team_seasons"] = [(1, f"{y}–{y - 1899}", y, 1 if y < 1953 else 5, None, None, "L") for y in range(1950, 1956)]
+    row = lambda pid, y, la, a, lg=None, t=1: (pid, t, f"{y}–{y - 1899}", y, lg, la, None, a, None, None, None, "S")
+    b.out["player_seasons"] = [row(11, 1951, None, None), row(11, 1952, None, 30), row(12, 1951, 0, 2), row(13, 1951, 0, 3), row(13, 1950, 20, 22), row(14, 1951, None, None, 4, 2), row(15, 1951, None, 0)]
+    spell = lambda pid, t, a, z, apps: (pid, 1, t, a, z, None, None, 0, 0, apps, None, None, "W")
+    b.out["player_spells"] = [spell(11, 1, 1951, 1953, 60), spell(12, 1, 1951, 1952, 26), spell(13, 1, 1950, 1952, 20), spell(14, 2, 1951, 1952, 9), spell(15, 1, 1951, 1952, None)]
+    b.out["player_teams"] = [{"player_id": p, "team_id": 2 if p == 14 else 1, "has_played": True} for p in range(11, 16)]
+    b.out["league_cats"] = []
+    places = Places.__new__(Places)
+    places.b, places.ctx, places.out = b, b.ctx, b.out
+    places.player_leagues()
+    got = {(r[0], r[1]): r[2:4] for r in b.out["player_leagues"]}
+    assert got[11, 1] == (1950, 1952) and got[12, 1] == (1950, 1952)
+    assert got[13, 1] == (1950, 1950)                                  # his other season has the matches, so 0 is 0
+    assert got[14, 4] == (1951, 1951) and not any(p == 15 for p, _ in got)
+
+
 def test_players_leagues():
     """What a season table shows, what the dates allow, and what Wikipedia's lists of a league's players settle."""
     from build import Places

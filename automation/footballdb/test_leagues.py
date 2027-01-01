@@ -93,7 +93,7 @@ def builder():
     b.leagues["Scottish Division One"], b.unnamed = 6, {22: "Scotland"}
     b.league_kind = {n: "league" for n in range(1, 7)}
     b.league_levels = {1: [(1, 1888, 1991), (2, 1992, 2003)], 2: [(2, None, None)], 3: [(1, 1888, 1891)], 4: [(4, None, None)], 5: [(5, None, None)]}
-    b.club_leagues, b.guests, b.home_names = {}, {}, None
+    b.club_leagues, b.guests, b.home_names, b.league_tables, b.league_titles = {}, {}, None, {}, {}
     b.league_home = {1: 21, 2: 21, 3: 21, 4: 30, 5: 30, 6: 22}
     b.ctx.divisions = Counter({("Football League First Division", "First Division", "Leeds United F.C.", y): 9 for y in range(1970, 2004)}
                               | {("EFL Championship", "First Division", "Leeds United F.C.", 1996): 40, ("English Football League", "First Division", "Leeds United F.C.", 1966): 3, ("EFL Championship", "Championship", "Leeds United F.C.", 2010): 9})
@@ -273,6 +273,30 @@ def test_the_second_team_shows_in_the_division():
     b.club_leagues[(9, 2006)] = Counter({4: 1})
     assert b.placed(7, "EFL Championship", "Championship", 2006) == (7, 1)              # but that year it was somewhere else
     assert life({}) == (None, None)
+
+
+def test_the_league_s_own_table_knows_better():
+    """Arne Friedrich's page has Arminia Bielefeld in the Bundesliga in 2000–01. They had gone down the year before and were 13th of the second one."""
+    b = builder()
+    b.club_leagues = {(7, 2005): Counter({1: 9}), (7, 2006): Counter({2: 12}), (7, 2007): Counter({2: 12})}
+    b.league_life[1] = (1888, None)
+    row = lambda: b.placed(7, "Football League First Division", "First Division", 2006)
+    b.league_levels[1] = [(1, 1888, None)]
+    assert row() == (7, 1)                                                              # nothing but players' pages: the year may be the slip
+    b.league_tables = {(7, 2006): {2: ("2006–07", 13)}}
+    assert row() == (7, 2)
+    b.league_tables[7, 2006][1] = "2006–07", None
+    assert row() == (7, 1)                                                              # both tables have the club: two clubs that became one
+    b.league_levels[1], b.league_tables = [(4, 1888, None)], {(7, 2006): {2: ("2006–07", 13)}}
+    assert row() == (7, 1)                                                              # two levels lower it isn't a slip of the league
+
+
+def test_the_league_of_the_match_records():
+    """Transfermarkt's "SC1" goes on through the change of name in 2013."""
+    b = builder()
+    b.leagues.update({"Scottish Premiership": 11, "Scottish Premier League": 12}), b.league_kind.update({11: "league", 12: "league"})
+    b.tm_comp = {"SC1": 11, "L1": 1}
+    assert [b.tm_division("SC1", y) for y in (2012, 2013, 2026)] == [12, 11, 11] and b.tm_division("L1", 2012) == 1 and b.tm_division("XX", 2012) is None
 
 
 def test_no_second_team_there():
