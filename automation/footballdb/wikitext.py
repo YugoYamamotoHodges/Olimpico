@@ -249,8 +249,10 @@ def categories(text):
 
 # ---------- numbers ----------
 def integer(text):
-    """First whole number in a cell ('606', '{{0}}5', '1,006', '12 (3)', '37+'), or None ('?', '', '—')."""
+    """First whole number in a cell ('606', '{{0}}5', '1,006', '12 (3)', '37+'), or None ('?', '', '—'). "−34" is None too: those are the goals a goalkeeper let in."""
     t = plain(text)
+    if re.match(r"^\s*[(\[]?\s*[-\u2212\u2013\u2012\u2014]\s*\d", t):
+        return None
     m = re.search(r"(?<![\d.])(\d{1,3}(?:[,\u202f\u2009 ]\d{3})+|\d+)(?![\d]*\.\d)", t)
     if not m or re.match(r"^\s*\?", t):
         return None

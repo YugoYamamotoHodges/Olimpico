@@ -10,6 +10,7 @@ from templates import CLUB_BOX, NATIONAL_BOX, PERSON_BOX, VENUE_BOX
 from wikitext import (boxes_around, categories, date, dates, find_templates, height_cm, integer, links, plain, spans, strip_noise, years)
 
 # ---------- people ----------
+_DASH = re.compile(r"^\s*(?:-|\u2212|\u2013|\u2012|\u2014|&[mn]dash;)\s*(?=\d)")            # "–12" matches
 _LOAN = re.compile(r"\bloans?\b|\bcedido\b|\bon-?loan\b|\bdual[- ]?regist", re.I)
 _ROLES = [                                            # first match wins: what a "manager" line really was
     ("assistant", r"assist|\basst|\ba'?s'?s't|\bass(?:it|\.|\b)|\bnumber two\b|\bno\. ?2\b|right[- ]hand|\bassociate|co-?trainer\b"),
@@ -75,7 +76,7 @@ def _spells(d, prefix):
             continue
         s, e, open_ = years(y.get(n, ""))
         raw = plain(val)
-        row = {"n": n, "team": title, "name": shown, "start": s, "end": e, "open": open_, "apps": integer(c.get(n, "")), "goals": integer(g.get(n, ""))}
+        row = {"n": n, "team": title, "name": shown, "start": s, "end": e, "open": open_, "apps": integer(_DASH.sub("", c.get(n, ""))), "goals": integer(g.get(n, ""))}
         if raw.lstrip()[:1] in "→⇒➡►↳" and raw.strip() or _LOAN.search(text):
             row["loan"] = True
         extra = " ".join(re.findall(r"\(([^()]*)\)", text)) if not title or text != shown else ""
@@ -156,6 +157,23 @@ def positions(text):
     return [n for _, n in sorted(found)]
 
 
+_CATEGORY = re.compile(r"\[\[\s*[Cc]ategory\s*:[^\]]*\]\]")
+_ANY_CLUB = set("football soccer club clube clubs united city town sporting sport sports athletic atletico real deportivo deportes racing union association futbol futebol calcio associazione sociedad sociedade esporte esportivo sportive".split())
+
+
+def unnamed(spells, text):
+    """Marks the clubs of the career box that the rest of the page never names, not even in part. "Barcelona, 2006–07, 37 matches" with nothing about it in the text may be somebody's joke."""
+    words = None
+    for s in spells:
+        mine = {w for x in (base_title(s["team"] or ""), s["name"] or "") for w in norm(x).split()}
+        mine = {w for w in mine if len(w) > 3 and w not in _ANY_CLUB} or mine
+        if words is None:
+            words = set(norm(plain(text)).split())
+        if mine and not mine & words:
+            s["quiet"] = True
+    return spells
+
+
 _PERSONAL = {"birthdate": ("dateofbirth", "born"), "birthplace": ("placeofbirth", "cityofbirth"), "deathdate": ("dateofdeath", "died"), "birthname": (), "height": ()}
 
 
@@ -200,6 +218,7 @@ def read_person(page):
          "number": integer(d.get("clubnumber", "")), "total_apps": integer(d.get("totalcaps", "")), "total_goals": integer(d.get("totalgoals", "")),
          "club_update": date(d.get("clubupdate", "") or d.get("pcupdate", ""))[0], "nat_update": date(d.get("nationalteamupdate", "") or d.get("ntupdate", ""))[0],
          "cats": cats, "lead": lead, "templates": footer_templates(x[end:])}
+    unnamed(p["senior"], _CATEGORY.sub("", x[:boxes[0][2]] + " " + x[end:]))
     return p
 
 

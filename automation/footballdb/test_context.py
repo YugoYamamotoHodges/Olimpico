@@ -63,6 +63,20 @@ def test_a_name_that_hardly_anybody_links_means_the_only_club_called_so_in_his_c
     assert what("FC Haukar")[1] == "name only"
 
 
+def test_a_club_whose_link_leads_to_a_national_team():
+    """Somebody made [[Soviet Union national football team|L.R. Vicenza]] out of Giorgio Puia's years at Vicenza."""
+    c = context()
+    c.countries = Countries()
+    c.teams[5] = {"id": 5, "title": "Iceland national football team", "kind": "national", "country": ICELAND, "page": {"name": "Iceland", "founded": None, "dissolved": None}, "box": "national", "match_names": {"iceland"}}
+    c.titles.add("Iceland national football team", 5, "national")
+    c.titles.qid[5] = 5
+    for _ in range(4):
+        c.labels.add("haukar", [4])
+    here = ({ICELAND}, set())
+    what = lambda name, national=False: c.resolve("Iceland national football team", name, {}, here, None, 1999, national)
+    assert what("Haukar")[0] == 4 and what("Iceland") == what("Iceland", True) == what("Haukar", True) == (5, "link")
+
+
 def test_a_link_to_a_whole_sports_club_means_its_football_team():
     c = context()
     sports_club = "Fimleikafélag Hafnarfjarðar"
@@ -211,3 +225,24 @@ def test_a_club_whose_box_is_on_the_page_of_its_town():
     apart = Context.named_apart
     assert apart("FC Brugg", "Brugg") and apart("Real Terme", "Galzignano Terme") and apart("Hokuto Bank SC", "Hokuto Bank")
     assert not apart("Al-Hilal United", "Al-Hilal United FC") and not apart("UNAM FC", "UNAM F.C.") and not apart("Brugg", "Brugg") and not apart("", "Brugg")
+
+
+def test_lists_of_players_who_had_gone():
+    """Pablo Zabaleta stood in Manchester City's squad of 2017–18 because the table "Transfers out" has a column for his number."""
+    from context import away
+    for h in (["Players", "Out on loan"], ["Transfers", "Out"], ["Transfers and loans", "Transfers out"], ["Out (winter)"], ["Transfers", "Departures"], ["On loan"], ["Out on loan from previous season"]):
+        assert away(h), h
+    for h in (["First-team squad"], ["Transfers and loans", "Loans in"], ["Squad", "Left club during season"], ["Players", "Players in on loan"], ["Other departments"], ["Departed during season"]):
+        assert not away(h), h
+
+
+def test_when_a_list_of_players_is_complete():
+    """"List of Manchester United F.C. players" names everybody, the list of a small club only its best: silence counts for the first alone."""
+    c = context()
+    c.people = [(f"Player {i}", [("Dover Athletic F.C.", "Dover Athletic"), ("Haukar (men's football)", "Haukar")], ["Dover Athletic F.C. players", "Haukar players"], [], []) for i in range(40)]
+    c.first_years = [[(1990 + i // 2, 10), (2000, 5 if i < 14 else None)] for i in range(40)]
+    c.cat_team = {"Dover Athletic F.C. players": 2, "Haukar players": 4}
+    c.listed = defaultdict(list, {f"Player {i}": [(2, {}), (4, {})] for i in range(40) if i < 20 or i % 3})
+    c.complete_lists()
+    assert {y for t, y in c.all_listed if t == 2} == {1993, 1994, 1995} and not any(t == 4 for t, _ in c.all_listed)             # before, fewer than 15 men are near; from 1996 on, some of them aren't in the list; 14 men are too few to tell
+    assert c.first_years is None

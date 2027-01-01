@@ -307,3 +307,136 @@ def test_a_state_for_every_birth_place_in_the_united_states():
     assert new("California") == "California" and new("Texas, United States") == "Texas, United States"
     assert with_state("Teaneck, New Jersey, United States")[1:] == ("teaneck", "New Jersey")
     assert with_state("Washington, Pennsylvania, U.S.")[1:] == ("washington", "Pennsylvania")
+
+
+def test_wikidata_positions_mean_what_their_names_say():
+    """The centre-back was read as a forward: Sergio Ramos and Paolo Maldini stood among the forwards of Spain and Italy."""
+    from pages import positions
+    from people import WD_POSITION
+    names = {"Q201330": "goalkeeper", "Q336286": "defender", "Q268258": "centre-back", "Q90173132": "full-back", "Q193592": "midfielder", "Q280658": "forward"}      # as Wikidata had them on 1 January 2027
+    assert set(names) == set(WD_POSITION)
+    for q, name in names.items():
+        assert positions(name)[0] == WD_POSITION[q], name
+
+
+def test_a_second_position_as_goalkeeper_needs_more_than_one_remark():
+    from people import doubtful_keeper
+    assert doubtful_keeper(["Midfielder", "Goalkeeper", "Forward"], {"Midfielder": "WCT", "Goalkeeper": "D", "Forward": "D"}) == ["Goalkeeper"]      # Enzo Pérez
+    assert doubtful_keeper(["Goalkeeper", "Forward"], {"Goalkeeper": "WCD", "Forward": "CD"}) == []                                                    # Jorge Campos
+    assert doubtful_keeper(["Goalkeeper", "Forward"], {"Goalkeeper": "WCD", "Forward": "W"}) == []
+    assert doubtful_keeper(["Goalkeeper", "Defender"], {"Goalkeeper": "WDT", "Defender": "C"}) == ["Defender"]
+    assert doubtful_keeper(["Defender", "Midfielder"], {"Defender": "WCD", "Midfielder": "D"}) == []
+
+
+def figures(**rows):
+    """Evidence as career() gives it: W=[(team, matches, goals)], D=[...]."""
+    from people import Evidence
+    ev = {}
+    for src, x in rows.items():
+        for team, apps, goals in x:
+            e = ev.setdefault(team, Evidence(team))
+            e.src.add(src)
+            (e.spells if src == "W" else e.wd).append({"apps": apps, "goals": goals})
+    return ev
+
+
+def goals_after(pos, born=1960, **rows):
+    from people import Issues, clean_goals
+    ev = figures(**rows)
+    clean_goals(ev, pos, born, 1, Issues())
+    return [s["goals"] for e in ev.values() for s in e.spells + e.wd]
+
+
+def test_goals_let_in_are_not_goals_scored():
+    assert goals_after("Goalkeeper", D=[(1, 79, 92), (2, 1, 4), (3, 5, 0), (4, 20, 9)]) == [None, None, 0, None]                 # Stefano Visi: only Wikidata says so
+    assert goals_after("Goalkeeper", D=[(1, 34, 1), (2, 235, 13)]) == [1, 13]                                                  # nobody lets in so few: Kjell Kaspersen and Philippe Vande Walle did score
+    assert goals_after(None, D=[(1, 178, 172), (2, 30, 12), (3, 115, 121)]) == [None] * 3                                       # Giacomo Zunico: nobody says what he played, the figures do
+    assert goals_after(None, D=[(1, 120, 40), (2, 30, 12)]) == [40, 12]                                                       # a forward without a position
+    assert goals_after("Goalkeeper", W=[(1, 20, 11), (2, 112, 1), (3, 16, 7)]) == [11, 1, 7]                                   # René Higuita did
+    assert goals_after("Goalkeeper", W=[(1, 266, 36), (2, 122, 0)], D=[(1, 266, 36)]) == [36, None, 0]                         # so did José Luis Chilavert
+    assert goals_after("Goalkeeper", W=[(1, 50, 41)]) == [None]
+    assert goals_after(None, D=[(1, 92, 99), (2, 210, 0)]) == [None, 0]                                                         # Bruno Fornasaro
+
+
+def test_clean_sheets_are_not_goals():
+    from people import Issues, clean_goals
+    def after(box, table):
+        ev = figures(W=[(1, 90, box)])
+        ev[1].seasons += [{"league_apps": 30, "league_goals": a, "apps": 35, "goals": b} for a, b in table]
+        clean_goals(ev, "Goalkeeper", 1969, 1, Issues())
+        return [(r["league_goals"], r["goals"]) for r in ev[1].seasons]
+    assert after(0, [(0, 10), (0, 15), (0, 5)]) == [(0, None)] * 3                # Shaka Hislop at Newcastle United and West Ham United
+    assert after(12, [(5, 6), (4, 4), (3, 4)]) == [(5, 6), (4, 4), (3, 4)]        # Rogério Ceni
+
+
+def test_goals_nobody_can_have_scored():
+    assert goals_after("Midfielder", 1983, W=[(1, 106, 194), (2, 37, 1)]) == [None, 1]                                          # Rosinei at Corinthians: two figures in one
+    assert goals_after("Forward", 1940, W=[(1, 583, 569)]) == [569]                                                           # Pelé
+    assert goals_after("Forward", 1981, W=[(1, 239, 490)]) == [None]
+    assert goals_after("Midfielder", 1892, W=[(1, 142, 150)]) == [150]                                                        # before the war a midfielder could
+    assert goals_after("Defender", 1981, W=[(1, 99, 99), (2, 99, 99), (3, 99, 99), (4, 12, 1)]) == [None, None, None, 1]        # somebody filled in the box
+
+
+def judged(known=10, seasons={}, apps=37, quiet=True, start=2014, end=2016, more=None, listed=(), fame=3, unlinked={}):
+    import types
+    from people import Evidence, Issues, judge
+    ctx = types.SimpleNamespace(teams={1: {"kind": "club", "known": known, "match_names": {"a"}}}, tm_season=seasons, tm_caps={}, on_tm=set(), all_listed=set(listed), unlinked=unlinked, today="2026-12-01")
+    e = Evidence(1)
+    e.src |= {"W", *(more or ())}
+    e.spells.append({"team": 1, "start": start, "end": end, "open": False, "loan": False, "apps": apps, "goals": 0, "note": None, **({"quiet": True} if quiet else {})})
+    return [r["has_played"] for r in judge(1, {"title": "Dom Sullivan (footballer)", "senior": e.spells, "national": []}, {1: e}, ctx, Issues(), fame=fame)]
+
+
+def test_a_club_that_only_the_career_box_names():
+    """Nicolás Vikonis never played for Real Madrid, nor Nathan Taylor for Barcelona: somebody changed their pages."""
+    all_there = {(1, y): "all" for y in range(2013, 2017)}
+    assert judged() == [True]                                          # an ordinary club: most such rows are right
+    assert judged(known=150) == []                                     # a famous one, and the page's text doesn't name it
+    assert judged(known=150, quiet=False) == [True]
+    assert judged(known=150, more="C") == [True]                       # a category or another source does
+    assert judged(known=150, start=1923, end=1928) == [True]           # Billy Armfield of Aston Villa: short pages about old players leave things out
+    assert judged(known=150, apps=None) == [False]                     # he was there, in the youth team or the reserves
+    assert judged(seasons=all_there) == []                             # every line-up of those years is known, and he is in none
+    assert judged(listed=[(1, 2014)]) == [] and judged(listed=[(1, 2014)], more="D") == [True]      # Manchester United's list has everybody, but no Tony Hall
+    assert judged(listed=[(1, 2014)], unlinked={1: {"sullivan"}}) == [True]                       # Manchester City's list calls him Dominic, without a link
+    assert judged(listed=[(1, 2014)], unlinked={1: {"dom sullivan"}}) == [True] and judged(listed=[(1, 2014)], unlinked={1: {"john sullivan"}}) == []       # the link there leads to a namesake
+    assert judged(seasons=all_there, more="C") == [True]               # the line-ups miss a few men (Sergio Agüero at Barcelona)
+    assert judged(seasons=all_there, quiet=False) == [] and judged(seasons=all_there, quiet=False, fame=52) == [True]      # Nacer Chadli did come back to Standard Liège
+    assert judged(seasons=all_there, apps=None) == [False]             # in the squad, never on the pitch
+    assert judged(seasons={(1, y): "all" for y in range(2011, 2017)}, start=2012, end=2013) == [True]      # he may have played in the spring of 2012, before the records begin
+
+
+def test_caps_nobody_can_have():
+    import types
+    from people import Evidence, Issues, judge
+    ctx = types.SimpleNamespace(teams={1: {"kind": "national", "match_names": set()}}, tm_season={}, tm_caps={}, on_tm=set(), all_listed=set(), today="2026-12-01")
+    def caps(n, a, b):
+        e = Evidence(1)
+        e.src |= {"W", "C"}
+        e.spells.append({"team": 1, "start": a, "end": b, "open": False, "loan": False, "apps": n, "goals": 0, "note": None})
+        return judge(1, {"senior": [], "national": e.spells}, {1: e}, ctx, Issues())[0]["league_appearances"]
+    assert caps(234, 2005, 2012) is None                               # Neville Stanton of Guyana
+    assert caps(137, 1976, 1990) == 137 and caps(50, 1993, 1994) == 50
+
+
+def test_internationals_that_only_one_source_names():
+    """Brazil's student team at the Universiade, Italy's under-21s and men who were only called up stand on some pages as if they had played for the national team."""
+    import types
+    from people import Evidence, Issues, judge
+    def played(src, apps, year=2017, listed=(), team="Brazil", box=True, unlinked={}, kind="national"):
+        ctx = types.SimpleNamespace(teams={1: {"kind": kind, "title": f"{team} national football team", "match_names": set()}}, tm_season={}, tm_caps={}, on_tm=set(), all_listed=set(listed), unlinked=unlinked, today="2026-12-01")
+        e = Evidence(1)
+        e.src |= set(src)
+        row = {"team": 1, "start": year, "end": year, "open": False, "loan": False, "apps": apps, "goals": 0, "note": None}
+        (e.spells if "W" in src else e.wd).append(row)
+        rows = judge(1, {"title": "Dudu Pacheco", "senior": [{}], "national": e.spells} if box else None, {1: e}, ctx, Issues())
+        return rows[0]["has_played"] if rows else "not there"
+    assert played("W", 5, listed=[(1, 2017)]) == "not there"           # everybody else of those years is in the country's list
+    assert played("WC", 5, listed=[(1, 2017)]) is played("W", 5, year=2022, listed=[(1, 2017)]) is played("W", 5, listed=[(1, 2017)], unlinked={1: {"pacheco"}}) is True
+    assert played("D", 1, listed=[(1, 2017)]) is True                  # Ramiro of Brazil
+    assert played("W", None, listed=[(1, 2017)]) is played("W", 0) is False                     # called up, never on the pitch
+    assert played("W", None) is None                                   # Hassan Hamdy of Egypt: his page doesn't say how often
+    assert played("D", None) is False                                  # Steve Holland of England: his own page would say so
+    assert played("D", None, box=False) is None                        # Gunnar Rydberg of Sweden, who has no page
+    assert played("D", None, kind="national youth") is None            # pages often leave the youth teams out
+    assert played("WD", 4, year=1956, team="Ukraine") == "not there" and played("WD", 4, year=1992, team="Ukraine") is True     # the Ukrainian side at the Spartakiad

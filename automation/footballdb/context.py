@@ -25,8 +25,22 @@ PARENT = {"FC Kazanka Moscow": "FC Lokomotiv Moscow", "FC Montreal": "CF Montré
           "Sociedade Esportiva Palmeiras B": "SE Palmeiras", "PFC Litex Lovech II": "PFC Litex Lovech", "Whitecaps FC 2": "Vancouver Whitecaps FC", "Whitecaps FC Prospects": "Vancouver Whitecaps FC", "Toronto FC II": "Toronto FC",
           "Johor Darul Ta'zim II F.C.": "Johor Darul Ta'zim F.C.", "FC Illichivets-2 Mariupol": "FC Mariupol", "FC Dnipro-3 Dnipropetrovsk": "FC Dnipro", "FC Terek-2 Grozny": "FC Akhmat Grozny", "FC Astra II": "FC Astra Giurgiu"}
 HOME = {"Basque Country national football team": "Spain"}            # in France according to Wikidata
+ROBOT_PAGES = {"Coritiba Foot Ball Club", "FC Kuban Krasnodar"}      # in over a hundred Wikipedias, but hardly because so many people know them
 LINES = {"Royal Excelsior Mouscron": "Royal Excel Mouscron"}          # the older club and the one that took its place, where neither page nor name shows it
 _SQUAD_SKIP = re.compile(r"(?i)\b(?:reserves?|academy|youth|under|u-?\d\d|women|ladies|former|notable|retired|legends?|staff|b team|futsal|juniors?|development|girls|hall of fame|all-time|captains|records?|internationals?|draft|preliminary|standby|withdrew|provisional)\b")
+_AWAY = re.compile(r"\bout\b|\boutgoing|\bdepart(?!ments?)|\bloan|\bleft\b|\bleav|\bsold\b|\breleas")
+
+
+def away(headings):
+    """Does a list on a season's page hold players who had gone before the season, or were on loan elsewhere? "Out on loan", "Transfers out", "Departures", but not "Loans in" or "Left club during season"."""
+    for h in reversed([h.lower() for h in headings]):
+        if re.search(r"\bduring\b|\bmid-?season|before (?:the )?end", h) or re.search(r"\bin\b|\bfrom\b", h) and not re.search(r"\bout\b", h):
+            return False
+        if _AWAY.search(h):
+            return True
+    return False
+
+
 # these look like second teams or academies, but each one was the club itself before it took another name
 ITSELF = ("FC Lokomotiv-2 Moscow", "RC Celta de Vigo C", "Qingdao Youth Island F.C.", "Queensland Academy of Sport Football (Soccer) Program", "Viktor Ponedelnik Academy Rostov-on-Don", "Viktor Ponedelnik Academy", "FC Viktor Ponedelnik Academy",
           "Saint Vincent Motor Systems 3", "Los Angeles Salsa U-23", "JK Narva Trans II", "SV Amateure", "Wiener Amateure", "Wiener Amateur-SV", "FC Rotor-2 Mikhaylovka", "Esporte Clube Dom Pedro II", "BVB International Academy Waterloo",
@@ -78,12 +92,14 @@ class Context:
         self.club_tables = []                          # the same for the tables on "List of FC Porto records and statistics": [(page, year, team id, [[(person title, row)]])]
         self.club_lists = []                           # [(page, year of its last edit, team id, [(person title, row)])]
         self.unnamed = []                              # [(team id, row)] of the managers in lists who have no page, or no link to it
+        self.unlinked = defaultdict(set)               # team -> surnames that stand in its list without a link to a page, and the whole names of those with one
         self.strangers, self.known_by = [], {}           # [(that list of people, team id, row)] for the players in those lists who have no page; id -> what such a man is called
         self.numbers = defaultdict(list)               # person title -> [(team id, season, start year, number, source)]
         self.squads = defaultdict(list)                # person title -> [(team id, tournament, year, number, club title, caps)]
         self.tm_team, self.tm_league, self.tm_caps, self.tm_managers = {}, {}, {}, defaultdict(list)
         self.tm_year = {}                              # Transfermarkt number -> {season: team id}, for the few numbers that stand for two clubs, one after the other
         self.line, self.lineage = {}, {}               # clubs of one name, one after the other
+        self.all_listed = set()
         self.tm_season, self.on_tm = {}, set()         # (team, season) -> "all" when every match has a record of who played; teams with a Transfermarkt number
         self.today = datetime.date.today().isoformat()
         self.current_manager, self.head_coach_of = {}, defaultdict(list)
@@ -464,6 +480,8 @@ class Context:
         """Second teams and youth teams belong to a club: by Wikidata's 'parent club', else by name."""
         wd, by_name, anywhere = self.wd, {}, defaultdict(set)
         langs = lambda t: int(wd.one(t["id"], "sitelinks") or 0)
+        for t in self.teams.values():
+            t["known"] = 0 if t["title"] in ROBOT_PAGES else langs(t)            # Wikipedia pages in how many languages
         ranked = sorted(self.teams.values(), key=lambda t: (-langs(t), t["id"]))
         for t in ranked:
             if t["kind"] == "club":
@@ -686,6 +704,8 @@ class Context:
 
     def _resolve(self, title, name, local, around, note, year, national):
         tid = self.link_id(title, name, note)
+        if tid and national is False and self.teams[tid]["kind"] == "national" and name and not self.alike(name, tid):
+            title = tid = None                         # [[Soviet Union national football team|L.R. Vicenza]], in the club career of an Italian
         if tid:
             return tid, "link"
         near, known = around
@@ -781,7 +801,6 @@ class Context:
             if t.get("parent") in self.same:
                 t["parent"] = self.same[t["parent"]]
         self._cache.clear()
-        self.first_years = None
         self.log(f"links understood from what Wikidata lists for the same players: {won['pages']:,} pages, {won['sports clubs']:,} of them whole sports clubs, {sum(bare.values()):,} names without a link")
 
     def alike(self, name, tid, exact=False):
@@ -955,6 +974,23 @@ class Context:
         y = year if month >= 7 else year - 1
         return f"{y}–{(y + 1) % 100:02d}", y
 
+    def complete_lists(self):
+        """self.all_listed: the teams and years for which a list such as "List of Italy international footballers" or "List of Manchester United F.C. players" holds (nearly) everybody who has the category and played."""
+        seen = defaultdict(list)
+        for (title, sen, cats, *_), when in zip(self.people, self.first_years):
+            there = {t for t, _ in self.listed.get(title, ())}
+            for t in {self.cat_team.get(c) for c in cats} - {None}:
+                if self.teams[t]["kind"] in ("national", "club") and (began := [a for (page, name), (a, apps) in zip(sen, when) if a and apps and self.link_id(page, name) == t]):
+                    seen[t].append((min(began), t in there))
+        self.all_listed = set()
+        for t, rows in seen.items():
+            for y in {a for a, _ in rows}:
+                near = [x for a, x in rows if abs(a - y) <= 4]
+                if len(near) >= 15 and sum(near) >= 0.97 * len(near) and any(x for a, x in rows if abs(a - y) <= 1):       # Kosovo's list begins in 2014 and says nothing about 2010
+                    self.all_listed.add((t, y))
+        self.first_years = None                        # nothing below needs them
+        self.log(f"teams whose lists name everybody who played there, at least for some years: {len({t for t, _ in self.all_listed}):,}")
+
     def collect_lists(self):
         ti = self.titles
         cal = defaultdict(Counter)
@@ -988,7 +1024,7 @@ class Context:
             for s in r["squads"]:
                 if any(_SQUAD_SKIP.search(h) for h in s["headings"]):
                     continue
-                shirts(tid, s["rows"], season, y, "L")
+                shirts(tid, s["rows"], season, y, "O" if away(s["headings"]) else "L")
         for r in self.facts["club"]:
             tid = ti.id_of(r["title"])
             if tid not in self.teams or self.teams[tid]["kind"] in (None, "other") or r["dissolved"]:
@@ -998,7 +1034,7 @@ class Context:
                 h = " / ".join(s["headings"])
                 if _SQUAD_SKIP.search(h) or re.search(r"\b(?:19|20)\d\d\b", h) or not re.search(r"(?i)squad|players|roster|team|loan", h):
                     continue
-                shirts(tid, s["rows"], season, y, "L")
+                shirts(tid, s["rows"], season, y, "O" if away(s["headings"]) else "L")
         for r in self.facts["navbox"]:
             if r["kind"] == "club squad":
                 tid = self.team_id(re.sub(r"(?i)\s+squad$", "", r["name"])) or self.named_team(r["team_text"], national=False)
@@ -1050,6 +1086,9 @@ class Context:
             for who, q in people:
                 self.listed[who].append((tid, q))
                 n["club lists"] += 1
+            for q in r["rows"]:
+                if words := fold(q["name"] or "").split():
+                    self.unlinked[tid].add(" ".join(words) if person(q["title"]) else words[-1])       # the whole name where the link leads to somebody: that can be a namesake
             if self.teams[tid]["kind"] == "club":
                 self.club_lists.append((r["title"], int((r.get("ts") or "9999")[:4]), tid, people))
             if self.teams[tid]["kind"] == "club" and not CAPS_ONLY.search(r["title"]) or self.teams[tid]["kind"] == "national" and re.search(r"(?i)international footballers|national (?:football|soccer) team players", r["title"]):
@@ -1084,6 +1123,7 @@ class Context:
                 if q["start"]:
                     self.managed_lists[who].append((tid, q))
                     n["manager lists"] += 1
+        self.complete_lists()
         for r in self.facts["club"] + self.facts["national"]:
             tid = ti.id_of(r["title"])
             if tid in self.teams:

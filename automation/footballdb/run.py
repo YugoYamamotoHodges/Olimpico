@@ -37,7 +37,7 @@ def say(*words):
 def tool(name, *args, tries=1):
     """Run one of the other scripts in this folder; stop everything if it fails."""
     for i in range(tries):
-        code = subprocess.call([sys.executable, os.path.join(HERE, name), *map(str, args)], env={**os.environ, "PYTHONUTF8": "1"})      # Windows would write names in its own alphabet
+        code = subprocess.call([sys.executable, os.path.join(HERE, name), *map(str, args)], env={**os.environ, "PYTHONUTF8": "1", "PYTHONHASHSEED": "0"})      # Windows would write names in its own alphabet; the fixed seed gives the same file for the same sources
         if code == 0:
             return
         if i + 1 < tries:

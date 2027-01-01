@@ -153,7 +153,9 @@ class Asker:
         if m and t(m[2]) and t(m[3]) and (m[1] in POSITION or m[1] in DEMONYM):
             who = f"SELECT player_id FROM player_positions WHERE position = '{POSITION[m[1]]}'" if m[1] in POSITION else f"SELECT player_id FROM player_nationalities JOIN countries USING (country_id) WHERE name = '{DEMONYM[m[1]]}'"
             return "player", f"{who} INTERSECT SELECT player_id FROM ({self.since(t(m[2]), m[4])} UNION {self.since(t(m[3]), m[4])})"
-        college = "SELECT player_id FROM player_youth_spells WHERE is_college = 1"
+        # a college without a page has no country: then the player's own country speaks (most of them are universities in Japan)
+        college = ("SELECT player_id FROM player_youth_spells LEFT JOIN teams USING (team_id) LEFT JOIN countries USING (country_id) WHERE is_college = 1 AND (countries.name = 'United States' OR team_id IS NULL AND player_id NOT IN "
+                   "(SELECT player_id FROM player_nationalities JOIN countries USING (country_id) WHERE name IN ('Japan', 'South Korea')))")
         england, usa = f"SELECT player_id FROM player_leagues WHERE league_id = {L('Premier League')}", self.PLAYED.format(t=n("USMNT"))
         for words, sql in (("Name a Premier League player who played US college soccer", f"{england} INTERSECT {college}"), ("Name a player who has played in the Premier League and NCAA Division I", f"{england} INTERSECT {college}"),
                            ("Name a USMNT player who has played in the Premier League", f"{england} INTERSECT {usa}"), ("Name a pro player who played US college soccer", college),

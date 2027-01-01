@@ -57,6 +57,7 @@ def test_years(text, want):
 ])
 def test_integer(text, want):
     assert integer(text) == want
+    assert integer("−53") is None and integer("(–329)") is None and integer("-42↑") is None      # goals let in
 
 
 @pytest.mark.parametrize("text,want", [
@@ -424,3 +425,18 @@ def test_a_translated_nickname_counts_too():
     assert split_names("''Die Mannschaft'' (lit. 'The Team') (since 1990)") == ["Die Mannschaft", "The Team"]
     assert split_names("Los Rojos (The Reds, The Devils)") == ["Los Rojos", "The Reds", "The Devils"]
     assert split_names("The Blues (unofficial)") == ["The Blues"]
+
+
+def test_a_club_the_page_never_names():
+    """Somebody wrote Barcelona into the career box of Nathan Taylor; the text and the season table know nothing of it."""
+    from pages import unnamed
+    spells = [{"team": "FC Barcelona", "name": "Barcelona"}, {"team": "Clitheroe F.C.", "name": "Clitheroe"}, {"team": "Atlético Madrid", "name": "Atlético"}, {"team": None, "name": "AIK"}]
+    unnamed(spells, "'''Nathan Taylor''' is a forward who plays for [[Clitheroe F.C.|Clitheroe]]. He left AIK after a year at [[Real Oviedo]] and [[Manchester United F.C.|United]].")
+    assert [s.get("quiet", False) for s in spells] == [True, False, True, False]
+
+
+def test_a_dash_before_the_figures():
+    """"–12" matches are 12 (Allan Wanga), but "–34" goals are those a goalkeeper let in."""
+    from pages import _spells
+    d = {"years1": "2001–2003", "clubs1": "[[Ajax]]", "caps1": "–12", "goals1": "–34", "years2": "2003–2005", "clubs2": "[[PSV Eindhoven|PSV]]", "caps2": "20", "goals2": "(1)", "years3": "2006", "clubs3": "[[Feyenoord]]", "caps3": "–", "goals3": "–"}
+    assert [(s["apps"], s["goals"]) for s in _spells(d, "")] == [(12, None), (20, 1), (None, None)]

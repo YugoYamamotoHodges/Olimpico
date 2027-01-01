@@ -16,7 +16,8 @@ from titles import NOW, sports_words
 LOAN = "Q2914547"
 NOT_REAL = re.compile(r"\b(?:guest|war ?time|trial|triall?ist|friendl|testimonial|unofficial|exhibition|tour|amateur trial)\b", re.I)
 INDOOR = re.compile(r"\b(?:indoor|futsal|beach)\b", re.I)
-WD_POSITION = {"Q201330": "Goalkeeper", "Q336286": "Defender", "Q193592": "Midfielder", "Q280658": "Forward", "Q8025128": "Midfielder", "Q90173132": "Defender", "Q268258": "Forward"}
+WD_POSITION = {"Q201330": "Goalkeeper", "Q336286": "Defender", "Q268258": "Defender", "Q90173132": "Defender", "Q193592": "Midfielder", "Q280658": "Forward"}     # goalkeeper, defender, centre-back, full-back, midfielder, forward; the others are read from their names
+WD_WING = "Q8025128"        # "wing half" by name, but 93 of 100 men born since 1940 who have it are wingers. Of the older ones half are, so there it says nothing
 TM_POSITION = {"Goalkeeper": "Goalkeeper", "Defender": "Defender", "Midfield": "Midfielder", "Attack": "Forward"}
 CAT_POSITION = [("Goalkeeper", r"goalkeepers"), ("Defender", r"defenders|fullbacks|sweepers|central defenders"), ("Midfielder", r"midfielders"), ("Forward", r"forwards|wingers|strikers")]
 SENIOR_TYPES = ("club", "reserve", "college", "other", "representative")
@@ -62,6 +63,41 @@ class Issues:
 
     def add(self, table, row, team, field, used, rejected, used_from, other_from, severity):
         self.rows.append((table, row, team, field, None if used is None else str(used)[:200], None if rejected is None else str(rejected)[:200], used_from, other_from, severity))
+
+
+def doubtful_keeper(ranked, told):
+    """Further positions on the other side of the goalkeeper's line that one category, Wikidata or Transfermarkt alone gives. A goalkeeper who was
+    also a forward is rare (Jorge Campos); a midfielder who once had to stand in goal (Enzo Pérez) is no goalkeeper."""
+    return [x for x in ranked[1:] if (x == "Goalkeeper") != (ranked[0] == "Goalkeeper") and told[x] in ("C", "D", "T")]
+
+
+FAMOUS = 95                                            # a club with Wikipedia pages in that many languages: the kind somebody writes into a page as a joke
+SOVIET = re.compile(r"(?:Armenia|Azerbaijan|Belarus|Georgia|Kazakhstan|Kyrgyzstan|Moldova|Tajikistan|Turkmenistan|Ukraine|Uzbekistan) national football team")
+
+
+def most_goals(apps, keeper, back):
+    """More goals than this in so many matches is a slip of the pen, or what a goalkeeper let in."""
+    return min(0.3 * apps + 5, 0.55 * apps + 1) if keeper else max(apps, 5) if back else 1.6 * apps + 6        # René Higuita did score 11 in 20
+
+
+def clean_goals(ev, pos, born, pid, issues):
+    """Takes out goals nobody can have scored. Italian pages, and Wikidata after them, count the goals a goalkeeper let in: Stefano Visi didn't score 491. So for a goalkeeper a figure that only Wikidata gives is used only when it is so small that he can't have let in so few."""
+    mine = [w for e in ev.values() for w in e.wd if w["apps"] and w["goals"] is not None]
+    keeper = pos == "Goalkeeper" or not pos and not any(e.spells for e in ev.values()) and (any(w["apps"] >= 20 and w["goals"] > 0.8 * w["apps"] for w in mine) or
+                                                                                            sum(w["apps"] for w in mine) >= 30 and sum(w["goals"] for w in mine) > 0.6 * sum(w["apps"] for w in mine))
+    table = sum(max(r.get("goals") or 0, r.get("league_goals") or 0) for e in ev.values() for r in e.seasons)
+    sheets = keeper and table >= 3 and table > 2 * sum(s["goals"] or 0 for e in ev.values() for s in e.spells) + 2           # his season table counts clean sheets (Shaka Hislop)
+    back = pos in ("Defender", "Midfielder") and (born or 0) >= 1930
+    same = Counter((s["apps"], s["goals"]) for e in ev.values() for s in e.spells)
+    filler = {k for k, n in same.items() if n >= 3 and k[0] and k[0] == k[1] and k[0] >= 20}       # "99 matches, 99 goals" at seven clubs
+    for t, e in ev.items():
+        for rows, src, a, g in ((e.spells, "W", "apps", "goals"), (e.wd, "D", "apps", "goals"), (e.seasons, "S", "league_apps", "league_goals"), (e.seasons, "S", "apps", "goals"), (e.caps, "S", "apps", "goals"), (e.lists, "L", "apps", "goals")):
+            for s in rows:
+                if (s.get(a), s.get(g)) in filler:
+                    s[a] = s[g] = None
+                elif s.get(g) and (keeper and src == "D" and s[g] > (0.1 * s[a] if (s[a] or 0) >= 15 else 0) or sheets and src == "S" or s.get(a) is not None and s[g] > most_goals(s[a], keeper, back)):
+                    issues.add("player_teams", pid, t, "league_goals", None, f"{s[g]} in {s.get(a)} matches", None, src, 1 if keeper else 2)
+                    s[g] = None
 
 
 def vote(cands, order, close=0):
@@ -173,7 +209,7 @@ def career(p, pid, wd, tm, ctx, issues, around, born=None, nations=()):
             info = ctx.teams.get(t)
             if not info or info["kind"] is None:      # a women's team or something that isn't a team
                 continue
-            row = {"team": t, "start": s["start"], "end": s["end"], "open": s["open"], "loan": bool(s.get("loan")), "apps": s["apps"], "goals": s["goals"], "note": s.get("note"), "how": how, "shown": s["name"], "src": {"W"}, "start_date": None, "end_date": None}
+            row = {"team": t, "start": s["start"], "end": s["end"], "open": s["open"], "loan": bool(s.get("loan")), "apps": s["apps"], "goals": s["goals"], "note": s.get("note"), "how": how, "shown": s["name"], "quiet": bool(s.get("quiet")), "src": {"W"}, "start_date": None, "end_date": None}
             for a, b in (("apps", 1500), ("goals", 1200)):
                 if row[a] is not None and row[a] > b:
                     row[a] = None
@@ -564,8 +600,8 @@ def in_his_years(lists, ev, t, born):
     return a >= 1946 and born + 16 <= a and b <= born + 41 and first - 2 <= a <= last + 2 and not (b > a and there * 2 > b - a + 1 and there > 1)
 
 
-def judge(pid, p, ev, ctx, issues, tm=None, born=None, footballer=True):
-    """Decide which teams stand, and with which numbers. Returns player_teams rows (dicts). footballer: something besides these lists says that he is one."""
+def judge(pid, p, ev, ctx, issues, tm=None, born=None, footballer=True, fame=0):
+    """Decide which teams stand, and with which numbers. Returns player_teams rows (dicts). footballer: something besides these lists says that he is one. fame: in how many languages he has a page."""
     rows = []
     has_box = bool(p and p.get("senior"))
     has_nat = bool(p and p.get("national"))
@@ -599,6 +635,26 @@ def judge(pid, p, ev, ctx, issues, tm=None, born=None, footballer=True):
                 ok = True                             # the club's own list has him with matches, the years fit the rest of his career, and he has no other club of that name (Santos of Cape Town)
             elif "D" in e.src or "L" in e.src or "T" in e.src and kind == "club":
                 issues.add("player_teams", pid, t, "played for", "left out", "listed", "W", "".join(sorted(e.src)), 3 if kind in ("club", "national") and "D" in e.src and not {"C", "T"} & e.src or listed_apps else 2 if kind in ("club", "national") else 1)
+        never = False                                  # he was there, but something tells that he had no match
+        if ok and e.src == {"W"} and kind == "club" and real:       # nothing but the career box names this club
+            a, b = min([s["start"] for s in real if s["start"]] or [0]) or None, None if any(s["open"] for s in real) else max([s["end"] or s["start"] or 0 for s in real]) or None
+            quiet, apps = all(s.get("quiet") for s in real), any(s["apps"] for s in real)
+            silent = ((t, a) in ctx.all_listed and not without_a_link(p, t, ctx) or tm_silent(t, a, b, ctx)) and (quiet or fame < 15)       # the match records lack a few men (Nacer Chadli at Standard Liège), and many people watch over a famous player's page
+            joke = quiet and info.get("known", 0) >= FAMOUS and 1960 <= (a or 0) < NOW - 1
+            if apps and (silent or joke):
+                issues.add("player_teams", pid, t, "played for", "left out", "listed", "not in the club's list or the match records" if silent else "nothing else names this club", "W", 3)
+                continue
+            never = silent or joke
+        if ok and kind == "national" and SOVIET.match(info.get("title") or "") and (years := [y for s in real + e.wd for y in (s["start"], s["end"]) if y]) and max(years) < 1990:
+            issues.add("player_teams", pid, t, "played for", "left out", "listed", "the side of a Soviet republic", "".join(sorted(e.src)), 2)       # at the Spartakiad: Ukraine's first match was in 1992
+            continue
+        if ok and kind == "national" and e.src in ({"W"}, {"D"}):      # the Olympic or youth side, or a place on the bench, often stands there as the national team
+            capped, year = any(s["apps"] for s in real + e.wd), min([s["start"] for s in real + e.wd if s["start"]] or [0])
+            complete = p is not None and (t, year) in ctx.all_listed and not without_a_link(p, t, ctx)
+            if complete and capped and e.src == {"W"}:
+                issues.add("player_teams", pid, t, "played for", "left out", "listed", "not in the country's list", "W", 2)
+                continue
+            never = not capped and (complete or e.src == {"D"} and has_box)       # his own page would have the caps
         if not ok:
             continue
         if moves >= 3 and kind == "club" and t in ctx.on_tm and not e.src - {"W", "S"} and e.spells and 2000 <= (e.spells[0]["start"] or 0) < int(ctx.today[:4]):
@@ -639,8 +695,13 @@ def judge(pid, p, ev, ctx, issues, tm=None, born=None, footballer=True):
         cand = {"W": w_apps, "S": s_apps, "D": d_apps}
         if national and ctx.tm_caps.get(pid) and ctx.tm_caps[pid][0] == t:
             cand["T"] = ctx.tm_caps[pid][1]
-        apps, a_src, a_far = vote(cand, "WSTD" if national else "WSD", 1)
         gc = {"W": w_goals, "S": s_goals, "D": d_goals}
+        if first:                                      # figures nobody can have: a career total or a typo. No number is better than a wrong one.
+            most = max(60, 18 * ((last or NOW) - first + 1)) if national else 70 * ((last or NOW) - first + 1)
+            for s in [s for s, v in cand.items() if v and v > most]:
+                issues.add("player_teams", pid, t, "caps" if national else "league_appearances", None, cand[s], None, s, 2)
+                cand[s] = gc[s] = None
+        apps, a_src, a_far = vote(cand, "WSTD" if national else "WSD", 1)
         if "T" in cand:
             gc["T"] = ctx.tm_caps[pid][2]
         goals, g_src, g_far = vote(gc, "WSTD" if national else "WSD")
@@ -657,10 +718,6 @@ def judge(pid, p, ev, ctx, issues, tm=None, born=None, footballer=True):
                 issues.add("player_teams", pid, t, "international_goals" if national else "league_goals", goals, gc[s], g_src, s, 2 if s != "D" else 1)
         if goals is not None and apps is not None and apps == 0 and goals > 0:
             goals = 0 if g_src != a_src else goals
-        # figures nobody can have: a career total or a typo. No number is better than a wrong one.
-        if not national and apps and first and apps > 70 * ((last or NOW) - first + 1):
-            issues.add("player_teams", pid, t, "league_appearances", None, apps, None, a_src, 2)
-            apps = goals = None
         if goals and apps is not None and goals > 3 * apps + 3 or goals and goals > 700:
             issues.add("player_teams", pid, t, "league_goals", None, goals, None, g_src, 2)
             goals = None
@@ -685,9 +742,9 @@ def judge(pid, p, ev, ctx, issues, tm=None, born=None, footballer=True):
             played = True
         elif not national and e.seasons and whole and all(r["apps"] == 0 for r in e.seasons):
             played = False
-        elif not national and tm and not e.tm and tm_silent(t, first, last, ctx):
+        elif not national and (tm or e.src == {"W"}) and not e.tm and tm_silent(t, first, last, ctx):
             played = False
-        elif national and apps == 0:
+        elif never or national and apps == 0:
             played = False
         rows.append({"player_id": pid, "team_id": t, "first_year": first, "last_year": last, "is_current": is_open, "spells": max(1, len(real) or len(e.wd)), "only_on_loan": bool(real) and all(s["loan"] for s in real),
                      "league_appearances": apps, "league_goals": goals, "all_appearances": all_apps, "all_goals": all_goals, "all_assists": assists, "totals_cover": cover, "assists_since": since, "main_number": None, "has_played": played,
@@ -761,8 +818,14 @@ def tm_whole_spell(e, first, last, ctx):
     return bool(years) and all(ctx.tm_season.get((e.team, y)) == "all" for y in need | years)
 
 
+def without_a_link(p, team, ctx):
+    """Does a list of the team's players have somebody of his surname without a link to a page, or of his whole name with a link to somebody else? It can be him: "Dominic Sullivan" in Manchester City's list is Dom Sullivan."""
+    name = fold(re.sub(r"\s*\(.*\)$", "", p.get("title") or "")).split() if p else []
+    return bool(name) and bool({name[-1], " ".join(name)} & ctx.unlinked.get(team, set()))
+
+
 def tm_silent(team, first, last, ctx):
     """The match records are complete for every season he can have been there, and he isn't in one of them: he never played."""
-    if not first or first < 2012:
+    if not first or not 2013 <= first < NOW:          # who came in 2012 may have played in the spring, before the records begin; who came this year, since they end
         return False
-    return all(ctx.tm_season.get((team, y)) == "all" for y in range(max(first - 1, 2012), min(last or NOW, NOW - 1) + 1))
+    return all(ctx.tm_season.get((team, y)) == "all" for y in range(first - 1, min(last or NOW, NOW - 1) + 1))

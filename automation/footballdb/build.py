@@ -26,10 +26,10 @@ from coaches import managing
 from context import SIDE, Context
 from names import ONE_NAME, fold, korean_name, near_dates, norm, person_name, same_man, spelt_alike
 from pages import base_title, positions, split_name
-from people import (CAT_POSITION, NOW, TM_POSITION, WD_POSITION, Issues, add_up, career, judge, split_states, to_int, vote, with_state)
+from people import (CAT_POSITION, NOW, TM_POSITION, WD_POSITION, WD_WING, Issues, add_up, career, clean_goals, doubtful_keeper, judge, split_states, to_int, vote, with_state)
 from tables import SEASON, season_of
 from teams import BRITISH, OLD_STATE, ONCE_A_CLUB, PARTS, UK, WOMEN, Wiki, as_year, country_from_cats, iso_date, uk_nation, written_ground
-from titles import NO_WIKIDATA, ONLY_TRANSFERMARKT, SEASON_NOW, ShortIds, name_id, read_file
+from titles import CALENDAR, NO_WIKIDATA, ONLY_TRANSFERMARKT, SEASON_NOW, ShortIds, name_id, read_file
 from wikitext import neat
 
 START = time.time()
@@ -693,7 +693,8 @@ class Builder:
                 if len(e.src) < 2 and not e.lists and not any(w["start"] or w["apps"] for w in e.wd):
                     del ev[t]
                     issues.add("player_teams", pid, t, "played for", "left out", "listed", "not a footballer's page", "".join(e.src), 1)
-        rows = judge(pid, p, ev, ctx, issues, tm, born, footballer)
+        clean_goals(ev, self.position_of(p, wd, tp, dob, cats)[0], born, pid, issues)
+        rows = judge(pid, p, ev, ctx, issues, tm, born, footballer, to_int(one(wd, "sitelinks")) or 0)
         split_states(rows, ev, order, ctx, pid, issues)
         is_player = bool(rows or order or tp) or bool(p and (youth and _FOOTBALLER.search(cats) or _FOOTBALLER.search(cats) and not heads))
         if p and p.get("no_box") and not rows and not order and not tp:      # a writer or a singer who once kept goal: no club is known
@@ -912,20 +913,29 @@ class Builder:
         self.demonyms = {w: x for w, s in seen.items() if w in abroad and w not in ctx.countries.by_name and (x := commonest_nation(s, ctx.countries.row))}
         log(f"nationality words learnt: {len(self.demonyms):,}")
 
+    # ---------------------------------------------------------------- where he played
+    def position_of(self, p, wd, tp, dob, cats):
+        """(main position, what the box, the categories, Wikidata and Transfermarkt say, whether he was a winger)"""
+        words = (p.get("position_text") or "") if p else ""
+        w_pos = positions(words) if words else p.get("positions", []) if p else []
+        d_all = wd["f"].get("P413", []) if wd else []
+        wing = WD_WING in d_all and (dob or "0") >= "1940"
+        d_pos = list(dict.fromkeys(("Forward" if wing else None) if v == WD_WING else WD_POSITION.get(v) or self.wd_position.get(v) for v in d_all))
+        d_pos = [x for x in d_pos if x]
+        t_pos = TM_POSITION.get(tp["position"]) if tp else None
+        c_pos = [name for name, rx in CAT_POSITION if re.search(rx, cats)] if p else []
+        wide = bool(re.search(r"(?i)\bwinger", words) or tp and re.search(r"Winger", tp["sub_position"] or "") or wing)
+        pos = w_pos[0] if w_pos else c_pos[0] if len(c_pos) == 1 else t_pos or (d_pos[0] if d_pos else c_pos[0] if c_pos else None)
+        if w_pos and t_pos and t_pos != pos and (t_pos in d_pos or t_pos in w_pos) and pos not in d_pos:
+            pos = t_pos
+        return pos, {"W": w_pos, "C": c_pos, "D": d_pos, "T": [t_pos] if t_pos else []}, wide
+
     # ---------------------------------------------------------------- a player's rows
     def player(self, pid, p, wd, tm, tp, tm_id, base, rows, order, youth, ev, main_nat, citizens, cats):
         ctx, out, issues = self.ctx, self.out, self.issues
         # position
-        words = (p.get("position_text") or "") if p else ""
-        w_pos = positions(words) if words else p.get("positions", []) if p else []
-        d_pos = list(dict.fromkeys(WD_POSITION.get(v) or self.wd_position.get(v) for v in (wd["f"].get("P413", []) if wd else [])))
-        d_pos = [x for x in d_pos if x]
-        t_pos = TM_POSITION.get(tp["position"]) if tp else None
-        c_pos = [name for name, rx in CAT_POSITION if re.search(rx, cats)] if p else []
-        wide = bool(re.search(r"(?i)\bwinger", words) or tp and re.search(r"Winger", tp["sub_position"] or ""))
-        pos = w_pos[0] if w_pos else c_pos[0] if len(c_pos) == 1 else t_pos or (d_pos[0] if d_pos else c_pos[0] if c_pos else None)
-        if w_pos and t_pos and t_pos != pos and (t_pos in d_pos or t_pos in w_pos) and pos not in d_pos:
-            pos = t_pos
+        pos, says, wide = self.position_of(p, wd, tp, base["date_of_birth"], cats)
+        w_pos, c_pos, d_pos, t_pos = says["W"], says["C"], says["D"], (says["T"] or [None])[0]
         gk = [x == "Goalkeeper" for x in (w_pos[:1] or [None]) + ([t_pos] if t_pos else []) + d_pos[:1] if x]
         if len(set(gk)) > 1:
             issues.add("players", pid, None, "position", pos, "/".join(filter(None, [t_pos, *d_pos[:1]])), "W" if w_pos else "T", "TD", 2)
@@ -949,11 +959,18 @@ class Builder:
             if ctx.teams[team]["kind"] == "national":
                 continue
             y = int(r["season"])
-            cal = ctx.calendar.get(ctx.teams[team]["country"]) and ctx.tm_league.get(team) in ("MLS1", "BRA1", "ARG1", "SE1", "NO1", "JAP1", "RSK1", None)
-            k = (team, str(y) if cal else f"{y}–{(y + 1) % 100:02d}", r["number"])
+            k = (team, self.tm_label(team, y), r["number"])
             nums[k][0].add("T")
             nums[k][1] += r["games"]
             nums[k][2] = y
+        for (team, season, no), (s, g, y) in list(nums.items()):
+            if "O" in s:                               # he stands only among those who had left or were out on loan: his number counts when he did play that season
+                e = ev.get(team)
+                if len(s) > 1 or e and (any(r["start"] == y and (r["apps"] or r["league_apps"]) for r in e.seasons) or any(int(r["season"]) == y and r["apps"] for r in e.tm)):
+                    s.discard("O")
+                    s.add("L")
+                else:
+                    del nums[(team, season, no)]
         have = {r["team_id"] for r in rows}
         seasons_with = defaultdict(set)
         for (team, season, no), (s, g, y) in nums.items():
@@ -1059,10 +1076,13 @@ class Builder:
         out["player_teams"] += rows
         for c, s in citizens.items():
             out["player_nationalities"].append((pid, c, "".join(sorted(s))))
-        says = {"W": w_pos, "C": c_pos, "D": d_pos, "T": [t_pos] if t_pos else []}
         ranked = list(dict.fromkeys(x for x in [pos, *w_pos, t_pos, *c_pos, *d_pos, "Midfielder" if wide else None] if x))
-        for i, x in enumerate(ranked, 1):
-            out["player_positions"].append((pid, x, i, "".join(s for s in "WCDT" if x in says[s]) or "W"))
+        told = {x: "".join(s for s in "WCDT" if x in says[s]) or "W" for x in ranked}
+        odd = doubtful_keeper(ranked, told)
+        for x in odd:
+            issues.add("players", pid, None, "position", pos, x, told[pos], told[x], 1)
+        for i, x in enumerate((x for x in ranked if x not in odd), 1):
+            out["player_positions"].append((pid, x, i, told[x]))
         for i, y in enumerate(youth, 1):
             out["player_youth_spells"].append((pid, i, y["team"], (y["name"] or "?")[:120], y["start"], y["end"] if not y["start"] or not y["end"] or y["end"] >= y["start"] else None, int(y["college"])))
         # other spellings: Wikipedia redirects and Wikidata's "also known as"
@@ -1098,6 +1118,12 @@ class Builder:
         h = h * 100 if h < 3 else h
         return round(h) if 140 <= h <= 215 else None
 
+    def tm_label(self, team, y):
+        """A season of the match records as it is written: "2025–26", or "2025" for a club whose league runs from January to December."""
+        ctx = self.ctx
+        cal = ctx.calendar.get(ctx.teams[team]["country"]) and ctx.tm_league.get(team) in (*CALENDAR, None)
+        return str(y) if cal else f"{y}–{(y + 1) % 100:02d}" if (y + 1) % 100 else f"{y}–{y + 1}"
+
     def seasons(self, pid, ev, teams):
         ctx = self.ctx
         for t in teams:
@@ -1122,7 +1148,7 @@ class Builder:
                     if r["competition_id"] == ctx.tm_league.get(t):
                         x[4] += r["apps"]; x[5] += r["goals"] or 0; x[6] = r["competition_id"]
                 for y, x in tmy.items():
-                    k = next((k for k in got if k[0] == y), (y, f"{y}–{(y + 1) % 100:02d}" if (y + 1) % 100 else f"{y}–{y + 1}"))
+                    k = next((k for k in got if k[0] == y), (y, self.tm_label(t, y)))
                     g = got.setdefault(k, {"league": None, "la": None, "lg": None, "a": None, "g": None, "as": None, "min": None, "src": set()})
                     g["src"].add("T")
                     g["as"] = x[2] if g["as"] is None else g["as"]
@@ -2200,7 +2226,7 @@ class Places:
             tid, lg = ctx.tm_club(int(c), int(y)), b.tm_comp.get(code)
             if tid and lg:
                 v = votes[(tid, int(y))]
-                v["label"][str(y) if code in ("MLS1", "BRA1") else f"{y}–{(int(y) + 1) % 100:02d}"] += 4
+                v["label"][str(y) if code in CALENDAR else f"{y}–{(int(y) + 1) % 100:02d}"] += 4
                 v["league"][lg] += 6
                 v["src"].add("T")
         crowd = defaultdict(lambda: (Counter(), Counter()))

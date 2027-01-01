@@ -15,6 +15,7 @@ import zstandard as zstd
 from names import fold
 
 NOW = int(os.environ.get("FOOTBALL_YEAR") or (datetime.date.today() - datetime.timedelta(days=31)).year)          # the year the pages speak of: in January the newest copy is still December's
+CALENDAR = ("MLS1", "BRA1", "ARG1", "NO1", "SE1", "JAP1", "RSK1")         # Transfermarkt's codes of the leagues that run from January to December
 SEASON_NOW = int(os.environ.get("FOOTBALL_YEAR") or (datetime.date.today() - datetime.timedelta(days=205)).year)  # the year in which the current European season began
 NO_WIKIDATA = 10_000_000_000          # + Wikipedia page number: the page isn't linked to Wikidata yet
 ONLY_TRANSFERMARKT = 20_000_000_000   # + Transfermarkt number: no page anywhere

@@ -83,12 +83,14 @@ SELECT player FROM team_players WHERE team = 'Chelsea' AND has_played IS NOT FAL
 | column | meaning |
 |---|---|
 | `sources` | one letter per source that says so: W infobox, S statistics table, C category, L list or squad page, D Wikidata, T Transfermarkt copy, H corrected by hand |
-| `confirmed` | true when two independent records agree. An Olímpico answer should have this |
+| `confirmed` | true when two independent records agree |
 | `has_played` | true: at least one match. False: in the squad but never on the pitch. Empty: no source says |
 | `stadiums.wikipedia_title` | empty when only the club's page names the ground: its name, town and capacity are known, nothing else |
 | `player_leagues.sources` | S and T: a row of his own for that season. W: his years at a club that was in that league. C: Wikipedia lists him among the league's players |
 | `team_seasons.stadium_id` | the ground of that season, from the league's list of teams, the club's season page or the match records. `team_stadiums.from_year` and `to_year` are empty when nobody says when a club came or left |
 | `player_leagues.certain` | false when his club was in that league for only part of his time there and no table shows when he played |
+
+An Olímpico answer should have all three: `confirmed`, `has_played` true, and a source that lists matches (S, L or T in `sources`). Look him up on one more site before it goes live. Everybody else in the list is good enough to accept.
 
 ## Where the data comes from
 
@@ -115,9 +117,16 @@ Sites whose terms forbid copying (FBref, Transfermarkt itself, Sofascore, FotMob
 * The league of a row also tells which club of a name is meant: "Mérida" in the La Liga of 1997 is CP Mérida, who stand in that table, not today's Mérida UD. The row moves when the linked club didn't exist then, when the name isn't one of its own, or when another source names the other club too.
 * Which leagues a man played in: his own season rows say it. Without them his years at a club are laid over the club's leagues, and Wikipedia's lists ("La Liga players") say whether he did play in a season that is only half his.
 * The Transfermarkt copy sometimes files a player under the opponent of the day. Where its list of appearances and its line-up of the same match differ, the line-up decides.
+* The Transfermarkt copy files leagues that run from January to December (MLS, Brazil, Argentina, Norway, Sweden, Japan, Russia until 2011) and a few cups a year early. The date of the match decides the season.
+* A list headed "Out on loan", "Transfers out" or "Left during the season" doesn't make someone part of that season's squad. He needs a match or a second list.
+* A goalkeeper who was also an outfield player is rare. A second position across that line needs his own page or two sources (`player_positions.sources`). `rank` 1 is his main position. One that only Wikidata gives (`D`) is good enough to accept, never for an Olímpico.
+* Goals that a goalkeeper let in are not goals he scored. Some pages and Wikidata write them in the same column, and some statistics tables count clean sheets there. Those figures stay empty; real scorers such as José Luis Chilavert keep theirs.
+* Jokes get written into Wikipedia: a few men had Real Madrid or Barcelona in their career box and nowhere else. A famous club that only the box names, and no other line of the page and no other source, is left out. So is a club whose own list names all its players but not him, and one whose line-ups since 2012 never had him. Each one is in `data_issues`.
+* The same goes for national teams. When a country's list of internationals is complete for those years and he isn't in it, one source alone doesn't make him an international: it was nearly always the youth, student or Olympic team.
+* Figures nobody can have (150 caps in three years, 99 matches and 99 goals at seven clubs) are dropped before the sources are compared.
 * Many pages add up caps for Yugoslavia, Serbia and Montenegro and Serbia in one line. They are three teams here, told apart by the table of caps by year. `players.caps` is the total for a country and the one it took over from (Ulf Kirsten: 49 for East Germany and 51 for Germany make 100), as FIFA counts it. Where FIFA's list of men with 100 caps is ahead of his own page, its figure stands.
 * A nationality comes from the national team, Wikidata, Transfermarkt or a category such as "English men's footballers", never from a club's category.
-* A university or college team is kept in `player_youth_spells` with `is_college`, also when his page lists it among his youth clubs or only a category ("UCLA Bruins men's soccer players") names it.
+* A university or college team is kept in `player_youth_spells` with `is_college`, also when his page lists it among his youth clubs or only a category ("UCLA Bruins men's soccer players") names it. This goes for every country: for "US college soccer" ask for teams in the United States. Smaller colleges have no page, and then only the name is known.
 * The birth date is the one most sources give: the career box, Wikidata, Transfermarkt, the page title and the page's own "1972 births" category each have a vote.
 * The birth country is today's country of the town: Split is in Croatia, also for someone born there under Austria-Hungary. Where his page names only the town, or an empire that is gone, the other people born in that town decide. In the United States the state is added in the same way ("Brooklyn" becomes "Brooklyn, New York"), and "NJ" is written in full.
 * `team_names` holds nicknames in their own language and in English, as the club's page gives them: "Les Lions Indomptables" and "The Indomitable Lions".
