@@ -19,8 +19,9 @@ MEANS = {"Lega Pro": "Serie C", "Premier Soccer League": "South African Premiers
          "Croatian Third Football League": "Second Football League (Croatia)",
          "Chinese Jia-B League": "China League One",                   # renamed in 2004
          "Liga de Ascenso": "Ascenso MX", "USL": "USL Championship", "Oberliga sudwest (1947–63)": "Oberliga Südwest (1945–1963)", "III liga, group A": "III liga"}
-# titles that were given to another page: "Championnat National 2" was France's fourth level until 2026 and is the fifth now
-RENAMED = {"Championnat National 2": (2026, "Championnat National 1"), "Championnat de France amateur": (2026, "Championnat National 1")}
+# titles that meant another league in some years: "Championnat National 2" was France's fourth level until 2026 and is the fifth now. (first season, last season, league)
+RENAMED = {"Championnat National 2": (None, 2025, "Championnat National 1"), "Championnat de France amateur": (None, 2025, "Championnat National 1"),
+           "Slovak First League": (2006, 2010, "2. Liga (Slovakia)")}                # on the pages of these seasons: the second level was the "1. liga", the top flight the "Superliga"
 # the league that a link means in the years before (or after) the one it leads to: the "Premier League" of 1990 was the First Division. (first season, last season, league)
 MOVED = {"Premier League": ((1888, 1991, "Football League First Division"),), "EFL Championship": ((1992, 2003, "Football League First Division"),),
          "EFL League One": ((1992, 2003, "Football League Second Division"),), "EFL League Two": ((1992, 2003, "Football League Third Division"),),
@@ -52,7 +53,9 @@ DIVISIONS = {"Scottish Division One": ("Scotland", [(1, 1893, 1974)], r"\b(?:fir
 # where a name went down a level: until this season "1. deild" was the top flight, and "National 2" France's fourth level
 WENT_DOWN = {"Iceland": (1996, ((r"^(?:1\. ?deild(?!.*kvenna)|first division)", "Besta deild karla"), (r"^(?:2\. ?deild(?!.*kvenna)|second division)", "1. deild karla (football)"))),
              "Faroe Islands": (2004, ((r"^1\. ?deild(?!.*kvinnur)", "Faroe Islands Premier League"), (r"^2\. ?deild(?!.*kvinnur)", "1. deild"))),
-             "France": (2025, ((r"\bcfa ?2\b|amateurs? 2\b|\bnational 3\b|\bn3\b", "Championnat National 2"), (r"\bcfa\b|^championnat de france amateurs?$|\bnational 2\b|\bn2\b", "Championnat National 1")))}
+             "Croatia": (2021, ((r"^(?:1\. ?|prva )hnl\b", "Croatian Football League"), (r"^(?:2\. ?|druga )hnl\b", "First Football League (Croatia)"), (r"^(?:3\. ?|treća )hnl\b", "Second Football League (Croatia)"))),
+             "France": (2025, ((r"\bcfa ?2\b|amateurs? 2\b|\bnational 3\b|\bn3\b", "Championnat National 2"), (r"\bcfa\b|^championnat de france amateurs?$|\bnational 2\b|\bn2\b", "Championnat National 1"),
+                               (r"^(?:championnat )?national(?: 1)?$|^n1$", "Ligue 3")))}
 _ELSEWHERE = re.compile(r"(?i)highland|junior|\beast|\bsouth|\bwest|\bnorth|\bcup\b|women|regional|youth|reserve")
 # a page about a whole system of leagues; the words of the link ("Second Division") say which one is meant. The years are those in which it had one division only.
 SYSTEMS = {"English Football League": [(1, 1888, 1891)], "Scottish Football League": [(1, 1890, 1892)], "National League (English football)": [(5, 1979, 2003)], "League of Ireland": [(1, 1921, 1984)],
@@ -65,7 +68,12 @@ LEVELS = {"Danish 1st Division": [(1, 1945, 1990), (2, 1991, None)], "Danish 2nd
           "1. Liga Classic": [(3, 1944, 2011), (4, 2012, None)], "Ettan Fotboll": [(2, 1987, 1999), (3, 2006, None)],
           "Division 2 (Swedish football)": [(2, 1924, 1986), (3, 1987, 2005), (4, 2006, None)], "Division 3 (Swedish football)": [(3, 1928, 1986), (4, 1987, 2005), (5, 2006, None)],
           "Oberliga Niederrhein": [(5, 2012, None)], "Oberliga Mittelrhein": [(5, 2012, None)], "Oberliga Nord": [(3, 1974, 1993), (4, 2004, 2007)],
-          "Football League (Greece)": [(2, 1962, 2018), (3, 2019, 2020)]}
+          "Football League (Greece)": [(2, 1962, 2018), (3, 2019, 2020)],
+          # the leagues below England's Football League: one more level above them since 1979 (the Alliance, now the National League) and since 2004 (its North and South)
+          "Southern Football League": [(4, 1921, 1957), (5, 1958, 1978), (6, 1979, 2003), (7, 2004, None)], "Northern Premier League": [(5, 1968, 1978), (6, 1979, 2003), (7, 2004, None)],
+          "Isthmian League": [(4, 1921, 1957), (5, 1958, 1978), (6, 1979, 2003), (7, 2004, None)]}
+# countries whose second teams have no place down to this level (until that season): a row of the first team there is a slip, not its second team
+FIRST_TEAMS_ONLY = {"England": (5, 9999), "Italy": (5, 2017), "Argentina": (9, 9999), "Greece": (9, 2020), "Brazil": (4, 9999), "Turkey": (9, 9999)}
 _GERMAN = ((re.compile(r"Regionalliga\b"), 4, [(3, 1994, 2007), (4, 2008, None)]), (re.compile(r"(?:NOFV-)?Oberliga\b|Bayernliga$|Hessenliga$"), 5, [(3, 1978, 1993), (4, 1994, 2007), (5, 2008, None)]))
 # leagues whose page also tells the story of the leagues before them, which have pages of their own
 LIFE = {"EFL Championship": (2004, None), "EFL League One": (2004, None), "EFL League Two": (2004, None), "Super League Greece 2": (2019, None), "Championship (Indonesia)": (2017, None),
@@ -92,13 +100,18 @@ _KINDS = [("other sport", r"rugby|handball|bandy|basketball|hockey|volleyball|cr
           ("youth", r"youth|under-?\s?\d\d", r"youth|under-?\s?\d\d|sub-\d\d|\bu-?\d\d\b|primavera|juvenil|juniores|\bjuniors league"),
           ("college", r"university|college", r"university|college|\bBUCS\b"),
           ("reserve", r"reserve", r"reserve|beloften|spfl development|professional development"),
-          ("state league", r"^state football leagues in brazil", r"^campeonato (?:sergipano|piauiense|acreano|alagoano|amapaense|amazonense|baiano|brasiliense|capixaba|carioca|catarinense|cearense|gaúcho|goiano|maranhense|mato|mineiro|paraense|paraibano|paranaense|paulista|pernambucano|potiguar|rondoniense|roraimense|sul-mato|tocantinense)")]
+          ("state league", r"^state football leagues in brazil|^regional football leagues in india", r"^campeonato (?:sergipano|piauiense|acreano|alagoano|amapaense|amazonense|baiano|brasiliense|capixaba|carioca|catarinense|cearense|gaúcho|goiano|maranhense|mato|mineiro|paraense|paraibano|paranaense|paulista|pernambucano|potiguar|rondoniense|roraimense|sul-mato|tocantinense)")]
 _CUP = re.compile(r"(?i)\bcup\b|\bcopa\b|coupe|pokal|taça|trophy|shield|\bpiala\b|\bcoppa\b|\bkupa\b|torneio|^(?:uefa|afc|caf|concacaf|conmebol)\b")
 _GENERAL = re.compile(r"(?i)^(?:defunct |former |professional )?(?:men's )?(?:association football|football|soccer) leagues in\b")
 
 
+KIND = {"Israeli Noar Premier League": "youth", "Torneo de Promoción y Reservas (Peru)": "reserve", "International Soccer League": "cup"}        # where the page doesn't say it
+
+
 def kind_of(title, cats, level=None):
     """'league' is a men's senior outdoor league; everything else says what it is."""
+    if title in KIND or re.search(r"(?i)\bplay-?offs?\b", title):
+        return KIND.get(title, "cup")
     women = lambda c: re.search(r"(?i)women|girls", c)
     for kind, said, named in _KINDS:
         if re.search(named, title, re.I):
@@ -236,8 +249,8 @@ def division(country, page, words, year):
 def meant(title, year, final):
     """The page a link means. Both the title in the link and the page it leads to can need translating."""
     title = MEANS.get(title, title)
-    since, before = RENAMED.get(title, (0, None))
-    title = final(before if before and (year or 0) < since else title)
+    a, z, other = RENAMED.get(title, (0, 0, None))
+    title = final(other if other and (a or 0) <= (year or 0) <= z else title)
     title = final(MEANS[title]) if title in MEANS else title
     for a, z, other in MOVED.get(title, ()) if year else ():
         if (a or 0) <= year <= (z or 9999):

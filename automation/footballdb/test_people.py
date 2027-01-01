@@ -3,7 +3,7 @@ import types
 from collections import defaultdict
 
 from context import Context
-from people import Evidence, Issues, by_category, covers, namesake_abroad, one_club, second_team, split_states, two_to_one
+from people import Evidence, Issues, by_category, by_league, covers, namesake_abroad, one_club, second_team, split_states, two_to_one
 
 CHARLTON, PLYMOUTH, OLD, NEW, U21, UVA, SC, BELENENSES, BSAD = 1, 2, 3, 4, 5, 6, 7, 8, 9
 
@@ -26,8 +26,8 @@ def context():
     return c
 
 
-def spell(team, shown, start, end, apps=None, goals=None):
-    return {"team": team, "shown": shown, "start": start, "end": end, "open": False, "apps": apps, "goals": goals}
+def spell(team, shown, start, end, apps=None, goals=None, loan=False):
+    return {"team": team, "shown": shown, "start": start, "end": end, "open": False, "loan": loan, "apps": apps, "goals": goals}
 
 
 def season(team, name, start, apps=None, goals=None):
@@ -72,6 +72,13 @@ def test_the_division_says_second_team():
     order, table = [spell(U21, "Charlton U21", 2020, 2021, 15, 2), spell(CHARLTON, "Charlton Athletic", 2020, 2021, 0, 0)], rows((2020, 15, 2, "League Two"))
     second_team(order, table, c)
     assert [o["team"] for o in order] == [U21, CHARLTON]                     # the box tells the two apart
+    order, table = [spell(CHARLTON, "Charlton Athletic", 2021, 2021, 15, 2, loan=True)], rows((2020, 15, 2, "League Two"))
+    second_team(order, table, c)
+    assert table[0][1] == order[0]["team"] == CHARLTON                       # nobody is lent to the second team: the division is wrong
+    c.tm_team, c.tm_year = {5: CHARLTON}, {}
+    order, table = [spell(CHARLTON, "Charlton Athletic", 2020, 2021, 15, 2)], rows((2020, 15, 2, "League Two"))
+    second_team(order, table, c, {"seasons": [{"club_id": 5, "season": 2020, "apps": 1}]})
+    assert table[0][1] == U21 and order[0]["team"] == CHARLTON               # fifteen for the second team, and the match records have one for the first
 
 
 def test_one_number_two_clubs():
@@ -215,3 +222,22 @@ def test_the_town_of_birth_in_wikidata():
     from build import birth_town
     assert [birth_town({"f": {"birth_place": [x]}}) for x in ("Fredrikstad Municipality", "City of Leeds", "Municipality of Maribor", "Mexico City")] == ["Fredrikstad", "Leeds", "Maribor", "Mexico City"]
     assert birth_town(None) is None
+
+
+def test_the_league_tells_which_club_of_that_name():
+    """Dmitri Radchenko's rows link to Mérida UD; in the La Liga of 1997 it was CP Mérida."""
+    c = context()
+    MERIDA, CP_MERIDA, SAO_PAULO_RS, SAO_PAULO = 61, 62, 63, 64
+    for tid, title, name, founded in ((MERIDA, "Mérida UD", "Mérida", 2000), (CP_MERIDA, "CP Mérida", "Mérida", 1912), (SAO_PAULO_RS, "Sport Club São Paulo", "São Paulo", 1908), (SAO_PAULO, "São Paulo FC", "São Paulo", 1930)):
+        c.teams[tid] = {"id": tid, "title": title, "kind": "club", "country": 9, "page": {"name": name, "founded": f"{founded}-01-01", "dissolved": None}, "box": "club", "match_names": {c.fold(title), c.fold(name)}}
+    c.homonym = lambda team, name, page, words, year: {(MERIDA, "La Liga"): CP_MERIDA, (SAO_PAULO_RS, "Série A"): SAO_PAULO}.get((team, words))
+    row = lambda team, name, year, words: [{"name": name, "start": year, "division_page": None, "division": words, "league_apps": 10, "apps": 10}, team]
+    order, table = [spell(MERIDA, "Mérida", 1997, 1998)], [row(MERIDA, "Mérida", 1997, "La Liga")]
+    by_league(order, table, {"cats": []}, None, None, c)
+    assert order[0]["team"] == table[0][1] == CP_MERIDA                       # the linked club was founded in 2000
+    order, table = [spell(SAO_PAULO_RS, "São Paulo", 2018, 2018)], [row(SAO_PAULO_RS, "São Paulo", 2018, "Série A")]
+    by_league(order, table, {"cats": []}, None, None, c)
+    assert order[0]["team"] == table[0][1] == SAO_PAULO_RS                    # both existed, and nothing else names São Paulo FC: it was the Série A of his state
+    c.cat_team = {"São Paulo FC players": SAO_PAULO}
+    by_league(order, table, {"cats": ["São Paulo FC players"]}, None, None, c)
+    assert order[0]["team"] == table[0][1] == SAO_PAULO

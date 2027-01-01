@@ -75,6 +75,8 @@ def test_one_name_two_leagues():
 
 
 class Titles:
+    names = {}
+
     def final(self, t):
         return t
 
@@ -83,7 +85,7 @@ def builder():
     """England with the First Division, the Championship that took over its level in 2004, and the page of the whole Football League."""
     from build import Builder
     b = Builder.__new__(Builder)
-    b.ctx = SimpleNamespace(titles=Titles(), teams={7: {"country": 21, "kind": "club"}, 8: {"country": 22, "kind": "club"}, 9: {"country": 21, "kind": "reserve"}}, team_id=lambda club: 7, sides={7: [9]}, side_of=lambda t, words: 9)
+    b.ctx = SimpleNamespace(titles=Titles(), countries=SimpleNamespace(row={21: {"name": "France"}}), teams={7: {"country": 21, "kind": "club"}, 8: {"country": 22, "kind": "club"}, 9: {"country": 21, "kind": "reserve"}}, team_id=lambda club: 7, sides={7: [9]}, side_of=lambda t, words: 9)
     b.leagues, b.other_leagues, b.systems = {"Football League First Division": 1, "EFL Championship": 2, "English Football League": 3, "Championnat National 1": 4, "Championnat National 2": 5}, {"Liga F"}, {3}
     b.league_life = {1: (1888, 2003), 2: (2004, None), 3: (1888, None), 6: (1893, 1974)}
     b.leagues["Scottish Division One"], b.unnamed = 6, {22: "Scotland"}
@@ -197,7 +199,7 @@ def test_levels_in_earlier_years():
     assert levels_of("Regionalliga Nord", "Germany", "4", []) == [(3, 1994, 2007), (4, 2008, None)]
     assert levels_of("Oberliga Westfalen", "Germany", "5", [])[0] == (3, 1978, 1993)
     assert levels_of("Regionalliga West", "Austria", "3", []) == [(3, None, None)]
-    assert levels_of("Isthmian League", "England", "7", []) == [(7, 2004, None)]
+    assert levels_of("Western Football League", "England", "9", []) == [(9, 2004, None)] and levels_of("Isthmian League", "England", "7", [])[-2:] == [(6, 1979, 2003), (7, 2004, None)]
     assert levels_of("EFL League One", "England", "3", []) == [(3, None, None)]
 
 

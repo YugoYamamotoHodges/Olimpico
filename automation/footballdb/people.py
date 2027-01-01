@@ -146,8 +146,9 @@ def career(p, pid, wd, tm, ctx, issues, around, born=None, nations=()):
         two_to_one(order, table, p, wd, ctx)
         for a, b, marks in namesake_abroad(order, table, p, wd, tm, ctx, nations):
             issues.add("player_teams", pid, b, "team", ctx.teams[b]["title"] or ctx.name_of(b), ctx.teams[a]["title"] or ctx.name_of(a), marks, "W", 1)
+        by_league(order, table, p, wd, tm, ctx)
         moved = one_club(order, table, tm, ctx)
-        second_team(order, table, ctx)
+        second_team(order, table, ctx, tm)
         for row in order:
             e = get(row["team"])
             e.src.add("W")
@@ -281,6 +282,30 @@ def two_to_one(order, table, p, wd, ctx):
                     x[1] = b
 
 
+def by_league(order, table, p, wd, tm, ctx):
+    """[[Mérida UD|Mérida]] in the La Liga of 1997: CP Mérida are meant, who stand in the table of that season. The rows move, and the spell of the box with them, when the linked
+    club didn't exist then, when the name written here isn't one of its names, or when his categories, Wikidata or the match records name the other club too."""
+    if not ctx.homonym:
+        return
+    named = {ctx.cat_team.get(c) for c in p.get("cats", [])} | {ctx.same.get(x[0], x[0]) for x in (wd["P54"] if wd else ())} | {ctx.tm_club(r["club_id"], int(r["season"])) for r in (tm["seasons"] if tm else ())}
+    for a in dict.fromkeys(t for _, t in table):
+        rows = [x for x in table if x[1] == a and x[0]["start"]]
+        meant = defaultdict(list)
+        for x in rows:
+            if b := ctx.homonym(a, x[0]["name"], x[0]["division_page"], x[0]["division"], x[0]["start"]):
+                meant[b].append(x)
+        for b, those in meant.items():
+            years, (first, last) = {x[0]["start"] for x in those}, ctx.lifetime(a)
+            if not (b in named or first and first > min(years) or last and last < max(years) or all(fold(x[0]["name"]) not in ctx.teams[a]["match_names"] for x in those)):
+                continue
+            for x in those:
+                x[1] = b
+            left = {x[0]["start"] for x in rows if x[1] == a}
+            for o in order:
+                if o["team"] == a and any(covers(o, y) for y in years) and not any(covers(o, y, 0) for y in left):
+                    o["team"], o["how"] = b, "his league"
+
+
 _FRENCH = {"French Guiana", "Guadeloupe", "Martinique", "Réunion", "Mayotte", "New Caledonia", "Tahiti", "Saint Martin"}
 _ENDINGS = {"city", "united", "town", "rovers", "wanderers", "county", "athletic", "albion", "borough", "utd"}         # no club's name on their own
 
@@ -406,13 +431,15 @@ def one_club(order, table, tm, ctx):
     return moved
 
 
-def second_team(order, table, ctx):
+def second_team(order, table, ctx, tm=None):
     """Rows that name the club while the division says it was the second team: [[Club Brugge KV|Club Brugge]] in the second division, where Club NXT
-    played. Those matches count for the second team. When the box gives the club exactly these matches, it means the second team as well."""
-    there = {}
+    played. Those matches count for the second team. When the box gives the club exactly these matches, it means the second team as well, unless the
+    match records have him in the first team. A man on loan plays for the first team: there the division is the slip."""
+    there, seen = {}, [(ctx.tm_club(r["club_id"], int(r["season"])), int(r["season"])) for r in tm["seasons"] if r["apps"]] if tm else []
     for x in table:
         r, t = x
-        side = ctx.placed(t, r["division_page"], r["division"], r["start"])[0] if ctx.placed and r["start"] else t
+        lent = any(o["team"] == t and o["loan"] and r["start"] and covers(o, r["start"]) for o in order)
+        side = ctx.placed(t, r["division_page"], r["division"], r["start"])[0] if ctx.placed and r["start"] and not lent else t
         if side != t:
             x[1] = side
             there.setdefault((t, side), []).append(r)
@@ -420,7 +447,7 @@ def second_team(order, table, ctx):
         if any(o["team"] == side for o in order):
             continue                                   # the box tells the two apart
         apps, goals = add_up(r["league_apps"] for r in rows), add_up(r["league_goals"] for r in rows)
-        first = {r["start"] for r, x in table if x == t and (r["league_apps"] or r["apps"])}
+        first = {r["start"] for r, x in table if x == t and (r["league_apps"] or r["apps"])} | {y for x, y in seen if x == t}
         for o in order:
             if o["team"] == t and o["apps"] and o["apps"] == apps and (o["goals"] or 0) == (goals or 0) and not any(covers(o, y) for y in first):
                 o["team"], o["how"] = side, "his division"

@@ -18,6 +18,7 @@ import zstandard as zstd
 import lists
 import pages
 import squads
+import standings
 import tables
 import templates
 from names import fold
@@ -65,7 +66,10 @@ def competition(p):
         return None
     name, d, _, end = b[0]
     keep = {k: [plain(v)[:200], links(v)[:8]] for k, v in d.items() if v and re.search(r"winner|champion|runner|^levels?$|^first$|^last$|^(?:folded|dissolved|disbanded)$|confed|second|third|fourth|scorer|player|goalkeeper|season|year|countr(?:y|ies)|host|date|teams?$|title|promoted|relegated|founded|current|most|name|venue|stadium|goals|manofthematch|referee|team\d|score|event|league|mvp|young|bestplayer|award|holder", k) and not re.search(r"image|caption|size|upright|website|logo", k)}
-    return {"box": name.lower(), "page_id": p["id"], "title": p["t"], "ts": p["ts"], "fields": keep, "cats": categories(x)[:25]}
+    r = {"box": name.lower(), "page_id": p["id"], "title": p["t"], "ts": p["ts"], "fields": keep, "cats": categories(x)[:25]}
+    if "league season" in r["box"]:
+        r["standings"] = standings.read_standings(p["x"])
+    return r
 
 
 def facts(p):

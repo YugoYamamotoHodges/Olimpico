@@ -127,7 +127,7 @@ CREATE TABLE team_names (
 CREATE TABLE team_stadiums (
   team_id     INTEGER NOT NULL REFERENCES teams(team_id),
   stadium_id  INTEGER NOT NULL REFERENCES stadiums(stadium_id),
-  from_year   SMALLINT,
+  from_year   SMALLINT,                                 -- empty when no source says; team_seasons.stadium_id shows the seasons it is known for
   to_year     SMALLINT,
   is_current  BOOLEAN NOT NULL DEFAULT FALSE,
   sources     TEXT NOT NULL,
@@ -141,7 +141,8 @@ CREATE TABLE team_seasons (
   season           TEXT NOT NULL,                       -- '2005–06', or '2005' where the league follows the calendar year
   start_year       SMALLINT NOT NULL,
   league_id        INTEGER REFERENCES competitions(competition_id),
-  league_position  SMALLINT,                            -- final place, when the club's season page gives it
+  league_position  SMALLINT,                            -- final place, when the league's table or the club's season page gives it
+  stadium_id       INTEGER REFERENCES stadiums(stadium_id),      -- where it played its home games that season, when a source says so
   sources          TEXT NOT NULL,
   PRIMARY KEY (team_id, season)
 );
@@ -272,7 +273,8 @@ CREATE TABLE player_leagues (
   last_season   SMALLINT NOT NULL,
   level         SMALLINT,                               -- the level of the league in those years, 1 = top flight. A league that changed level in his time gives two rows.
   appearances   SMALLINT,                               -- matches that a season table or match record shows (can be fewer than he really played)
-  certain       BOOLEAN NOT NULL,                       -- TRUE: he surely played in it. FALSE: his club was in it for part of his time there, and no season table shows when he played.
+  certain       BOOLEAN NOT NULL,                       -- TRUE: he surely played in it. FALSE: his club was in it for part of his time there, and nothing shows when he played.
+  sources       TEXT NOT NULL,                          -- S = season table, T = match records, C = Wikipedia's list of that league's players, W = his years at the club and the club's league in them
   PRIMARY KEY (player_id, league_id, first_season)
 );
 

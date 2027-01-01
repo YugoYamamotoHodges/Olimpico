@@ -1,0 +1,206 @@
+from collections import Counter, defaultdict
+from types import SimpleNamespace
+
+from standings import read_standings
+from test_leagues import Titles
+
+
+def clubs(t):
+    return [(c[0], c[1]) for c in t["clubs"]]
+
+
+def test_the_table_of_one_league():
+    """The order of the table, the places that are shared, and the marks behind a name."""
+    r = read_standings("""{{Infobox football league season
+| competition = [[La Liga|Primera División]]
+| season = 1965–66
+}}
+==League table==
+{{#invoke:sports table|main|style=WDL
+|team1=ATM|name_ATM=[[Atlético Madrid]] {{small|(C)}}
+|team2=RMA|name_RMA=[[Real Madrid CF|Real Madrid]]
+|team3=ZAR|pos_ZAR=2|name_ZAR={{flagicon|ESP}} [[Real Zaragoza|Zaragoza]] (R)
+|win_ATM=18|draw_ATM=8|loss_ATM=4
+}}
+===Results===
+{{#invoke:sports results|main|team1=ATM|team2=RMA|team3=ZAR|name_ATM=Atlético|name_RMA=Real Madrid|name_ZAR=Zaragoza}}
+""")
+    assert [(t["kind"], t["doubt"]) for t in r] == [("table", 0), ("grid", 1)]
+    assert r[0]["box"] == ["La Liga", "Primera División"]
+    assert r[0]["clubs"] == [["Atlético Madrid", "Atlético Madrid", 1, None], ["Real Madrid CF", "Real Madrid", 2, None], ["Real Zaragoza", "Zaragoza", 2, None]]
+
+
+def test_one_page_with_several_divisions():
+    r = read_standings("""{{Infobox football league season | competition = [[The Football League]] | season = 1950–51}}
+==First Division==
+{{Infobox football league season | competition = [[Football League First Division|First Division]] }}
+{{#invoke:Sports table|main|team_order=TOT, MUN, BLP
+|name_TOT=[[Tottenham Hotspur F.C.|Tottenham Hotspur]]|name_MUN=[[Manchester United F.C.|Manchester United]]|name_BLP=[[Blackpool F.C.|Blackpool]]}}
+==Third Division==
+{{Infobox football league season | competition = Football League Third Division }}
+{{#invoke:Sports table|main|team_order=NTG, NOR, REA|name_NTG=[[Nottingham Forest F.C.|Nottingham Forest]]|name_NOR=[[Norwich City F.C.|Norwich City]]|name_REA=Reading}}
+""")
+    assert [(t["at"], t["box"]) for t in r] == [(["First Division"], ["Football League First Division", "First Division"]), (["Third Division"], [None, "Football League Third Division"])]
+    assert clubs(r[1])[-1] == (None, "Reading")
+
+
+def test_a_list_of_clubs_and_what_is_no_list():
+    """The grounds stand beside the clubs. Play-offs, top scorers and last year's relegated clubs say nothing about who was in the league."""
+    r = read_standings("""{{Infobox football league season | competition = [[Serie A]] }}
+==Teams==
+===Stadiums and locations===
+{| class="wikitable"
+! Team !! Location !! Stadium !! Capacity
+|-
+| Atalanta || [[Bergamo]] || [[Stadio Atleti Azzurri d'Italia]] || 21,300
+|-
+| [[Bologna FC 1909|Bologna]] || [[Bologna]] || [[Stadio Renato Dall'Ara]] || 38,279
+|-
+| Cagliari || [[Cagliari]] || [[Sardegna Arena]] || 16,233
+|}
+==Relegation play-off==
+{{#invoke:sports table|main|team1=A|team2=B|team3=C|name_A=[[US Lecce|Lecce]]|name_B=[[Calcio Como|Como]]|name_C=[[AC Monza|Monza]]}}
+==Top goalscorers==
+{| class="wikitable"
+! Rank !! Player !! Club !! Goals
+|-
+| 1 || [[Fabio Quagliarella]] || [[UC Sampdoria|Sampdoria]] || 26
+|-
+| 2 || [[Duván Zapata]] || [[Atalanta BC|Atalanta]] || 23
+|-
+| 3 || [[Krzysztof Piątek]] || [[AC Milan|Milan]] || 22
+|}
+""")
+    assert sorted((t["kind"], t["doubt"], len(t["clubs"])) for t in r) == [("list", 0, 3), ("table", 2, 3)]
+    assert next(t for t in r if t["kind"] == "list")["clubs"][1] == ["Bologna FC 1909", "Bologna", None, "Stadio Renato Dall'Ara"]
+
+
+def test_a_plain_table_and_a_list_with_bullets():
+    r = read_standings("""{{Infobox football league season | competition = [[Allsvenskan]] }}
+==Final table==
+{| class="wikitable"
+! Pos !! Team !! Pld !! W !! Pts
+|-
+| 1 || [[Örgryte IS]] || 22 || 15 || 34
+|-
+| 2 || [[IF Elfsborg]] || 22 || 13 || 32
+|-
+| 3 || [[Helsingborgs IF]] || 22 || 12 || 29
+|}""")
+    assert r[0]["kind"] == "table" and [c[2] for c in r[0]["clubs"]] == [1, 2, 3]
+    r = read_standings("""{{Infobox football league season | competition = [[Latvian Higher League]] }}
+==Participants==
+*[[Rīgas FK]]
+*[[Riga Vanderer|Rigas Vilki]]
+*Olimpija – from Liepāja
+==References==
+*[https://www.rsssf.org RSSSF]""")
+    assert clubs(r[0]) == [("Rīgas FK", "Rīgas FK"), ("Riga Vanderer", "Rigas Vilki"), (None, "Olimpija")]
+
+
+def test_the_season_of_a_page():
+    from build import season_of_page
+    assert season_of_page("1965–66 La Liga") == (1965, "1965–66") and season_of_page("1999–2000 Serie A") == (1999, "1999–2000") and season_of_page("1990 Allsvenskan") == (1990, "1990")
+    assert season_of_page("Primera División – Clausura 2001", "Apertura 2000") == (2000, "2000–01")
+    assert season_of_page("2005 Torneo Finalización", "2005 Apertura") == (2005, "2005") and season_of_page("Serie A") == (None, None)
+
+
+def table(box, *names, kind="table", doubt=0, at=("League table",)):
+    return {"at": list(at), "box": box, "kind": kind, "doubt": doubt, "clubs": [[n, n, i, None] if n.endswith("F.C.") else [None, n, i, None] for i, n in enumerate(names, 1)]}
+
+
+def builder(pages):
+    """A builder that knows three English clubs, the second team of one of them, and three leagues."""
+    from build import Builder
+    b = Builder.__new__(Builder)
+    number = {"Leeds United F.C.": 1, "Everton F.C.": 2, "Stoke City F.C.": 3, "Everton F.C. Reserves": 4, "Derby County F.C.": 5, "Burnley F.C.": 6, "Fulham F.C.": 7}
+    teams = {i: {"country": 21, "kind": "reserve" if i == 4 else "club"} for i in number.values()}
+    b.ctx = SimpleNamespace(titles=Titles(), countries=SimpleNamespace(row={21: {"name": "England"}}), teams=teams, team_id=number.get, in_time=lambda t, year, end=None: t, sides={2: [4]}, side_of=lambda t, words: 4, name_of={v: k for k, v in number.items()}.get,
+                            usual=lambda k, near, known, year=None: {"burnley": 6, "hampton": 7}.get(k), at_home=lambda *a: None, alike=lambda name, t: name == "Burnley", facts={"competition": pages})
+    b.leagues, b.other_leagues = {"Football League First Division": 1, "English Football League": 3, "Lancashire League": 4, "Football League Second Division": 5}, {"Women's League"}
+    b.systems, b.unnamed, b.league_kind, b.league_home = {3}, {}, dict.fromkeys(range(1, 6), "league"), dict.fromkeys(range(1, 6), 21)
+    b.league_life = {1: (1888, 2003), 5: (1892, 2003)}
+    b.league_levels = {1: [(1, 1888, 1991), (2, 1992, 2003)], 4: [(9, None, None)], 5: [(2, 1892, 1991)]}
+    b.division_words, b.system_words, b.home_names = {("first division", 21): {1: {1950: 5}}, ("second division", 21): {5: {1950: 5}}}, {}, None
+    b.league_titles, b.league_names, b.league_index, b.league_others = {}, {}, defaultdict(list), defaultdict(list)
+    b.in_league = defaultdict(set)
+    b.league_tables, b.league_grounds, b.club_leagues, b.out = defaultdict(dict), defaultdict(dict), defaultdict(Counter), defaultdict(list)
+    return b
+
+
+def page(title, *tables):
+    return {"title": title, "fields": {}, "standings": list(tables)}
+
+
+def test_which_league_a_club_was_in():
+    """The box of each part of the page says which division it is, or else its heading does. A club without a link is found by its name when that can't mean another."""
+    b = builder([page("1950–51 English Football League", table(["Football League First Division", "First Division"], "Leeds United F.C.", "Everton F.C.", "Burnley", "Hampton", "Derby County F.C.", "Fulham F.C.", at=["First Division"]),
+                      table([None, "Football League Second Division"], "Stoke City F.C.", "Bury", "Nobody", at=["Second Division", "Table"]))])
+    b.read_tables()
+    assert dict(b.league_tables) == {(1, 1950): {1: ("1950–51", 1)}, (2, 1950): {1: ("1950–51", 2)}, (6, 1950): {1: ("1950–51", 3)}, (5, 1950): {1: ("1950–51", 5)}, (7, 1950): {1: ("1950–51", 6)}, (3, 1950): {5: ("1950–51", None)}}
+
+
+def test_a_second_team_in_a_low_league():
+    """"Everton" in the Lancashire League while Everton play in the First Division: their reserves. Play-offs and women's leagues don't count."""
+    b = builder([page("1950–51 Football League First Division", table(None, "Everton F.C.", "Leeds United F.C.", "Stoke City F.C."), table(None, "Burnley F.C.", "Fulham F.C.", "Derby County F.C.", doubt=2)),
+                 page("1950–51 Lancashire League", table(["Lancashire League", ""], "Everton F.C.", "Bury", "Nobody")), page("1950–51 Women's League", table(None, "Derby County F.C.", "Fulham F.C.", "Burnley F.C."))])
+    b.read_tables()
+    assert {k: list(v) for k, v in b.league_tables.items() if v} == {(2, 1950): [1], (1, 1950): [1], (3, 1950): [1], (4, 1950): [4]}
+
+
+def test_players_leagues():
+    """What a season table shows, what the dates allow, and what Wikipedia's lists of a league's players settle."""
+    from build import Places
+    b = builder([])
+    b.out["competitions"] = [{"competition_id": i, "kind": "league"} for i in (1, 4, 5)]
+    b.out["team_seasons"] = [(1, "1950–51", 1950, 5, None, "L"), (1, "1951–52", 1951, 1, None, "L"), (1, "1952–53", 1952, 1, None, "L"), (1, "1953–54", 1953, 5, None, "L"), (2, "1960–61", 1960, 1, None, "L")]
+    #                          player, no, club, from, to, exact from, exact to, now, loan, matches, goals, note, source
+    spell = lambda pid, t, a, z, apps: (pid, 1, t, a, z, None, None, 0, 0, apps, None, None, "W")
+    b.out["player_spells"] = [spell(11, 1, 1951, 1953, 40), spell(12, 1, 1951, 1953, 40), spell(13, 2, 1957, 1959, 70), spell(14, 3, 1957, 1959, 70)]
+    b.out["player_seasons"] = [(15, 1, "1950–51", 1950, None, 3, 0, 3, 0, None, None, "S")]
+    b.out["league_cats"] = [(12, 1), (12, 5), (13, 1), (14, 5), (15, 5)]
+    places = Places.__new__(Places)
+    places.b, places.ctx, places.out = b, b.ctx, b.out
+    places.player_leagues()
+    got = {(pid, lg): (a, z, sure, src) for pid, lg, a, z, level, n, sure, src in b.out["player_leagues"]}
+    assert got[11, 1] == (1951, 1952, 0, "W") and (11, 5) not in got                       # he may have come in January 1951, when the club was in the Second Division …
+    assert got[12, 1] == (1951, 1952, 1, "WC") and got[12, 5] == (1950, 1953, 1, "WC")     # … and for this one Wikipedia says so
+    assert got[13, 1] == (1956, 1959, 1, "C")                                              # nobody knows Everton's league in those years, but it was in the First Division later
+    assert got[14, 5] == (1956, 1959, 1, "C")
+    assert got[15, 5] == (1950, 1950, 1, "SC")
+
+
+def test_the_heading_names_the_league():
+    """Swiss pages have two boxes at the top, one for each division. "Nord" on a page of the Regionalliga means the Regionalliga Nord."""
+    r = read_standings("""{{Infobox football league season | competition = [[Swiss Super League|Nationalliga A]] | season = 1997–98}}
+{{Infobox football league season | competition = [[Swiss Challenge League|Nationalliga B]] | season = 1997–98}}
+==Nationalliga A==
+===Table===
+{{#invoke:sports table|main|team1=A|team2=B|team3=C|name_A=[[Grasshoppers]]|name_B=[[Servette FC]]|name_C=[[FC Sion]]}}
+==Nationalliga B==
+===Table===
+{{#invoke:sports table|main|team1=A|team2=B|team3=C|name_A=[[FC Lugano]]|name_B=[[FC Solothurn]]|name_C=[[FC Baden]]}}
+""")
+    assert [t["box"][0] for t in r] == ["Swiss Super League", "Swiss Challenge League"]
+    b = builder([])
+    b.leagues.update({"Football League Third Division North": 8, "Football League Fourth Division": 9})
+    b.league_kind.update({8: "league", 9: "league"}), b.league_home.update({8: 21, 9: 21})
+    b.league_levels.update({8: [(3, 1921, 1957)], 9: [(4, 1958, 1991)]}), b.league_life.update({8: (1921, 1957), 9: (1958, 1991)})
+    b.ctx.titles.names = {"English Football League": ["Football League"]}
+    t = lambda *at, box=None: {"at": list(at), "box": box}
+    called = {"football league": 3}
+    assert b.table_league(t("Third Division North", "Results"), 3, called, 1950) == (8, "heading")
+    assert b.table_league(t("Fourth Division", "Table", box=[None, "Football League Fourth Division"]), 3, called, 1966) == (9, "heading")
+    assert b.table_league(t("Third Division North"), 3, called, 1966) == (3, "page")              # it was gone by then
+    assert b.table_league(t("Locations", box=["Lancashire League", "Lancashire League"]), 3, called, 1966) == (4, "box")
+    assert b.table_league(t("First Division"), 4, {"lancashire league": 4}, 1950) == (4, "page")   # the first division of this small league, not England's
+
+
+def test_another_club_of_that_name():
+    b = builder([page("1950–51 Football League First Division", table(None, *[f"{n} F.C." for n in ("Leeds United", "Everton", "Stoke City", "Derby County", "Burnley", "Fulham")]))])
+    b.ctx.teams.update({1: {"country": 21, "kind": "club", "match_names": {"leeds"}}, 8: {"country": 21, "kind": "club", "match_names": {"leeds"}}})
+    b.ctx.teams.update({i: {"country": 21, "kind": "club", "match_names": set()} for i in (2, 3, 5, 6, 7)})
+    b.read_tables()
+    assert b.homonym(8, "Leeds", "Football League First Division", "First Division", 1950) == 1
+    assert b.homonym(1, "Leeds", "Football League First Division", "First Division", 1950) is None        # it is there itself
+    assert b.homonym(8, "Leeds", "Lancashire League", "", 1950) is None and b.homonym(8, "Bradford", "Football League First Division", "", 1950) is None

@@ -33,7 +33,7 @@ It takes a few hours, most of it downloading. Stop it whenever you like and run 
 
 ```
 countries ─┬─ teams ──┬── team_stadiums ── stadiums ── stadium_names
-           │          ├── team_seasons (league per season) ── competitions ── competition_levels
+           │          ├── team_seasons (league, final place and ground per season) ── competitions ── competition_levels
            │          └── team_names
            ├─ players ─┬─ player_teams    one row per player and team: THE table for "played for"
            │           ├─ player_spells   his career in order, loans included
@@ -69,6 +69,9 @@ WHERE t.lineage_id = (SELECT lineage_id FROM teams WHERE wikipedia_title = 'Cese
 SELECT DISTINCT p.known_as FROM players p JOIN player_leagues x USING (player_id) JOIN competitions c ON c.competition_id = x.league_id JOIN countries n ON n.country_id = c.country_id
 WHERE n.name = 'Scotland' AND c.kind = 'league' AND x.level = 1 AND x.certain AND x.first_season < 2000 AND x.last_season >= 1990;
 
+-- every ground that was the home of a Premier League club
+SELECT DISTINCT s.name FROM team_seasons x JOIN stadiums s USING (stadium_id) JOIN competitions c ON c.competition_id = x.league_id WHERE c.wikipedia_title = 'Premier League';
+
 -- everyone who played for both Arsenal and Chelsea
 SELECT player FROM team_players WHERE team = 'Arsenal' AND has_played IS NOT FALSE
 INTERSECT
@@ -83,6 +86,8 @@ SELECT player FROM team_players WHERE team = 'Chelsea' AND has_played IS NOT FAL
 | `confirmed` | true when two independent records agree. An Olímpico answer should have this |
 | `has_played` | true: at least one match. False: in the squad but never on the pitch. Empty: no source says |
 | `stadiums.wikipedia_title` | empty when only the club's page names the ground: its name, town and capacity are known, nothing else |
+| `player_leagues.sources` | S and T: a row of his own for that season. W: his years at a club that was in that league. C: Wikipedia lists him among the league's players |
+| `team_seasons.stadium_id` | the ground of that season, from the league's list of teams, the club's season page or the match records. `team_stadiums.from_year` and `to_year` are empty when nobody says when a club came or left |
 | `player_leagues.certain` | false when his club was in that league for only part of his time there and no table shows when he played |
 
 ## Where the data comes from
@@ -102,8 +107,10 @@ Sites whose terms forbid copying (FBref, Transfermarkt itself, Sofascore, FotMob
 * Youth, reserve, guest, trial, wartime and indoor football never count as playing for the club.
 * A link that leads to the wrong club is put right when the years rule it out (a spell in 2005 can't be at a club founded in 2018), or when the page's own category and Wikidata agree on another club.
 * A link can also lead to a club of the same name in another country: "Liverpool" on the page of a Uruguayan, "Independiente" on that of a Panamanian. The club of the other country is taken when the match records or the league in his statistics table say so, or when the page's category or Wikidata names it and his passport and other clubs fit it better. Each of these moves is in `data_issues`.
-* A row of his statistics table that names a league his club wasn't in is about the second team: "Bayern Munich, Regionalliga" is Bayern Munich II. Which league a club was in comes from all its players' tables, its season pages and the match records together. Someone whose rows are all of that kind never played for the first team.
+* A row of his statistics table that names a league his club wasn't in is about the second team: "Bayern Munich, Regionalliga" is Bayern Munich II. Which league a club was in comes from the tables on about 17,500 pages such as "1965–66 La Liga", from all its players' tables, its season pages and the match records together. A man on loan plays for the first team: there the league is the slip. Someone whose rows are all of that kind never played for the first team.
 * A category such as "FC St. Pauli II players" or "Celtic F.C. wartime guest players" says nothing about the first team.
+* The league of a row also tells which club of a name is meant: "Mérida" in the La Liga of 1997 is CP Mérida, who stand in that table, not today's Mérida UD. The row moves when the linked club didn't exist then, when the name isn't one of its own, or when another source names the other club too.
+* Which leagues a man played in: his own season rows say it. Without them his years at a club are laid over the club's leagues, and Wikipedia's lists ("La Liga players") say whether he did play in a season that is only half his.
 * The Transfermarkt copy sometimes files a player under the opponent of the day. Where its list of appearances and its line-up of the same match differ, the line-up decides.
 * Many pages add up caps for Yugoslavia, Serbia and Montenegro and Serbia in one line. They are three teams here, told apart by the table of caps by year; `players.caps` keeps the total, as FIFA counts it.
 * A nationality comes from the national team, Wikidata, Transfermarkt or a category such as "English men's footballers", never from a club's category.
@@ -126,7 +133,7 @@ Add a line to `corrections.csv` (the top of `adjust.py` shows the format) and ru
 | step | files |
 |---|---|
 | 1 download | `get_dump.py` |
-| 2 read the pages | `read_pages.py`, `pages.py` (career boxes, clubs, grounds), `tables.py` (season tables), `squads.py`, `lists.py`, `wikitext.py`, `templates.py`, `names.py` |
+| 2 read the pages | `read_pages.py`, `pages.py` (career boxes, clubs, grounds), `tables.py` (season tables), `standings.py` (league tables), `squads.py`, `lists.py`, `wikitext.py`, `templates.py`, `names.py` |
 | 3 match records | `read_transfermarkt.py` |
 | 4 Wikidata | `list_ids.py`, `get_wikidata.py` |
 | 5 compare and write | `build.py`, `context.py` (who is who), `teams.py`, `titles.py`, `people.py` (the rules for players), `coaches.py` (the rules for managers), `leagues.py` (the rules for leagues), `adjust.py`, `db.py`, `schema.sql` |

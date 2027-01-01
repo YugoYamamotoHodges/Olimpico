@@ -89,6 +89,7 @@ class Context:
         self.called = None                             # {words of a club's name without "FC" and the like: {(team, all words of that name)}}, made when first needed
         self.placed = None                             # the Builder's rule for the second team's rows in a season table
         self.league_land = None                        # (page of a league, year) -> the country of that league
+        self.homonym = None                            # the Builder's answer to: which other club of this name was in that league?
         self.abroad = []                               # spells that a link had put at a club of the same name in another country
 
     # ---------------------------------------------------------------- reading
@@ -155,6 +156,11 @@ class Context:
                 want.update(a for a, _ in r.get("coach", []))
         for r in f["venue"]:
             want.update(x["team"] for x in r["tenants"])
+        for r in f["competition"]:
+            want.add(season_name(r["title"]))
+            for t in r.get("standings") or ():
+                want.update([t["box"][0]] if t["box"] else ())
+                want.update(title for c in t["clubs"] for title in (c[0], c[3]))
         want.update(page for page, *_ in self.divisions if page)
         want.update([season_name(t) for t in (*{page for page, *_ in self.divisions if page}, *extra_wanted, *(r["league"][0] for r in f["season"]), *((r.get("league") or [None])[0] for r in f["club"]))])
         want.discard(None)
