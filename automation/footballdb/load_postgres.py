@@ -19,15 +19,20 @@ import time
 import db
 
 # What --small leaves out. Every list of players, managers, teams and grounds stays complete; what goes is the detail behind it: each stay and each season on its own,
-# youth football, assistants, and the log of disagreements. A table that is left out isn't there at all, so a question that needs it fails instead of getting half an answer.
-DETAIL = ("player_spells", "player_seasons", "player_youth_spells", "staff_spells", "data_issues")
+# assistants, and the log of disagreements. A table that is left out isn't there at all, so a question that needs it fails instead of getting half an answer. Of the youth teams
+# the universities stay: "who played college soccer" is a question about them.
+DETAIL = ("player_spells", "player_seasons", "staff_spells", "data_issues")
+PART = {"player_youth_spells": "is_college = 1"}
+SHORT = ("player_shirt_numbers", "player_leagues")         # long tables whose four-column key would take as much room as the facts: in the small edition they get a short index instead
 
 
 def packed(s, small=False):
-    """The same statement with index pages filled to the brim: nothing is added between two loads. In the small edition page titles and Transfermarkt numbers go without
-    an index of their own (football.db has already made sure that each occurs once)."""
+    """The same statement with index pages filled to the brim: nothing is added between two loads. In the small edition page titles, Transfermarkt numbers and the SHORT tables
+    go without the index that keeps them unique (football.db has already made sure that each occurs once)."""
     if s.startswith("CREATE TABLE"):
         if small:
+            if s.split()[2] in SHORT:
+                s = re.sub(r",\s*PRIMARY KEY \([^()]*\)", "", s)
             s = re.sub(r"(?m)^(\s*(?:wikipedia_title|transfermarkt_id)\s+(?:TEXT|INTEGER)) UNIQUE\b", r"\1", s)
         return re.sub(r"\b((?:PRIMARY KEY|UNIQUE)(?: \([^()]*\))?)", r"\1 WITH (fillfactor = 100)", s)
     return s + " WITH (fillfactor = 100)" if s.startswith("CREATE INDEX") else s
@@ -39,7 +44,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("file")
     ap.add_argument("--schema", default="football")
-    ap.add_argument("--small", action="store_true", help="leave out " + ", ".join(DETAIL) + " to save space")
+    ap.add_argument("--small", action="store_true", help="leave out " + ", ".join(DETAIL) + " and the youth clubs to save space")
     ap.add_argument("--drop-old", action="store_true", help="remove the old edition before loading the new one")
     a = ap.parse_args()
     if not os.environ.get("DATABASE_URL"):
@@ -52,6 +57,8 @@ def main():
     statements = [s.strip() for s in re.sub(r"--[^\n]*", "", db.schema_text()).split(";") if s.strip()]
     if skip:
         statements = [s for s in statements if not re.search(rf"\b(?:{'|'.join(skip)})\b", s)]
+    if a.small:
+        statements += [f"CREATE INDEX ix_{t}_player ON {t} (player_id)" for t in SHORT]
     statements = [packed(s, a.small) for s in statements]
     tables = [(t, cols) for t, cols in db.tables() if t not in skip]
     with psycopg.connect(os.environ["DATABASE_URL"], autocommit=False) as con:
@@ -70,7 +77,7 @@ def main():
             truth = [types[t][c] == "BOOLEAN" for c in cols]
             n = 0
             with cur.copy(sql.SQL("COPY {} ({}) FROM STDIN").format(sql.Identifier(t), sql.SQL(", ").join(map(sql.Identifier, cols)))) as copy:
-                for row in src.execute(f"SELECT {', '.join(cols)} FROM {t}"):
+                for row in src.execute(f"SELECT {', '.join(cols)} FROM {t}" + (f" WHERE {PART[t]}" if a.small and t in PART else "")):
                     copy.write_row([bool(v) if is_bool and v is not None else v for v, is_bool in zip(row, truth)])
                     n += 1
             got = cur.execute(sql.SQL("SELECT count(*) FROM {}").format(sql.Identifier(t))).fetchone()[0]

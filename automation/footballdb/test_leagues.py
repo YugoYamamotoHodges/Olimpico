@@ -55,6 +55,8 @@ def test_kinds():
     assert kind_of("Alberta Premier League", ["Soccer leagues in Canada", "Women's soccer leagues in Canada", "Third-level domestic association football leagues in North America"]) == "league"
     assert kind_of("National Professional Soccer League (1984–2001)", ["Defunct indoor soccer leagues in the United States", "Defunct soccer leagues in Canada"]) == "indoor"
     assert kind_of("Norwegian Bandy Premier League", ["Bandy competitions in Norway"]) == kind_of("Torneo de la URBA", ["Rugby union leagues in Argentina"]) == "other sport"
+    assert kind_of("Calcutta Premier Division", ["Regional football leagues in India"]) == "state league" and kind_of("I-League", ["Football leagues in India"]) == "league"      # the same players, a few months later
+    assert kind_of("2. Bundesliga relegation play-offs", ["Football leagues in Germany"]) == "cup"
     assert kind_of("Copa Perú", []) == kind_of("UEFA Europa League", []) == kind_of("EFL Trophy", []) == "cup"
 
 
@@ -135,6 +137,29 @@ def test_french_words_beat_the_link():
     b.ctx.teams[10], b.unnamed[30] = {"country": 30, "kind": "club"}, "France"
     assert [b.league_id("Championnat National 2", w, 10, 2010) for w in ("CFA 2", "CFA", "National 2", "National 3")] == [5, 4, 4, 5]
     assert b.league_id("Championnat National 2", "National 2", 10, 2026) == 5
+
+
+def test_countries_that_renamed_their_leagues():
+    """Croatia's "1. HNL" was the top flight until 2022; since then a "First Football League" is the second level, and the old links lead there."""
+    assert [division("Croatia", None, w, 2015) for w in ("1. HNL", "Prva HNL", "2. HNL", "3. HNL")] == ["Croatian Football League"] * 2 + ["First Football League (Croatia)", "Second Football League (Croatia)"]
+    assert division("Croatia", None, "1. HNL", 2023) is None
+    assert division("France", None, "National", 2019) == division("France", "Championnat National 1", "Championnat National", 2019) == "Ligue 3"
+    same = lambda t: t
+    assert [meant("Slovak First League", y, same) for y in (2000, 2008, 2013)] == ["Slovak First League", "2. Liga (Slovakia)", "Slovak First League"]
+
+
+def test_words_without_a_link_mean_the_league_at_home():
+    """One Belgian page links "Eerste Klasse" to the Dutch amateurs by mistake. The next row has no link."""
+    b = builder()
+    b.ctx.teams[11] = {"country": 31, "kind": "club"}
+    b.leagues["Belgian Pro League"], b.leagues["Eerste Klasse"], b.leagues["Yugoslav First League"], b.league_home[8], b.league_home[9], b.league_home[10] = 8, 9, 10, 31, 30, 38
+    b.league_kind.update({8: "league", 9: "league", 10: "league"})
+    b.ctx.countries.row[38] = {"name": "Yugoslavia", "is_former": 1}
+    b.ctx.team_id = lambda club: 11
+    b.ctx.divisions = Counter({("Belgian Pro League", "Eerste Klasse", "A", 1970): 2, ("Eerste Klasse", "Eerste Klasse", "A", 1988): 2, ("Belgian Pro League", "First League", "A", 1993): 2, ("Yugoslav First League", "First League", "A", 1990): 1})
+    b.learn_divisions()
+    assert b.league_id(None, "Eerste Klasse", 11, 1989) == 8
+    assert b.league_id(None, "First League", 11, 1990) == 10                   # the league of a country that is gone was the one at home
 
 
 def test_the_northern_irish_league_is_not_the_republics():
@@ -248,6 +273,17 @@ def test_the_second_team_shows_in_the_division():
     b.club_leagues[(9, 2006)] = Counter({4: 1})
     assert b.placed(7, "EFL Championship", "Championship", 2006) == (7, 1)              # but that year it was somewhere else
     assert life({}) == (None, None)
+
+
+def test_no_second_team_there():
+    """A second team never plays above the first, and England's second teams have no place in the first five levels: there the row is a slip."""
+    b = builder()
+    b.club_leagues = {(7, 2006): Counter({4: 9}), (9, 2006): Counter({2: 3})}
+    assert b.placed(7, "EFL Championship", "Championship", 2006) == (7, 4)
+    b.club_leagues = {(7, 2006): Counter({2: 9})}
+    assert b.placed(7, "Championnat National 1", "National 1", 2006) == (9, 4)
+    b.ctx.countries.row[21]["name"] = "England"
+    assert b.placed(7, "Championnat National 1", "National 1", 2006) == (7, 2)
 
 
 def test_the_country_in_the_categories():

@@ -22,7 +22,7 @@ It takes a few hours, most of it downloading. Stop it whenever you like and run 
 | `python run.py --from build` | rebuild after editing `corrections.csv` (about 10 minutes) |
 | `python check_prompts.py football-data/football.db prompts.json` | compare the database with prompts already played |
 | `python load_postgres.py football-data/football.db` | copy it into Supabase, in a schema the public site can't read (about 900 MB) |
-| `python load_postgres.py football-data/football.db --small` | the same without the detail tables: every list of players, managers, teams and stadiums stays complete, but not each season, each separate stay, youth football, assistants or the log of disagreements |
+| `python load_postgres.py football-data/football.db --small` | the same without the detail tables: every list of players, managers, teams and stadiums stays complete, and so do the university teams, but not each season, each separate stay, youth clubs, assistants or the log of disagreements |
 | `python -m pytest -q` | the tests for the reading and comparing rules |
 
 **The database, `prompts.json` and anything `check_prompts.py` prints contain answers. Never put them in this repository.** `football-data/` is in `.gitignore`.
@@ -40,7 +40,7 @@ countries ─┬─ teams ──┬── team_stadiums ── stadiums ── s
            │           ├─ player_seasons  season by season: matches, goals, assists, minutes
            │           ├─ player_leagues  which leagues he played in
            │           ├─ player_shirt_numbers, player_positions, player_nationalities, player_names
-           │           ├─ player_youth_spells   academies and colleges, kept apart on purpose
+           │           ├─ player_youth_spells   academies, kept apart on purpose, and universities (is_college)
            │           └─ tournament_squads     World Cups, Euros, Copa América …
            └─ managers ─┬─ manager_spells  head coaches only (managers.player_id links to players)
                         └─ staff_spells    assistants, youth coaches, directors
@@ -56,7 +56,7 @@ corrections   what was put right by hand
 
 **Leagues**: `competitions.kind` keeps men's leagues apart from Brazil's state championships, cups, youth and reserve leagues (women's, futsal and indoor leagues are left out). A league can change level: England's First Division was the top one until 1991–92 and the second one from 1992–93. `competition_levels` has the years and `player_leagues.level` the level at the time he played, so "played in the English top flight" is `country_id` of England, `kind = 'league'` and `level = 1`.
 
-**Towns**: `teams.city` is the town a club is known by; `teams.metro_city` is the big city around it when that is another one (Anderlecht in Brussels). "Clubs from Brussels" are those where either is Brussels.
+**Towns**: `teams.city` is the town a club is known by; `teams.metro_city` is the big city around it when that is another one (Anderlecht in Brussels). "Clubs from Brussels" are those where either is Brussels. Stadiums have the same two columns.
 
 **Ready-made views**: `player_cards` (a career on one line), `team_players`, `team_managers`, `stadium_teams`, `season_squads`.
 
@@ -114,7 +114,9 @@ Sites whose terms forbid copying (FBref, Transfermarkt itself, Sofascore, FotMob
 * The Transfermarkt copy sometimes files a player under the opponent of the day. Where its list of appearances and its line-up of the same match differ, the line-up decides.
 * Many pages add up caps for Yugoslavia, Serbia and Montenegro and Serbia in one line. They are three teams here, told apart by the table of caps by year; `players.caps` keeps the total, as FIFA counts it.
 * A nationality comes from the national team, Wikidata, Transfermarkt or a category such as "English men's footballers", never from a club's category.
+* A university or college team is kept in `player_youth_spells` with `is_college`, also when his page lists it among his youth clubs or only a category ("UCLA Bruins men's soccer players") names it.
 * The birth date is the one most sources give: the career box, Wikidata, Transfermarkt, the page title and the page's own "1972 births" category each have a vote.
+* The birth country is today's country of the town: Split is in Croatia, also for someone born there under Austria-Hungary. Where his page names only the town, or an empire that is gone, the other people born in that town decide.
 * Numbers come from the career box. When others disagree, the figure two sources share wins, and the clash is logged.
 * A manager counts as head coach only if the club's own list of managers doesn't say otherwise. The same years at two clubs that share a name or a history are one job, at the club his own page names. He is either still there or has a last day, never both.
 * A season is never put in a league before that league was founded or after it ended: a link to the Scottish Premier League (1998–2013) on a season of 1985 means the Premier Division. Words without a link ("First Division") mean what they meant on other pages of that country in those years. When neither helps, it is the league his club was in that year, if the level fits.

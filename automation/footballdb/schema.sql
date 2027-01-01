@@ -52,6 +52,7 @@ CREATE TABLE stadiums (
   full_name           TEXT,
   search_name         TEXT NOT NULL,                    -- lower case, no accents: how the game compares answers
   city                TEXT,
+  metro_city          TEXT,                             -- the big city around it when that is another one: London for a ground in Welling
   country_id          INTEGER REFERENCES countries(country_id),
   latitude            REAL CHECK (latitude BETWEEN -90 AND 90),
   longitude           REAL CHECK (longitude BETWEEN -180 AND 180),
@@ -296,7 +297,7 @@ CREATE TABLE player_youth_spells (
   team_name   TEXT NOT NULL,
   start_year  SMALLINT,
   end_year    SMALLINT,
-  is_college  BOOLEAN NOT NULL DEFAULT FALSE,
+  is_college  BOOLEAN NOT NULL DEFAULT FALSE,            -- a university's or college's team, from the box or from Wikipedia's list of that team's players (then without years)
   PRIMARY KEY (player_id, spell_no)
 );
 

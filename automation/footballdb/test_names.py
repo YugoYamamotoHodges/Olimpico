@@ -174,3 +174,9 @@ def test_a_written_town_is_tidied(written, want):
 
 def test_the_island_of_santiago_is_not_the_capital_of_chile():
     assert CLUBS.pick("Avenida Cidade de Lisboa\nPraia, Santiago, Cape Verde", ["Praia", "Santiago, Cape Verde", "Cape Verde"], []) == "Praia"
+
+
+def test_the_big_city_around_a_ground():
+    assert CLUBS.around(["Defunct football venues in England", "Sports venues in the London Borough of Bexley"], "Welling") == "London"
+    assert CLUBS.around(["Football venues in Brussels", "Sports venues completed in 1917"], "Anderlecht") == "Brussels"
+    assert CLUBS.around(["Football venues in Bolton", "Sports venues in Greater Manchester"], "Bolton") is None

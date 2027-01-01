@@ -213,12 +213,15 @@ def career_table(text):
             first = next(iter(groups.values()))
             league = first if first is not total else None
         out, subs = [], []
+        cups = [g["apps"] for g in groups.values() if g is not league and g is not total and "apps" in g]
         for r in rows[n:]:
             if len(r) <= max(club, season):
                 continue
             get = lambda g, k: integer(r[g[k]]) if g and k in g and g[k] < len(r) else None
             vals = {"league_apps": get(league, "apps"), "league_goals": get(league, "goals"), "league_assists": get(league, "assists"),
                     "apps": get(total, "apps"), "goals": get(total, "goals"), "assists": get(total, "assists")}
+            if vals["apps"] and vals["apps"] == vals["league_apps"] and not any(plain(r[j]).strip(" ?") for j in cups if j < len(r)):
+                vals.update(apps=None, goals=None, assists=None)       # the cup columns are blank: whoever wrote the table knew only the league, and its "total" is no total
             label, sea = plain(r[club]), plain(r[season])
             L = links(r[club])
             if re.match(r"(?i)(career|grand|overall|combined|senior|club)?\s*total", sea) or re.match(r"(?i)(career|grand|overall|combined|senior|club)?\s*total", label):

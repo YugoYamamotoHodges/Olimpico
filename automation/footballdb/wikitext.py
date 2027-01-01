@@ -124,8 +124,7 @@ def _one(name, params):
     if n in ("nihongo", "transl", "transliteration", "transl.") and pos:
         return pos[0] if n == "nihongo" else pos[-1]
     if n in ("ill", "interlanguage link", "interlanguage link multi", "link-interwiki", "illm", "ill-wd2"):
-        lt = next((v for k, v in params if k in ("lt", "display")), None)
-        return lt or (pos[0] if pos else "")
+        return _ill_label(dict(params)) or (pos[0] if pos else "")
     if n in ("flag", "flagu", "flagcountry", "flag decoration name", "country", "fb", "fbu", "fbw", "fb-rt", "flagg") and pos:
         return pos[0]
     if n in ("!", "pipe"):
@@ -194,11 +193,30 @@ def plain(text, keep_lines=False):
     return re.sub(r"\s+", " ", t).strip()
 
 
+_DIRT = re.compile(r"[{}\[\]|<>\u200a\u200b\ufeff\u00a0]|''|\s\s|^[\s,;:/–—-]|[\s,;:/–—-]$|^\W+$")
+
+
+def neat(text, name=False):
+    """A text as it goes into the database, without what a broken link, a flag or a cut-off list left behind. None when nothing readable remains; a person's name needs a letter."""
+    if _DIRT.search(text):
+        t = re.sub(r"^\d+px\|\w+ ", "", text)             # "20px|Chile Arturo Vidal"
+        t = re.sub(r"(?<=\w)\s*\[[^\[\]]*\]$", "", t)     # "Sun Jihai [孙继海]"
+        t = re.sub(r"\[\[[^\[\]|]*\|", "", t)             # "[[Kingdom of Yugoslavia|Kingdom of Serbs, Croats and Slovenes]": the end of the link is missing
+        t = re.sub(r"\s*\|\s*", ", ", re.sub(r"[{}\[\]<>]+|''+", "", t))
+        text = re.sub(r"[\s\u200a\u200b\ufeff]+", " ", t).strip(" ,;:/–—-")
+    return text if re.search(r"[^\W\d_]" if name else r"\w", text) else None
+
+
 def title_of(target):
     """A link target as an article title: no section, spaces for underscores, first letter upper-case."""
     t = html.unescape(target).replace("_", " ").split("#")[0]
     t = re.sub(r"\s+", " ", t).strip().lstrip(":").strip()
     return t[:1].upper() + t[1:] if t else ""
+
+
+def _ill_label(d):
+    """What {{ill|Myongji University|ko|명지대학교|lt=…}} shows. "display=1" is a switch, not a label."""
+    return d.get("lt") or (x if (x := (d.get("display") or "").strip()).lower() not in ("1", "y", "yes", "true", "on", "force") else None) or None
 
 
 def links(text):
@@ -212,7 +230,7 @@ def links(text):
         out.append((tgt, plain(m.group(2) or m.group(1)), m.start()))
     for name, d, s, _ in find_templates(t, r"ill\s*\||interlanguage link|ill-wd2|illm"):
         if d.get("1"):
-            out.append((title_of(d["1"]), plain(d.get("lt") or d.get("display") or d["1"]), s))
+            out.append((title_of(d["1"]), plain(_ill_label(d) or d["1"]), s))
     if "ortname" in t:                                # {{sortname|Tom|Parker|Tom Parker (footballer)}} is a link too
         for name, d, s, _ in find_templates(t, r"sort ?name\s*\|"):
             shown = f"{plain(d.get('1', ''))} {plain(d.get('2', ''))}".strip()

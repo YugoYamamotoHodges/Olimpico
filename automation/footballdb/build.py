@@ -25,8 +25,9 @@ from names import fold, norm
 from pages import base_title, positions, split_name
 from people import (CAT_POSITION, NOW, TM_POSITION, WD_POSITION, Issues, add_up, career, exact, judge, split_states, to_int, vote)
 from tables import SEASON, season_of
-from teams import BRITISH, ONCE_A_CLUB, PARTS, UK, WOMEN, Wiki, as_year, country_from_cats, country_of, iso_date, uk_nation, written_ground
+from teams import BRITISH, OLD_STATE, ONCE_A_CLUB, PARTS, UK, WOMEN, Wiki, as_year, country_from_cats, country_of, iso_date, uk_nation, written_ground
 from titles import NO_WIKIDATA, ONLY_TRANSFERMARKT, ShortIds, name_id, read_file
+from wikitext import neat
 
 START = time.time()
 FEMALE = ("Q6581072", "Q1052281", "Q43445")
@@ -584,15 +585,24 @@ class Builder:
             n["managers"] += 1
 
     def settle_births(self):
-        """'Městec Králové, Czechoslovakia': today's country is the one that other people born in that town have."""
-        rows, ids, towns, moved = self.ctx.countries.row, self.ctx.countries.by_name, defaultdict(Counter), 0
+        """'Městec Králové, Czechoslovakia': today's country is the one that other people born in that town have. So is the one of "Doncaster" alone, or of "Split, Austria-Hungary"."""
+        rows, ids, towns, regions, moved, found = self.ctx.countries.row, self.ctx.countries.by_name, defaultdict(Counter), defaultdict(Counter), 0, 0
         town = lambda r: fold(re.split(r"[,(]", r["birth_place"] or "")[0])
+        parts = lambda r: [fold(x) for x in re.split(r"[,()/;]", r["birth_place"] or "")[1:] if fold(x)]
         people = {r.get("player_id") or r.get("manager_id"): r for r in self.out["managers"] + self.out["players"]}
         for r in people.values():
-            if r["birth_country_id"] and not rows[r["birth_country_id"]]["is_former"] and town(r):
-                towns[town(r)][r["birth_country_id"]] += 1
+            if (c := r["birth_country_id"]) and not rows[c]["is_former"] and not OLD_STATE.search(r["birth_place"] or ""):
+                towns[town(r)][c] += 1
+                for x in parts(r):
+                    regions[x][c] += 1
+        sure = lambda votes: top[0][0] if votes and (top := votes.most_common(1))[0][1] >= 3 and top[0][1] >= 0.95 * sum(votes.values()) else None
         for r in self.out["players"] + self.out["managers"]:
-            old = rows.get(r["birth_country_id"])
+            old, place = rows.get(r["birth_country_id"]), r["birth_place"]
+            if place and town(r) and (not old or OLD_STATE.search(place) and fold(old["name"]) not in parts(r)):
+                new = next((c for x in reversed(parts(r)) if x not in ids and (c := sure(regions.get(x)))), None) or sure(towns.get(town(r))) or (None if old else self.ctx.countries.loosely(place))
+                if new and new != r["birth_country_id"]:
+                    r["birth_country_id"], found = new, found + 1
+                    continue
             if old and old["name"] == "Republic of Ireland" and re.search(r"(?<!Republic of )Ireland$", r["birth_place"] or ""):       # "Belfast, Ireland": before 1922 there was one Ireland
                 heirs = [ids[n] for n in ("republic of ireland", "northern ireland") if n in ids]
             elif not old or not old["is_former"]:
@@ -603,7 +613,7 @@ class Builder:
             new = heirs[0] if len(heirs) == 1 else here[0][0] if here and here[0][1] >= 2 and (len(here) == 1 or here[0][1] >= 9 * here[1][1]) else None
             if new and new != r["birth_country_id"]:
                 r["birth_country_id"], moved = new, moved + 1
-        log(f"birth countries that no longer exist, replaced by today's: {moved:,}")
+        log(f"birth countries that no longer exist, replaced by today's: {moved:,}; found through the people of the same town or region: {found:,}")
 
     def woman(self, pid, p, wd, n):
         """Women's football is not in this database, but a woman who was in charge of a men's team is (Corinne Diacre at Clermont). The club's own list of managers or a match report has to say so."""
@@ -941,15 +951,19 @@ class Builder:
             cid = None
         key = fold(text or ""), country
         votes = [(lg, years, weight) for words, weight in ((self.division_words, 1), (self.system_words, 0.5)) for lg, years in words.get(key, {}).items() if self.existed(lg, year)] if key[0] else []
+        count = lambda v: sum(v[1].values())
+        home = [v for v in votes if self.league_home.get(v[0]) == country]
         if cid and cid not in self.systems:
             if country and self.league_home.get(cid) not in (country, None):      # "Ligue 1" on an Algerian club's row, linked to France's league
-                count = lambda v: sum(v[1].values())
-                home, n = [v for v in votes if self.league_home.get(v[0]) == country], sum(map(count, votes))
+                n = sum(map(count, votes))
                 if sum(map(count, home)) >= max(4, 0.8 * n):
                     return leagues.nearest(home, year)
                 if n < 4 and len(own := self.named_at_home(key[0], country, year)) == 1:
                     return own.pop()                   # "Süper Lig" on a page from Northern Cyprus: no other page of that country says what it means there
             return cid
+        if n := sum(map(count, home)):                     # one link to the Dutch "Eerste Klasse" on a Belgian club's row says nothing about the next row; Yugoslavia's league was home to Vardar
+            gone = lambda v: (self.ctx.countries.row.get(self.league_home.get(v[0])) or {}).get("is_former")
+            votes = [v for v in votes if v in home or count(v) > n or gone(v)]
         found = leagues.nearest(votes, year) or cid
         if not found and not page and key[0] and (lg := self.league_page(text.strip(), year)) and self.league_home.get(lg) == country and self.existed(lg, year):
             return lg                                  # the name of the league, without a link
@@ -1201,15 +1215,17 @@ class Builder:
             return team, lg
         if not lg:
             return team, own if self.may_mean(page, words, own, year) else None
-        for side in self.ctx.sides.get(team, ()):
-            if self.ctx.teams[side]["kind"] == "reserve" and self.club_leagues.get((side, year), {}).get(lg):
+        low, high = self.level_in(lg, year), self.level_in(own, year)
+        sides = [t for t in self.ctx.sides.get(team, ()) if self.ctx.teams[t]["kind"] == "reserve"] if not low or not high or low >= high else []      # never above the first team
+        for side in sides:
+            if self.club_leagues.get((side, year), {}).get(lg):
                 return side, lg
         if lg in (self.club_league(team, year - 1), self.club_league(team, year + 1)):
             return team, lg                            # they went up or down: the year may be the slip
-        for side in self.ctx.sides.get(team, ()):      # nobody says where the second team was that year, but it was in this league just before or after
-            if self.ctx.teams[side]["kind"] == "reserve" and not self.club_leagues.get((side, year)) and any(self.club_leagues.get((side, year + d), {}).get(lg) for d in (-1, 1, -2, 2)):
+        for side in sides:                             # nobody says where the second team was that year, but it was in this league just before or after
+            if not self.club_leagues.get((side, year)) and any(self.club_leagues.get((side, year + d), {}).get(lg) for d in (-1, 1, -2, 2)):
                 return side, lg
-        low, high, land = self.level_in(lg, year), self.level_in(own, year), self.ctx.countries.row.get(self.ctx.teams[team]["country"]) or {}
+        land = self.ctx.countries.row.get(self.ctx.teams[team]["country"]) or {}
         deep, until = leagues.FIRST_TEAMS_ONLY.get(land.get("name"), (0, 0))
         if low and high and low - high >= 2 and not (low <= deep and year <= until):
             return self.ctx.side_of(team, "B"), lg     # no club falls two levels for one season
@@ -1294,6 +1310,7 @@ _NO_TOWN = re.compile(r"(?i)\b(?:road|street|avenue|boulevard|blvd|highway|motor
 
 # where a club's page says it is at home: "Football clubs in London", "Sport in Grimsby", "is a football club based in Horwich, Greater Manchester"
 _CLUBS_IN = re.compile(r"(?i)^(?:(?:defunct|former|professional|amateur|men's|association|military|jewish) )*(?:football|soccer|association football) (?:clubs?|teams?)(?: (?:based|established))? in (?:the )?(?:city of )?(.+)$")
+_GROUNDS_IN = re.compile(r"(?i)^(?:[a-z()-]+ )*?(?:venues|stadiums|grounds|arenas) in (?:the )?(?:city of )?(.+)$")
 _SPORT_IN = re.compile(r"(?i)^(?:(?:defunct|multi-sport) )*sports?(?: clubs| teams)?(?: and teams| clubs)? in (?:the )?(?:city of )?(.+)$")
 _CAPITAL = r"[A-ZÀ-ÞĀ-ŽȘȚ‘’'ʻ0-9][\w’'‘ʻ`.\-–/]*"
 _BASED_IN = re.compile(r"\b(?:based|located|situated|headquartered|hailing|playing|plays|club|team|side|representing) (?:in|from|at|out of) (?:the )?((?:[a-z]+ ){0,5}?" + _CAPITAL + r"[^;(\n]{0,90})")
@@ -1401,6 +1418,11 @@ class Towns:
                     got[x] = self.towns[fold(x)]
         return max(got, key=got.get) if got else None
 
+    def around(self, cats, city):
+        """The big city that the categories of a ground name when its own town is another one: Welling in London."""
+        big = self.in_category(["Sports venues in London" if "London Borough of" in c else c for c in cats], _GROUNDS_IN)
+        return big if big and fold(big) != fold(city or "") and self.towns[fold(big)] > self.towns[fold(city or "")] else None
+
     def is_town(self, x):
         return fold(x) in _CITY_STATES or fold(x) in self.seats or fold(x) in self.own_title and self.towns[fold(x)] > 0
 
@@ -1507,6 +1529,14 @@ def everyday_name(ctx, t):
         if n >= 3 or total >= 3 or best == plain_own:
             return re.sub(r"\s*\((?:[^()]*)\)$", "", best).strip() or own
     return plain_own or own
+
+
+def moved(homes, ground):
+    """(year a club came to a ground, year it left), as far as its seasons tell. A move shows in two seasons next to each other; the first season we happen to know says nothing. homes: [(year, ground)], in order."""
+    here = [i for i, (_, g) in enumerate(homes) if g == ground]
+    came = homes[here[0]][0] if here and here[0] and homes[here[0]][0] - homes[here[0] - 1][0] <= 2 else None
+    left = homes[here[-1] + 1][0] if here and here[-1] + 1 < len(homes) and homes[here[-1] + 1][0] - homes[here[-1]][0] <= 2 else None
+    return came, left
 
 
 class Places:
@@ -1701,6 +1731,10 @@ class Places:
         in_use = {sid for (_, sid), k in link.items() if k["now"] or k["open"] is not None}
         used = {sid for _, sid in link}
         football = re.compile(r"(?i)(?<!american )(?<!college )football (?:venues|stadiums|grounds)|soccer venues|FIFA World Cup|UEFA Euro|Premier League|La Liga|Serie A venues|Bundesliga|Ligue 1|olympic football venues|association football")
+        hosts = defaultdict(Counter)
+        for tid, sid in link:
+            if ctx.teams[tid]["country"]:
+                hosts[sid][ctx.teams[tid]["country"]] += 1
         for sid, r in venues.items():
             if sid not in used and not any(football.search(c) for c in r["cats"]):
                 continue
@@ -1711,6 +1745,7 @@ class Places:
                     cid = c if c in ctx.countries.row else uk_nation((r["location"] or "") + " " + lead, ctx.countries) if c == UK else None
                     if cid:
                         break
+            cid = cid or hosts[sid].most_common(1)[0][0] if cid or hosts[sid] else None      # The Den is "in South Bermondsey": Millwall are from England
             cap_d = wd.num(sid, "P1083")
             cap = r["capacity"] or cap_d
             if r["capacity"] and cap_d and abs(r["capacity"] - cap_d) > max(1500, 0.12 * r["capacity"]):
@@ -1726,7 +1761,7 @@ class Places:
             near, own = [wd.label(c) for prop in ("P131", "P276") for c in wd.items(sid, prop)], names_of[cid]
             city = towns.tidy(towns.pick(r["location"] or "", r["location_links"] or [], near)) or towns.abroad([*near, *(base_title(x).split(",")[0] for x in r["location_links"] or [])], own) \
                 or towns.tidy(towns.pick("", [], [wd.label(c) for x in r["tenants"] for t in [ctx.team_id(x["team"])] if t for c in wd.items(t, "P159")]))       # only a street is given: the town of the club that plays there
-            self.out["stadiums"].append({"stadium_id": sid, "name": base_title(r["title"]), "full_name": r["full_name"] if r["full_name"] and fold(r["full_name"]) != fold(base_title(r["title"])) else None, "search_name": norm(base_title(r["title"])), "city": city[:80] if city else None, "country_id": cid,
+            self.out["stadiums"].append({"stadium_id": sid, "name": base_title(r["title"]), "full_name": r["full_name"] if r["full_name"] and fold(r["full_name"]) != fold(base_title(r["title"])) else None, "search_name": norm(base_title(r["title"])), "city": city[:80] if city else None, "metro_city": towns.around(r["cats"], city), "country_id": cid,
                                          "latitude": coord[0] if coord else None, "longitude": coord[1] if coord else None, "capacity": cap if cap is None or cap <= 300000 else None, "capacity_most": max([x for x in (cap, r.get("capacity_most")) if x and x <= 300000], default=None), "opened": op, "opened_precision": opp if op else None, "closed": cl, "closed_precision": clp if cl else None,
                                          "is_open": int(not shut), "is_training_ground": int(sid in training), "surface": r["surface"], "owner": r["owner"], "architect": r["architect"], "record_attendance": r["record_attendance"] if r["record_attendance"] and r["record_attendance"] > 500 else None, "record_details": r["record_attendance_text"],
                                          "wikidata_id": f"Q{sid}" if sid < NO_WIKIDATA else None, "wikipedia_title": r["title"], "languages": to_int(wd.one(sid, "sitelinks")) or 1, "sources": "W" + ("D" if sid in wd.f else "")})
@@ -1753,13 +1788,8 @@ class Places:
         for (tid, sid), k in link.items():
             if sid not in kept:
                 continue
-            a, z = k["from"], k["to"]
-            if not (a and z) and k["years"]:           # no box says when they came or went: a move shows in the seasons, the first season we happen to know doesn't
-                here = [i for i, (_, g) in enumerate(homes[tid]) if g == sid]
-                if here and here[0] and not a and homes[tid][here[0]][0] - homes[tid][here[0] - 1][0] <= 2:
-                    a = homes[tid][here[0]][0]
-                if here and here[-1] + 1 < len(homes[tid]) and not z and not k["now"] and homes[tid][here[-1] + 1][0] - homes[tid][here[-1]][0] <= 2:
-                    z = homes[tid][here[-1] + 1][0]
+            came, left = moved(homes[tid], sid)
+            a, z = k["from"] or came, k["to"] or (None if k["now"] else left)
             now = k["now"] and ends[sid]["is_open"]
             if now:
                 z = None
@@ -1883,6 +1913,14 @@ class Places:
             line = ctx.lineage.get(tid, tid)
             r["lineage_id"] = line if line in rows else tid
         self.out["teams"] = list(rows.values())
+        around = defaultdict(Counter)                                  # Dagenham is in London for two of its three clubs: so are its grounds
+        for r in rows.values():
+            if r["city"]:
+                around[r["country_id"], fold(r["city"])][r["metro_city"]] += 1
+        for g in self.out["stadiums"]:
+            big, n = next(iter(around[g["country_id"], fold(g["city"] or "")].most_common(1)), (None, 0))
+            if big and not g["metro_city"] and n > 1 and n >= 0.6 * sum(around[g["country_id"], fold(g["city"])].values()):
+                g["metro_city"] = big
         for tid in rows:
             t = ctx.teams[tid]
             seen = {fold(rows[tid]["name"])}
@@ -2130,6 +2168,10 @@ def insert(con, table, cols, rows, short):
     links = [i for i, c in enumerate(cols) if c.endswith("_id") and c not in ("wikidata_id", "transfermarkt_id", "issue_id", "correction_id")]
     if links:
         rows = [tuple(short(v) if i in links else v for i, v in enumerate(r)) if any(r[i] is not None and r[i] >= NO_WIKIDATA for i in links) else r for r in rows]
+    kinds, people = db.types()[table], table in ("players", "managers", "player_names")
+    texts = {i: people and "name" in c for i, c in enumerate(cols) if kinds[c] == "TEXT" and c not in ("sources", "season", "search_name", "wikipedia_title", "website")} if table not in ("player_seasons", "data_issues") else {}
+    if texts:
+        rows = [tuple(neat(v, texts[i]) if i in texts and v else v for i, v in enumerate(r)) for r in rows]
     con.executemany(f"INSERT OR IGNORE INTO {table} ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})", rows)
 
 

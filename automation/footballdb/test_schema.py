@@ -50,13 +50,16 @@ def test_views_answer(con):
 
 
 def test_the_smaller_edition_keeps_every_key():
-    from load_postgres import DETAIL, packed
+    from load_postgres import DETAIL, SHORT, packed
     for s in (x.strip() for x in re.sub(r"--[^\n]*", "", db.schema_text()).split(";") if x.strip()):
         full, small = packed(s), packed(s, True)
         plain = lambda t: t.replace(" WITH (fillfactor = 100)", "")
-        assert plain(full) == s and full.count("PRIMARY KEY") == small.count("PRIMARY KEY") == s.count("PRIMARY KEY")
+        short = s.startswith("CREATE TABLE") and s.split()[2] in SHORT
+        assert plain(full) == s and full.count("PRIMARY KEY") == s.count("PRIMARY KEY") == small.count("PRIMARY KEY") + short
         assert small.count("REFERENCES") == s.count("REFERENCES")
         if s.startswith("CREATE TABLE"):
             assert full.count("fillfactor") == s.count("PRIMARY KEY") + s.count("UNIQUE")
-            assert all("wikipedia_title" in line or "transfermarkt_id" in line for line in set(s.split("\n")) - set(plain(small).split("\n")))
+            lines = lambda t: {x.rstrip(" ,") for x in t.split("\n")}
+            lost = lines(s) - lines(plain(small))
+            assert all("wikipedia_title" in line or "transfermarkt_id" in line or short and "PRIMARY KEY" in line for line in lost)
     assert set(DETAIL) <= {t for t, _ in db.tables()}

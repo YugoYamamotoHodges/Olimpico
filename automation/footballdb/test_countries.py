@@ -45,7 +45,8 @@ def test_every_official_national_team_is_a_country():
 
 @pytest.mark.parametrize("place, country", [
     ("Kyiv, Ukrainian SSR, Soviet Union", 212), ("Kiev, Soviet Union (now Kyiv, Ukraine)", 212), ("Samara, Soviet Union", 15180), ("Vukovar, SR Croatia, Yugoslavia", 224), ("Titograd, SFR Yugoslavia", 36704), ("Belgrade, FR Yugoslavia", 37024),
-    ("Cayenne, French Guiana, France", 3769), ("Paris, France", 142), ("Atlanta, Georgia, United States", 30), ("Tbilisi, Georgia", 230), ("Kazan, Russian Empire", 159), ("Belfast, Ireland (now Northern Ireland)", 26), ("Atlantis", None), (None, None)])
+    ("Cayenne, French Guiana, France", 3769), ("Paris, France", 142), ("Atlanta, Georgia, United States", 30), ("Tbilisi, Georgia", 230), ("Kazan, Russian Empire", 159), ("Belfast, Ireland (now Northern Ireland)", 26), ("Atlantis", None), (None, None),
+    ("Čakovec, Republic of Croatia", 224), ("Kazan, Russian Soviet Federative Socialist Republic", 159), ("Osijek, HR - Croatia", 224), ("Zemun. Serbia", 403), ("Monte Carlo, Monaco", 235), ("Newark, New Jersey", None), ("Sydney, New South Wales", None)])
 def test_a_birthplace_names_todays_country(place, country):
     assert nations()[0][0].find(place) == country
 
@@ -146,3 +147,18 @@ def test_a_clubs_country_is_todays():
     assert country_of(["1922 establishments in Yugoslavia", "1922 establishments in Serbia", "Football clubs in Yugoslavia"], "", 7, c, NoWikidata(P17={7: [1246]})) == 1246
     assert country_of(["Football clubs in Yugoslavia"], "", 8, c, NoWikidata()) == 36704
     assert country_of(["1955 establishments in Ukraine", "Football clubs in Crimea"], "", 9, c, NoWikidata(P17={9: [159, 212]})) == 212
+
+
+def test_the_people_of_a_town_tell_its_country():
+    """"Doncaster" alone, "Split, Austria-Hungary" or "Anytown, Ontario": the other people born there settle it. A town that two countries share stays open."""
+    (c, _), _ = nations()
+    for cid, name in ((21, "England"), (16, "Canada"), (40, "Austria"), (29, "Spain"), (414, "Argentina"), (1033, "Nigeria")):
+        c.add(cid, name)
+    c.alias("Austria-Hungary", 40)
+    born = [("Doncaster, England", 21)] * 4 + [("Split, Croatia", 224)] * 5 + [("Toronto, Ontario, Canada", 16)] * 3 + [("London, England", 21)] * 60 + [("London, Ontario, Canada", 16)] * 2 + [("Córdoba, Spain", 29)] * 3 + [("Córdoba, Argentina", 414)] * 3
+    asked = [("Doncaster", None), ("Split, Austria-Hungary", 40), ("Anytown, Ontario", None), ("London, Ontario", None), ("London", None), ("Córdoba", None), ("Kano, British Nigeria", None), ("Graz, Austria-Hungary", 40), ("Newport, Wales", 999), ("Newport, England, United Kingdom", 21)]
+    c.add(999, "Wales")
+    b = Builder.__new__(Builder)
+    b.ctx, b.out = type("C", (), {"countries": c}), {"managers": [], "players": [{"player_id": i, "birth_place": p, "birth_country_id": cid} for i, (p, cid) in enumerate(born + asked)]}
+    b.settle_births()
+    assert [r["birth_country_id"] for r in b.out["players"][len(born):]] == [21, 224, 16, 16, 21, None, 1033, 40, 999, 21]

@@ -53,7 +53,8 @@ PARTS = {"Soviet Union": ["Russia", "Ukraine", "Belarus", "Georgia", "Armenia", 
          "Serbia and Montenegro": ["Serbia", "Montenegro", "Kosovo"], "Czechoslovakia": ["Czech Republic", "Slovakia"], "East Germany": ["Germany"], "Saarland": ["Germany"], "Netherlands Antilles": ["Curaçao", "Aruba", "Bonaire", "Sint Maarten"], "South Vietnam": ["Vietnam"], "North Vietnam": ["Vietnam"],
          "South Yemen": ["Yemen"], "North Yemen": ["Yemen"], "Mandatory Palestine": ["Israel", "Palestine"]}
 # places with clubs of their own whose team plays outside FIFA
-OUTSIDE_FIFA = {"Greenland": 223, "Jersey": 785, "Guernsey": 25230, "Isle of Man": 9676, "Northern Cyprus": 23681, "Palau": 695, "Vatican City": 237, "Federated States of Micronesia": 702, "Abkhazia": 31354462, "Mayotte": 17063}
+OUTSIDE_FIFA = {"Greenland": 223, "Jersey": 785, "Guernsey": 25230, "Isle of Man": 9676, "Northern Cyprus": 23681, "Palau": 695, "Vatican City": 237, "Federated States of Micronesia": 702, "Abkhazia": 31354462, "Mayotte": 17063,
+                "Monaco": 235, "Nauru": 697, "Marshall Islands": 709}
 
 
 class Wiki:
@@ -147,6 +148,14 @@ def team_kind(title, name, box, cats, classes, about="", league="", lead=""):
     return "club"
 
 
+_STATE = re.compile(r"(?i)^(?:the\s+)?(?:(?:first|second|third|former|federal|federative|democratic|people's|socialist|islamic|arab|independent|free|grand|crown|sultanate|khedivate|kingdom|principality|state|union|colony|"
+                    r"protectorate|dominion|duchy|empire|republic|emirate|commonwealth|governorate|and)\s+)+of\s+(?:the\s+)?(?!ireland\b|congo\b|korea\b|china\b)")
+_RULED = re.compile(r"(?i)^(?:british|french|portuguese|italian|spanish|dutch|danish|japanese|ottoman|nazi|allied|soviet|german|qajar|imperial|colonial|reichskommissariat|generalbezirk)(?:[- ]occupied)?\s+(?:protectorate of\s+)?")
+# a state that is gone, or its ruler: the town may be in another country today
+OLD_STATE = re.compile(r"(?i)\b(?:empire|(?<!united )kingdom|nazi|reich\w*|ssr|sfsr|soviet|socialist|people's|austro|austria-hungary|occup\w+|colony|protectorate|mandat\w+|(?:british|french|portuguese|italian|spanish|ottoman|russian|german|dutch|belgian) [A-Z]\w+|"
+                       r"independent state|grand duchy|governorate|weimar|khedivate|raj|republic of (?!ireland|the congo)|polish republic)")
+
+
 class Countries:
     """Football nations, keyed by the Wikidata number of the country itself."""
 
@@ -162,12 +171,21 @@ class Countries:
     def alias(self, name, cid):
         self.by_name.setdefault(fold(name), cid)
 
+    def named(self, name):
+        """One name, as it is or without its form of state: "Croatia", "the Republic of Croatia", "Latvian Soviet Socialist Republic", "RS - Brazil"."""
+        name = re.sub(r"(?i)soviet (federative )?socialist republic", lambda m: "SFSR" if m[1] else "SSR", name.strip())
+        return next((c for x in (name, re.sub(r"(?i)^the\s+", "", name), _STATE.sub("", name), re.split(r"\s*[–-]\s*|\.\s+", name)[-1]) if (c := self.by_name.get(fold(x)))), None)
+
+    def loosely(self, text):
+        """The country behind the ruler of the time: "British Nigeria", "German-occupied Belgium"."""
+        return next((c for p in reversed(re.split(r"[,()/;]", text or "")) if p.strip() and (c := self.by_name.get(fold(_RULED.sub("", _STATE.sub("", p.strip())))))), None)
+
     def find(self, text):
         """The country a phrase names, reading from the end: 'Ashington, Northumberland, England' -> England."""
         if not text:
             return None
         t, gone = re.sub(r"(?i)\(?(?:now|present[- ]day|modern[- ]day|today(?:'s)?|current(?:ly)?)\s+(?:in |part of )?([^(),]+)\)?", r", \1", text), None
-        parts = [self.by_name.get(fold(re.sub(r"(?i)^\s*(?:the|republic of (?!ireland|the congo|korea))\s+", "", p))) for p in re.split(r"[,()/;]| in (?=[A-Z])", t) if p.strip()]
+        parts = [self.named(p) for p in re.split(r"[,()/;]| in (?=[A-Z])", t) if p.strip()]
         for i in range(len(parts) - 1, -1, -1):
             if parts[i] and not self.row[parts[i]]["is_former"]:
                 before = parts[i - 1] if i else None   # "Cayenne, French Guiana, France"
@@ -177,26 +195,27 @@ class Countries:
 
 
 COUNTRY_ALIASES = {
-    "England": ["ENG"], "Republic of Ireland": ["Ireland", "Irish Free State"], "Northern Ireland": ["N. Ireland"], "United States": ["USA", "U.S.", "United States of America", "US", "Puerto Rico (US)"], "South Korea": ["Korea Republic", "Korea, South", "Korea"], "North Korea": ["Korea DPR", "Korea, North"],
-    "Ivory Coast": ["Côte d'Ivoire", "Cote d'Ivoire"], "DR Congo": ["Democratic Republic of the Congo", "Zaire", "Congo DR", "Democratic Republic of Congo", "Congo-Kinshasa", "Belgian Congo"], "Congo": ["Republic of the Congo", "Congo-Brazzaville", "Congo Republic", "People's Republic of the Congo", "French Congo"],
+    "England": ["ENG"], "Republic of Ireland": ["Ireland", "Irish Free State"], "Northern Ireland": ["N. Ireland"], "United States": ["USA", "U.S.", "United States of America", "US", "Puerto Rico (US)"], "South Korea": ["Korea Republic", "Korea, South", "Korea", "Republic of Korea"], "North Korea": ["Korea DPR", "Korea, North", "Soviet-occupied Korea", "Democratic People's Republic of Korea"],
+    "Ivory Coast": ["Côte d'Ivoire", "Cote d'Ivoire"], "DR Congo": ["Democratic Republic of the Congo", "Zaire", "Congo DR", "Democratic Republic of Congo", "Congo-Kinshasa", "Belgian Congo"], "Congo": ["Republic of the Congo", "Congo-Brazzaville", "Congo Republic", "People's Republic of the Congo", "French Congo", "Middle Congo"],
     "Czech Republic": ["Czechia", "Czech Rep.", "Bohemia", "Moravia", "Protectorate of Bohemia and Moravia", "Czech Socialist Republic"], "Slovakia": ["Slovak Republic", "Slovak Socialist Republic"], "Czechoslovakia": ["First Czechoslovak Republic", "Czechoslovak Socialist Republic"],
     "Germany": ["West Germany", "Nazi Germany", "German Empire", "Weimar Republic", "German Reich", "Allied-occupied Germany", "Federal Republic of Germany"], "East Germany": ["GDR", "German Democratic Republic"], "Austria": ["Austria-Hungary", "Austro-Hungary", "Austro-Hungarian Empire", "Austrian Empire"],
-    "Poland": ["Second Polish Republic", "Polish People's Republic", "Congress Poland"], "Romania": ["Kingdom of Romania", "Socialist Republic of Romania", "Romanian People's Republic"], "Hungary": ["Kingdom of Hungary", "Hungarian People's Republic"], "Bulgaria": ["Kingdom of Bulgaria", "People's Republic of Bulgaria", "PR Bulgaria"],
-    "Greece": ["Kingdom of Greece"], "Albania": ["PR Albania", "PSR Albania", "People's Socialist Republic of Albania", "Principality of Albania", "Albanian Kingdom"], "Turkey": ["Türkiye", "Turkiye", "Ottoman Empire"], "Italy": ["Kingdom of Italy"], "Spain": ["Kingdom of Spain", "Francoist Spain"],
+    "Poland": ["Second Polish Republic", "Polish People's Republic", "Congress Poland", "Free City of Danzig"], "Romania": ["Kingdom of Romania", "Socialist Republic of Romania", "Romanian People's Republic", "SR Romania"], "Hungary": ["Kingdom of Hungary", "Hungarian People's Republic", "Second Hungarian Republic"], "Bulgaria": ["Kingdom of Bulgaria", "People's Republic of Bulgaria", "PR Bulgaria"],
+    "Greece": ["Kingdom of Greece"], "Albania": ["PR Albania", "PSR Albania", "People's Socialist Republic of Albania", "Principality of Albania", "Albanian Kingdom"], "Turkey": ["Türkiye", "Turkiye", "Ottoman Empire"], "Italy": ["Kingdom of Italy", "Italia", "Italian Social Republic"], "Spain": ["Kingdom of Spain", "Francoist Spain", "Spanish State"],
     "Iceland": ["Kingdom of Iceland"], "Finland": ["Grand Duchy of Finland"], "Malta": ["Crown Colony of Malta"], "Netherlands": ["The Netherlands", "Holland", "Kingdom of the Netherlands", "German-occupied Netherlands"], "Norway": ["German-occupied Norway"], "Jersey": ["Bailiwick of Jersey"], "Guernsey": ["Bailiwick of Guernsey", "Alderney", "Sark"],
     # the republics of the Soviet Union and Yugoslavia are today's countries
-    "Soviet Union": ["USSR", "Soviet"], "Russia": ["Russian SFSR", "Russian SSR", "Russian Empire", "Russian Republic"], "Ukraine": ["Ukrainian SSR", "Ukrainian People's Republic"], "Georgia": ["Georgian SSR", "Georgia (country)", "Georgian Soviet Socialist Republic"], "Belarus": ["Belarusian SSR", "Byelorussian SSR", "Belorussian SSR"],
+    "Soviet Union": ["USSR", "Soviet"], "Russia": ["Russian SFSR", "Russian SSR", "Russian Empire", "Russian Republic", "Imperial Russia", "RSFSR"], "Ukraine": ["Ukrainian SSR", "Ukrainian People's Republic"], "Georgia": ["Georgian SSR", "Georgia (country)", "Georgian Soviet Socialist Republic"], "Belarus": ["Belarusian SSR", "Byelorussian SSR", "Belorussian SSR"],
     "Moldova": ["Moldavian SSR", "Moldovan SSR"], "Kazakhstan": ["Kazakh SSR"], "Uzbekistan": ["Uzbek SSR"], "Azerbaijan": ["Azerbaijan SSR", "Azerbaijani SSR"], "Kyrgyzstan": ["Kyrgyz SSR", "Kirghiz SSR", "Kirgiz SSR", "Kyrgyz Republic"], "Tajikistan": ["Tajik SSR"], "Turkmenistan": ["Turkmen SSR"], "Armenia": ["Armenian SSR"],
     "Lithuania": ["Lithuanian SSR"], "Latvia": ["Latvian SSR"], "Estonia": ["Estonian SSR"],
     "Yugoslavia": ["SFR Yugoslavia", "Kingdom of Yugoslavia", "FPR Yugoslavia", "DF Yugoslavia", "SFRY", "Socialist Federal Republic of Yugoslavia", "Kingdom of Serbs, Croats and Slovenes", "Croats and Slovenes", "Kingdom of SCS"], "Serbia and Montenegro": ["FR Yugoslavia", "Federal Republic of Yugoslavia"],
     "Serbia": ["SR Serbia", "PR Serbia", "Kingdom of Serbia", "German-occupied Serbia", "SAP Vojvodina", "AP Vojvodina"], "Croatia": ["SR Croatia", "PR Croatia", "Independent State of Croatia"], "Slovenia": ["SR Slovenia", "PR Slovenia"], "Montenegro": ["SR Montenegro", "PR Montenegro"], "Kosovo": ["SAP Kosovo", "AP Kosovo", "Kosovo under UN administration"],
     "Bosnia and Herzegovina": ["Bosnia-Herzegovina", "Bosnia", "SR Bosnia and Herzegovina", "PR Bosnia and Herzegovina", "Republic of Bosnia and Herzegovina"], "North Macedonia": ["Macedonia", "FYR Macedonia", "Republic of Macedonia", "SR Macedonia", "PR Macedonia"],
     "China": ["China PR", "People's Republic of China"], "Chinese Taipei": ["Taiwan", "Taiwan (Republic of China)"], "Hong Kong": ["British Hong Kong", "Hongkong"], "Macau": ["Macao", "Portuguese Macau"], "Japan": ["Empire of Japan"], "Palestine": ["State of Palestine", "West Bank", "Gaza Strip"],
-    "Iran": ["Pahlavi Iran", "Imperial State of Iran"], "Syria": ["Syrian Arab Republic"], "United Arab Emirates": ["UAE", "Trucial States"], "India": ["British India", "British Raj"], "Bangladesh": ["East Pakistan"], "Sri Lanka": ["Ceylon"], "Myanmar": ["Burma"], "Timor-Leste": ["East Timor", "Portuguese Timor"],
-    "Malaysia": ["Malaya", "British Malaya", "Federation of Malaya", "Malayan Union"], "Indonesia": ["Dutch East Indies"], "Vietnam": ["French Indochina"], "Cambodia": ["State of Cambodia", "Khmer Republic", "Democratic Kampuchea"], "Philippines": ["Captaincy General of the Philippines"], "Brunei": ["Brunei Darussalam"],
+    "Iran": ["Pahlavi Iran", "Imperial State of Iran", "Persia"], "Syria": ["Syrian Arab Republic"], "United Arab Emirates": ["UAE", "Trucial States"], "India": ["British India", "British Raj"], "Bangladesh": ["East Pakistan"], "Sri Lanka": ["Ceylon"], "Myanmar": ["Burma"], "Timor-Leste": ["East Timor", "Portuguese Timor"],
+    "Malaysia": ["Malaya", "British Malaya", "Federation of Malaya", "Malayan Union"], "Indonesia": ["Dutch East Indies", "Japanese occupation of the Dutch East Indies"], "Vietnam": ["French Indochina", "French Cochinchina", "Việt Nam"], "Cambodia": ["State of Cambodia", "Khmer Republic", "Democratic Kampuchea", "People's Republic of Kampuchea"], "Philippines": ["Captaincy General of the Philippines", "Philippine Islands"], "Brunei": ["Brunei Darussalam"],
     "Cape Verde": ["Cabo Verde", "Cape Verde Islands", "Portuguese Cape Verde"], "Eswatini": ["Swaziland"], "Gambia": ["The Gambia"], "Benin": ["Dahomey", "Republic of Dahomey"], "Burkina Faso": ["Upper Volta", "Republic of Upper Volta"], "Mali": ["French Sudan"], "Togo": ["French Togoland"], "Ghana": ["Gold Coast"], "Sudan": ["Anglo-Egyptian Sudan"],
     "Zimbabwe": ["Rhodesia", "Southern Rhodesia"], "Zambia": ["Northern Rhodesia"], "Malawi": ["Nyasaland"], "Tanzania": ["Tanganyika", "Tanganyika Territory"], "Namibia": ["South West Africa"], "South Africa": ["Union of South Africa"], "Algeria": ["French Algeria"], "Tunisia": ["French Tunisia", "French protectorate of Tunisia"],
     "Morocco": ["French Morocco", "Spanish Morocco", "French protectorate in Morocco"], "Guinea-Bissau": ["Portuguese Guinea"], "Guinea": ["French Guinea"], "Senegal": ["French Senegal"], "Cameroon": ["French Cameroon"], "Angola": ["Portuguese Angola"], "Mozambique": ["Portuguese Mozambique"], "Madagascar": ["French Madagascar", "Malagasy Republic"],
+    "Equatorial Guinea": ["Spanish Guinea"], "Thailand": ["Siam"], "Turks and Caicos Islands": ["Turks & Caicos"],
     "Curaçao": ["Curacao"], "São Tomé and Príncipe": ["Sao Tome and Principe"], "Saint Kitts and Nevis": ["St. Kitts & Nevis", "St Kitts and Nevis", "Nevis"], "Saint Lucia": ["St. Lucia"], "Saint Vincent and the Grenadines": ["St. Vincent & Grenadines"], "Trinidad and Tobago": ["Trinidad"], "United States Virgin Islands": ["U.S. Virgin Islands", "US Virgin Islands"],
     "Suriname": ["Dutch Guiana", "Surinam"], "Guyana": ["British Guiana"], "Belize": ["British Honduras"], "Brazil": ["Brasil"], "New Zealand": ["NZ"], "Tahiti": ["French Polynesia"], "Vanuatu": ["New Hebrides"], "Federated States of Micronesia": ["Micronesia"],
 }

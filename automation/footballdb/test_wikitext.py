@@ -6,7 +6,7 @@ import pages
 import tables
 import squads
 import templates
-from wikitext import (categories, date, dates, find_templates, height_cm, integer, key, links, plain, read_template, spans, strip_noise, title_of, years)
+from wikitext import (categories, date, dates, find_templates, height_cm, integer, key, links, neat, plain, read_template, spans, strip_noise, title_of, years)
 
 
 def test_template_with_nested_templates_and_links():
@@ -90,6 +90,18 @@ def test_height(text, want):
 def test_links_and_labels():
     t = "→ [[Foo F.C.|Foo]] (loan), [[bar_Town#History|Bar]], [[File:x.jpg]], {{ill|Baz FC|de|Baz}}"
     assert links(t) == [("Foo F.C.", "Foo"), ("Bar Town", "Bar"), ("Baz FC", "Baz FC")]
+
+
+def test_a_switch_is_no_label():
+    t = "{{ill|Myongji University|ko|명지대학교 축구부|display=1}}, {{ill|Foo SK|de|lt=Foo}}"
+    assert plain(t) == "Myongji University, Foo" and links(t) == [("Myongji University", "Myongji University"), ("Foo SK", "Foo")]
+
+
+@pytest.mark.parametrize("text, want", [("20px|Chile Arturo Vidal", "Arturo Vidal"), ("Sun Jihai [孙继海]", "Sun Jihai"), ("[Limpopo]", "Limpopo"), ("Buenos Aires,", "Buenos Aires"), ("?", None), ("'t Zandt", "'t Zandt"),
+                                        ("Zagreb, [[Kingdom of Yugoslavia|Kingdom of Serbs, Croats and Slovenes]", "Zagreb, Kingdom of Serbs, Croats and Slovenes"), ("Periquitos  Blanc-i-blaus", "Periquitos Blanc-i-blaus"), ("1860", "1860")])
+def test_neat(text, want):
+    assert neat(text) == want
+    assert neat("2010,", name=True) is None
 
 
 def test_sortname_is_a_link():

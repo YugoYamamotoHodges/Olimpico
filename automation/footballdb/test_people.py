@@ -3,7 +3,7 @@ import types
 from collections import defaultdict
 
 from context import Context
-from people import Evidence, Issues, by_category, by_league, covers, namesake_abroad, one_club, second_team, split_states, two_to_one
+from people import colleges, Evidence, Issues, by_category, by_league, covers, namesake_abroad, one_club, second_team, split_states, two_to_one
 
 CHARLTON, PLYMOUTH, OLD, NEW, U21, UVA, SC, BELENENSES, BSAD = 1, 2, 3, 4, 5, 6, 7, 8, 9
 
@@ -75,10 +75,29 @@ def test_the_division_says_second_team():
     order, table = [spell(CHARLTON, "Charlton Athletic", 2021, 2021, 15, 2, loan=True)], rows((2020, 15, 2, "League Two"))
     second_team(order, table, c)
     assert table[0][1] == order[0]["team"] == CHARLTON                       # nobody is lent to the second team: the division is wrong
+    order, table = [spell(CHARLTON, "Côte Bleue", 2020, 2021, 15, 2)], rows((2020, 15, 2, "League Two"))
+    table[0][0]["team"] = "FC Côte Bleue"
+    second_team(order, table, c)
+    assert table[0][1] == order[0]["team"] == CHARLTON                       # a club that later went into this one
     c.tm_team, c.tm_year = {5: CHARLTON}, {}
     order, table = [spell(CHARLTON, "Charlton Athletic", 2020, 2021, 15, 2)], rows((2020, 15, 2, "League Two"))
     second_team(order, table, c, {"seasons": [{"club_id": 5, "season": 2020, "apps": 1}]})
     assert table[0][1] == U21 and order[0]["team"] == CHARLTON               # fifteen for the second team, and the match records have one for the first
+
+
+def test_university_teams():
+    """Half of the pages list a university among the youth clubs. The categories tell which, and what the box leaves out."""
+    c = context()
+    c.cat_team = {"UCLA Bruins men's soccer players": 77}
+    c.teams[77] = {"kind": "college", "match_names": set()}
+    row = lambda name, college=False, team=None: {"team": team, "name": name, "start": None, "end": None, "college": college}
+    told = lambda youth, *cats: colleges(youth, {"cats": list(cats)}, c) or {y["name"]: (y["college"], y["team"]) for y in youth}
+    assert told([row("Athens Drive"), row("Lees-McRae College"), row("NC State Wolfpack")], "American men's soccer players", "NC State Wolfpack men's soccer players") == {"Athens Drive": (False, None), "Lees-McRae College": (True, None), "NC State Wolfpack": (True, None)}
+    assert told([row("Boston Bolts")], "Boston College Eagles men's soccer players") == {"Boston Bolts": (False, None), "Boston College Eagles": (True, None)}
+    assert told([row("University of California, Los Angeles")], "UCLA Bruins men's soccer players") == {"University of California, Los Angeles": (True, 77)}
+    assert told([row("UCLA"), row("Virginia Tech"), row("Virginia")], "Virginia Cavaliers men's soccer players", "Virginia Tech Hokies men's soccer players", "UCLA Bruins men's soccer players") == {"UCLA": (True, 77), "Virginia Tech": (True, None), "Virginia": (True, None)}
+    assert told([row("Clongowes Wood College"), row("Korea University"), row("Suwon Technical High School", True), row("Charlton Athletic", False, CHARLTON)], "Irish men's footballers", "Irish expatriate men's footballers") \
+        == {"Clongowes Wood College": (False, None), "Korea University": (True, None), "Suwon Technical High School": (False, None), "Charlton Athletic": (False, CHARLTON)}
 
 
 def test_one_number_two_clubs():

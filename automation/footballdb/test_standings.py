@@ -196,6 +196,14 @@ def test_the_heading_names_the_league():
     assert b.table_league(t("First Division"), 4, {"lancashire league": 4}, 1950) == (4, "page")   # the first division of this small league, not England's
 
 
+def test_a_move_shows_in_the_seasons():
+    """Ground 1 until 1991, ground 2 from 1992. Nobody knows when they left ground 2: nine seasons are missing. They may have been at ground 1 long before 1990."""
+    from build import moved
+    homes = [(1990, 1), (1991, 1), (1992, 2), (2001, 2), (2010, 3), (2011, 3)]
+    assert [moved(homes, g) for g in (1, 2, 3, 4)] == [(None, 1992), (1992, None), (None, None), (None, None)]
+    assert moved([], 1) == (None, None)
+
+
 def test_another_club_of_that_name():
     b = builder([page("1950–51 Football League First Division", table(None, *[f"{n} F.C." for n in ("Leeds United", "Everton", "Stoke City", "Derby County", "Burnley", "Fulham")]))])
     b.ctx.teams.update({1: {"country": 21, "kind": "club", "match_names": {"leeds"}}, 8: {"country": 21, "kind": "club", "match_names": {"leeds"}}})

@@ -149,6 +149,36 @@ class Asker:
         m = re.match(r"Name a club that has played in Brazil's Série A$", q)
         if m:
             return "team", f"SELECT team_id FROM team_seasons WHERE league_id = {L('Campeonato Brasileiro Série A')}"
+        m = re.match(r"Name an? (\w+) who has played for (.+?) or (.+?) since (\d{4})$", q)
+        if m and t(m[2]) and t(m[3]) and (m[1] in POSITION or m[1] in DEMONYM):
+            who = f"SELECT player_id FROM player_positions WHERE position = '{POSITION[m[1]]}'" if m[1] in POSITION else f"SELECT player_id FROM player_nationalities JOIN countries USING (country_id) WHERE name = '{DEMONYM[m[1]]}'"
+            return "player", f"{who} INTERSECT SELECT player_id FROM ({self.since(t(m[2]), m[4])} UNION {self.since(t(m[3]), m[4])})"
+        college = "SELECT player_id FROM player_youth_spells WHERE is_college = 1"
+        england, usa = f"SELECT player_id FROM player_leagues WHERE league_id = {L('Premier League')}", self.PLAYED.format(t=n("USMNT"))
+        for words, sql in (("Name a Premier League player who played US college soccer", f"{england} INTERSECT {college}"), ("Name a player who has played in the Premier League and NCAA Division I", f"{england} INTERSECT {college}"),
+                           ("Name a USMNT player who has played in the Premier League", f"{england} INTERSECT {usa}"), ("Name a pro player who played US college soccer", college),
+                           ("Name a USMNT player (debut 1990 or later) who played college soccer in the US", f"{usa} AND first_year >= 1990 INTERSECT {college}"),
+                           ("Name a goalkeeper who has scored a goal in a professional match", "SELECT player_id FROM players JOIN player_teams USING (player_id) WHERE position = 'Goalkeeper' AND (league_goals > 0 OR all_goals > 0)")):
+            if q == words:
+                return "player", sql
+        m = re.match(r"Name an international footballer who is (\d)\.(\d\d) m .*or shorter$", q)
+        if m:
+            return "player", f"SELECT player_id FROM players WHERE height_cm <= {m[1] + m[2]} AND player_id IN (SELECT player_id FROM player_teams JOIN teams USING (team_id) WHERE team_type = 'national' AND has_played IS NOT 0)"
+        if q == "Name someone who managed Chelsea under Roman Abramovich":
+            return "manager", f"SELECT manager_id FROM manager_spells WHERE team_id = {t('Chelsea')} AND start_date < '2022-05' AND coalesce(end_date, '2027') > '2003-07'"
+        m = re.match(r"Name a British football ground with “(.+)” in its name$", q)
+        if m:
+            return "stadium", f"SELECT stadium_id FROM stadiums WHERE country_id IN (SELECT country_id FROM countries WHERE name IN ('England', 'Scotland', 'Wales', 'Northern Ireland')) AND (name LIKE '%{m[1]}%' OR stadium_id IN (SELECT stadium_id FROM stadium_names WHERE name LIKE '%{m[1]}%'))"
+        m = re.match(r"Name a football stadium in (.+?), past or present$", q)
+        if m:
+            return "stadium", f"SELECT stadium_id FROM stadiums WHERE city LIKE '%{m[1]}%' OR metro_city LIKE '%{m[1]}%'"
+        m = re.match(r"Name a club with (.+?) in its name$", q)
+        if m:
+            words = re.findall(r"[“\"](.+?)[”\"]", m[1]) or (list("0123456789") if m[1] == "a number" else [])
+            if words:
+                return "team", "SELECT team_id FROM teams WHERE team_type = 'club' AND (" + " OR ".join(f"(' ' || name || ' ') LIKE '{'%' if m[1] == 'a number' else '% '}{w}{'%' if m[1] == 'a number' else ' %'}' OR (' ' || full_name || ' ') LIKE '{'%' if m[1] == 'a number' else '% '}{w}{'%' if m[1] == 'a number' else ' %'}'" for w in words) + ")"
+        if q == "Name a national team's nickname":
+            return "team", "SELECT team_id FROM teams WHERE team_type = 'national'"
         m = re.match(r"Name a professional soccer player born in (.+)$", q)
         if m:
             return "player", f"SELECT player_id FROM players WHERE birth_place LIKE '%{m[1]}%'"

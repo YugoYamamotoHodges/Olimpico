@@ -87,6 +87,42 @@ def century(start, end, born=None):
     return start, end if not end or end <= NOW + 1 else None
 
 
+_COMMON = {"university", "universities", "college", "colleges", "of", "the", "at", "and", "state", "tech", "st", "saint", "san", "santa", "new", "north", "south", "east", "west", "northern", "southern", "eastern", "western", "central"}
+_COUNTRYMEN = re.compile(r"(?i)^(?:(?:black )?(?:american|canadian|australian|south african|papua new guinean|american samoan|marshallese|puerto rican)|.*\b(?:expatriate|virgin islands|international|olympic|descent|all-american)\b.*)$")
+
+
+def college_of(cat):
+    """"UCLA Bruins men's soccer players" -> "UCLA Bruins". "Canadian men's soccer players" had no college in common."""
+    m = re.match(r"(.+?) men's soccer players$", cat)
+    return m[1] if m and not _COUNTRYMEN.match(m[1]) else None
+
+
+def colleges(youth, p, ctx):
+    """Marks the rows that are a university's team. The box has a place of its own for them, but half of the pages put them among the youth clubs. Wikipedia's categories ("NC State
+    Wolfpack men's soccer players") know better, and they name the teams that the box leaves out."""
+    words = lambda name: set(fold(name).split()) - _COMMON
+    filed = {n: ctx.cat_team.get(c) for c in p.get("cats", []) if (n := college_of(c))}
+    american = bool(filed) or any(re.match(r"(?:American|Canadian) (?:expatriate )?men's soccer players", c) for c in p.get("cats", []))
+    kind = lambda y: ctx.teams[y["team"]]["kind"] if y["team"] else None
+    same = lambda y, n: (mine := words(y["name"] or "")) and (kind(y) != "club" and (mine <= words(n) or len(mine) > 1 and fold(n).split()[-1] in mine) or len(mine) > 1 and mine == words(n))      # "UCLA" or "Connecticut Huskies", but not the "Boston Bolts"
+    for y in youth:
+        name = y["name"] or ""
+        y["college"] = not re.search(r"(?i)\b(?:high|secondary|grammar|technical|middle) school|\bacademy\b", name) and (y["college"] or kind(y) == "college" or kind(y) not in ("club", "reserve")
+                       and bool(re.search(r"(?i)\buniversity\b(?! (?:high )?school)", name) or american and re.search(r"(?i)\bcollege\b", name)))
+    pairs = sorted(((len(words(y["name"]) & words(n)), len(set(fold(y["name"]).split()) & set(fold(n).split())), -i, n) for i, y in enumerate(youth) for n in filed if same(y, n)), reverse=True)
+    done = set()
+    for _, _, i, n in pairs:                           # the closest pairs first
+        if n in filed and -i not in done:
+            youth[-i].update(college=True, team=youth[-i]["team"] or filed.pop(n, None))
+            filed.pop(n, None)
+            done.add(-i)
+    spare = [y for i, y in enumerate(youth) if y["college"] and i not in done]
+    if len(filed) == 1 == len(spare):                  # "University of Southern California" and the "USC Trojans": one and the same
+        spare[0]["team"] = spare[0]["team"] or next(iter(filed.values()))
+        filed = {}
+    youth += [{"team": t, "name": n, "start": None, "end": None, "college": True} for n, t in filed.items()]
+
+
 def career(p, pid, wd, tm, ctx, issues, around, born=None, nations=()):
     """Returns {team_id: Evidence}, [ordered spells], [youth spells]"""
     ev = {}
@@ -163,6 +199,7 @@ def career(p, pid, wd, tm, ctx, issues, around, born=None, nations=()):
                     get(t).youth = True
                     if up := ctx.teams[t].get("parent"):   # linked to the academy's own page: he was a youth player of that club
                         get(up).youth = True
+        colleges(youth, p, ctx)
         for r, t in table:
             e = get(t)
             e.src.add("S")
@@ -431,6 +468,9 @@ def one_club(order, table, tm, ctx):
     return moved
 
 
+_OTHERS = {"fc cote bleue", "lelle sk", "usk anif"}       # clubs that went into the one their link leads to: another club, not its second team
+
+
 def second_team(order, table, ctx, tm=None):
     """Rows that name the club while the division says it was the second team: [[Club Brugge KV|Club Brugge]] in the second division, where Club NXT
     played. Those matches count for the second team. When the box gives the club exactly these matches, it means the second team as well, unless the
@@ -438,7 +478,7 @@ def second_team(order, table, ctx, tm=None):
     there, seen = {}, [(ctx.tm_club(r["club_id"], int(r["season"])), int(r["season"])) for r in tm["seasons"] if r["apps"]] if tm else []
     for x in table:
         r, t = x
-        lent = any(o["team"] == t and o["loan"] and r["start"] and covers(o, r["start"]) for o in order)
+        lent = any(o["team"] == t and o["loan"] and r["start"] and covers(o, r["start"]) for o in order) or fold(r.get("team") or "") in _OTHERS
         side = ctx.placed(t, r["division_page"], r["division"], r["start"])[0] if ctx.placed and r["start"] and not lent else t
         if side != t:
             x[1] = side

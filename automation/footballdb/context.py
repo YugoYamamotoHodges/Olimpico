@@ -210,6 +210,8 @@ class Context:
                     cid = self.nation_named(r["title"]) or self.countries.find(r["name"]) or next((c for c in wd.items(tid, "P1532") + wd.items(tid, "P17") if c in self.countries.row), None)
                 if cid is None:
                     cid = country_of(r["cats"], r["lead"], tid, self.countries, wd)
+                if k in ("club", "reserve", "youth") and cid and cid == self.countries.by_name.get("monaco"):
+                    cid = self.countries.by_name.get("france")       # a club from Monaco is a French club: it has never played anywhere else
                 self.teams[tid] = {"id": tid, "title": r["title"], "kind": k, "country": cid, "page": r, "box": kind, "match_names": self.match_names(r["title"], r["name"], wd, tid)}
                 if other:                              # FC Brugg has its box on the page of the town of Brugg
                     self.teams[tid]["on_page_of"] = classes[0]
