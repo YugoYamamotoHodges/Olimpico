@@ -145,6 +145,14 @@ def read_table_page(p):
     return [t for t in read_standings(p["x"]) if t["kind"] == "table" and t["clubs"]] or None
 
 
+_DIVISIONS = [re.compile(r"(?i)\b(?:first division|division (?:one|1|i))\b"), re.compile(r"(?i)\b(?:second division|division (?:two|2|ii))\b")]
+
+
+def _division(t):
+    """1 for a table under the heading "Division One", 2 under "Second Division", else 0."""
+    return next((i for i, rx in enumerate(_DIVISIONS, 1) if rx.search(" / ".join(filter(None, t["at"])))), 0)
+
+
 def final_places(tables, groups, everyone, running=False):
     """{club: place} at the end of the season. tables: those of this league, in the order of the page; groups: others on the page that hold some of the clubs, such as "Championship round"; their clubs are [key, place].
     everyone: all clubs of the league. Nothing when no table holds nearly all of them (two conferences) or when a year has two champions (Apertura and Clausura). A season that splits after a "First stage"
@@ -152,6 +160,8 @@ def final_places(tables, groups, everyone, running=False):
     heading = lambda t: (t["at"] or [""])[-1]
     full = [t for t in tables if len(t["clubs"]) > 3 and len({k for k, _ in t["clubs"]} & everyone) * 5 >= len(everyone) * 4 and not _NO_FINAL.search(heading(t))]
     main = min(full, key=lambda t: next((i for i, rx in enumerate(_LAST_WORD) if rx.search(heading(t))), 2), default=None)
+    if not full and {*map(_division, tables)} == {1, 2} and len(first := [t for t in tables if _division(t) == 1]) == 1:
+        main, full = first[0], first                  # the Southern League had a Division One and, below it, a Division Two for second teams
     halves, split = [" / ".join(t["at"]) for t in full if _HALF.search(" / ".join(t["at"]))], False
     if halves:
         if len(halves) > 1 or not _FIRST.search(halves[0]) or len(full) > 1 and not _LAST_WORD[0].search(heading(main)):

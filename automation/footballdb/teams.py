@@ -5,7 +5,7 @@ from collections import Counter, defaultdict
 from names import fold
 from pages import base_title
 
-WOMEN = re.compile(r"\bwom[ae]n|\bladies\b|\bw\.?f\.?c\b|\(w\)|femen[iìí]|f[eé]min|femin|\bgirls|\bdam(?:er|fotboll|lag)\b|kvinne|frauen|\bvrouwen|\bž?fk ljuboten|calcio femminile|\bWFC\b|\blfc\b(?=.*ladies)", re.I)
+WOMEN = re.compile(r"\b(?:minute)?wom[ae]n|\bladies\b|\bw\.?f\.?c\b|\(w\)|femen[iìí]|f[eé]min|femin|\bgirls|\bdam(?:er|fotboll|lag)\b|kvinne|frauen|\bvrouwen|\bž?fk ljuboten|calcio femminile|\bWFC\b|\blfc\b(?=.*ladies)", re.I)
 # other kinds of football, and other sports whose name can also be part of a football club's: Rugby Town, Lima Cricket and Football Club, a sports club with a hockey side
 _NOT_ELEVEN = r"futsal|beach soccer|indoor soccer|arena soccer|\bfive-a-side|mini-?football|esports(?! de )|paralympic|amputee|walking football|\bsocca\b|homeless world cup|goalball|calcio a (?:5|cinque)|f[uú]tbol (?:de )?(?:sala|playa|7)|futebol de (?:salão|praia)|deaf|\bcerebral|blind(?!heim)"
 _OTHER_SPORT = r"rugby|cricket|hockey|basketball|baseball|softball|gridiron|american football|australian rules|gaelic|hurling|camogie|\bGAA\b|\bcounty (?:football )?team\b|volleyball|handball|water polo|men's tennis|auto racing|motorsport"
@@ -15,6 +15,7 @@ RESERVE = re.compile(r"(?:\b(?:reserves?|atl[eè]tic b|b team|second team|amateu
 SECOND_TEAM = re.compile(r"(?i)(?<!what )\b(?:is|are|was|were) (?:also )?the (?:official |current |former |men's )*(?:reserve|second|B)[ -](?:team|side|squad)s? (?:of|for) (?!(?:the )?(?:city|town|village|region))")     # a page's first lines
 # now a second team or an academy, but a first-division club of its own for most of its life
 BRITISH = {21, 22, 25, 26, 27}                         # England, Scotland, Wales, Northern Ireland, Ireland: one transfer market
+NORTH_AMERICA = {16, 30}                                # Canadian clubs play in leagues of the United States
 ONCE_A_CLUB = {"Selangor F.C. Under-23": "PKNS", "Minerva Academy FC": "Minerva Punjab", "Perak F.C. II": "PKNP"}
 # clubs with a history of their own that a name or a category takes for a second or youth team: some were a farm team for a few years
 OWN_CLUB = {
@@ -87,6 +88,11 @@ class Wiki:
     def year(self, i, prop):
         v = self.one(i, prop)
         return iso_date(v)
+
+
+def one_market(country):
+    """The countries whose clubs can play in the leagues of this one."""
+    return next((s for s in (BRITISH, NORTH_AMERICA) if country in s), {country})
 
 
 def iso_date(v):

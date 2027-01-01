@@ -652,7 +652,7 @@ def judge(pid, p, ev, ctx, issues, tm=None, born=None, footballer=True, fame=0):
         if not ok and e.spells:                       # only a guest, trial or indoor spell
             continue
         if not ok:
-            boy = bool(born and e.wd) and all(w["start"] and w["start"] - born < 16 and not w["apps"] and (has_box or w["end"] and w["end"] - born <= 18 or w["start"] - born < 15 and "C" not in e.src) for w in e.wd)
+            boy = bool(born and e.wd) and all(w["start"] and w["start"] - born < 16 and not w["apps"] and (has_box or w["end"] and w["end"] - born <= 18 or w["start"] - born < 15 and "C" not in e.src and (w["end"] or 0) - born < 22) for w in e.wd)
             coach = bool(born) and e.src == {"D"} and all(w["start"] and w["start"] - born >= 42 and not w["apps"] for w in e.wd)
             if (e.youth or t in second or boy or coach) and not listed_apps:       # only in their academy or second team, or on the bench as a coach: not a senior player there
                 continue

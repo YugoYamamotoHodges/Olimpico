@@ -506,6 +506,7 @@ def test_ages_that_cannot_be():
             e.spells.append({"team": 1, "start": box, "end": None, "open": False, "loan": False, "apps": 20, "goals": 0, "note": None})
         return next(iter(judge(1, {"title": "X", "senior": e.spells, "national": [], "cats": []} if box else None, {1: e}, ctx, Issues(), born=born)), None)
     assert row(1993, 2003) is None and row(1969, 2016) is None and row(1993, 2007, end=2011) is None
+    assert row(1887, 1897, end=1921)["first_year"] is None                                 # Josef Glaser was at Freiburger FC from boyhood until he was 34
     assert row(1993, 2003, "CD") and row(1993, 2011) and row(1969, 2016, apps=1) and row(1975, 2016)["first_year"] == 2016
     assert row(1990, 2008, "WD", box=1998)["first_year"] == 2008 and row(1990, None, "W", box=1998)["first_year"] is None and row(1990, None, "W", box=2006)["first_year"] == 2006
 

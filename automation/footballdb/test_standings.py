@@ -173,13 +173,15 @@ def test_players_leagues():
     b.out["player_seasons"] = [(15, 1, "1950–51", 1950, None, 3, 0, 3, 0, None, None, "S")]
     b.out["player_spells"] += [spell(16, 1, 1951, 1953, 40), spell(17, 1, 1951, 1953, 40)]
     b.out["player_teams"] = [{"player_id": i, "team_id": t, "has_played": did} for i, t, did in ((11, 1, True), (12, 1, True), (13, 2, None), (14, 3, True), (15, 1, True), (16, 1, False))]
-    b.out["league_cats"] = [(12, 1), (12, 5), (13, 1), (14, 5), (15, 5)]
+    b.out["player_spells"] += [(*spell(i, 2, 1960, 1960, 4)[:11], note, "W") for i, note in ((18, "guest"), (19, "guest"), (20, "indoor"))]
+    b.out["league_cats"] = [(12, 1), (12, 5), (13, 1), (14, 5), (15, 5), (18, 1), (20, 1)]
     places = Places.__new__(Places)
     places.b, places.ctx, places.out = b, b.ctx, b.out
     places.player_leagues()
     got = {(pid, lg): (a, z, sure, src) for pid, lg, a, z, level, n, sure, src in b.out["player_leagues"]}
     assert got[11, 1] == (1951, 1952, 0, "W") and (11, 5) not in got                       # he may have come in January 1951, when the club was in the Second Division …
     assert got[12, 1] == (1951, 1952, 1, "WC") and got[12, 5] == (1950, 1953, 1, "WC")     # … and for this one Wikipedia says so
+    assert got[18, 1][2:] == (1, "WC") and (19, 1) not in got and (20, 1) not in got       # a guest counts when Wikipedia lists him under the league's players; an indoor team isn't in it
     assert got[13, 1] == (1956, 1959, 1, "C")                                              # nobody knows Everton's league in those years, but it was in the First Division later
     assert got[14, 5] == (1956, 1959, 1, "C")
     assert got[15, 5] == (1950, 1950, 1, "SC")
@@ -268,6 +270,14 @@ def test_a_season_that_splits_after_the_first_stage():
     assert final_places([first, standing(*"badcfehg", at="Overall table")], [], everyone)["b"] == 1
 
 
+def test_the_first_of_two_divisions():
+    """The Southern League of 1904–05: Southampton third of Division One, their second team in Division Two. Two first divisions side by side have no order."""
+    one, two = [["A", 1], ["B", 2], ["C", 3], ["D", 4]], [["a", 1], ["E", 2], ["b", 3], ["F", 4]]
+    both = lambda x, y: final_places([{"at": [x, "Table"], "clubs": one}, {"at": [y, "Table"], "clubs": two}], [], set("ABCDEFab"))
+    assert both("Division One", "Division Two") == {"A": 1, "B": 2, "C": 3, "D": 4} == both("First Division", "Second Division")
+    assert both("Division One", "Division One East") == both("Eastern Division", "Western Division") == both("First stage", "Second half") == {}
+
+
 def test_a_season_that_is_not_over():
     now = standing(*"abcdef", complete=False)
     assert final_places([now], [], set("abcdef"), running=True) == {} == final_places([standing(*"abcdef")], [], set("abcdef"), running=True)
@@ -311,9 +321,9 @@ def test_the_league_a_club_plays_in_now():
     club = lambda tid, lg, active=1, kind="club": {"team_id": tid, "league_id": lg, "is_active": active, "team_type": kind}
     seasons = [(t, autumn, Y, 1, None, None, "L") for t in range(10, 28)] + [(t, year, Y, 2, None, None, "WL") for t in range(30, 50)] + [(t, year, Y, 3, None, None, "L") for t in range(50, 70)]
     seasons += [(t, f"{Y - 1}–{Y % 100:02d}", Y - 1, 4, None, None, "L") for t in range(70, 90)] + [(t, autumn, Y, 4, None, None, "L") for t in range(70, 79)]
-    teams = [club(10, 1), club(11, None), club(12, 9), club(90, 1), club(91, 1, 0), club(50, 2), club(51, 3), club(92, 2), club(89, 4), club(93, 8), club(94, 1, 1, "reserve")]
-    assert leagues_now(teams, seasons, {1: 1, 2: 1, 3: 2, 4: 1}) == 6
-    assert {r["team_id"]: r["league_id"] for r in teams} == {10: 1, 11: 1, 12: 1, 90: None, 91: None, 50: 2, 51: 3, 92: None, 89: 4, 93: 8, 94: None}
+    teams = [club(10, 1), club(11, None), club(12, 9), club(90, 1), club(91, 1, 0), club(50, 2), club(51, 3), club(92, 2), club(89, 4), club(93, 8), club(94, 1, 1, "reserve"), club(95, 1, 1, "other")]
+    assert leagues_now(teams, seasons, {1: 1, 2: 1, 3: 2, 4: 1}) == 7
+    assert {r["team_id"]: r["league_id"] for r in teams} == {10: 1, 11: 1, 12: 1, 90: None, 91: None, 50: 2, 51: 3, 92: None, 89: 4, 93: 8, 94: None, 95: None}
 
 
 def test_seasons_of_a_clubs_second_team():
