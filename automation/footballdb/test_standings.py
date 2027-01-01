@@ -1,7 +1,7 @@
 from collections import Counter, defaultdict
 from types import SimpleNamespace
 
-from standings import read_standings
+from standings import final_places, read_standings, read_table_page
 from test_leagues import Titles
 
 
@@ -124,7 +124,7 @@ def builder(pages):
     b.division_words, b.system_words, b.home_names = {("first division", 21): {1: {1950: 5}}, ("second division", 21): {5: {1950: 5}}}, {}, None
     b.league_titles, b.league_names, b.league_index, b.league_others = {}, {}, defaultdict(list), defaultdict(list)
     b.in_league = defaultdict(set)
-    b.league_tables, b.league_grounds, b.club_leagues, b.out = defaultdict(dict), defaultdict(dict), defaultdict(Counter), defaultdict(list)
+    b.league_tables, b.league_grounds, b.club_leagues, b.same_year, b.out = defaultdict(dict), defaultdict(dict), defaultdict(Counter), defaultdict(list), defaultdict(list)
     return b
 
 
@@ -212,3 +212,76 @@ def test_another_club_of_that_name():
     assert b.homonym(8, "Leeds", "Football League First Division", "First Division", 1950) == 1
     assert b.homonym(1, "Leeds", "Football League First Division", "First Division", 1950) is None        # it is there itself
     assert b.homonym(8, "Leeds", "Lancashire League", "", 1950) is None and b.homonym(8, "Bradford", "Football League First Division", "", 1950) is None
+
+
+def standing(*clubs, at="League table", **more):
+    return {"at": [at], "clubs": [[c, i] for i, c in enumerate(clubs, 1)], **more}
+
+
+def test_final_places_come_from_the_whole_table():
+    six = standing(*"abcdef")
+    assert final_places([six], [six], set("abcdef")) == dict(zip("abcdef", range(1, 7)))
+    assert final_places([standing(*"fedcba", at="Attacking Play table"), six], [], set("abcdef"))["a"] == 1
+    assert final_places([standing(*"badcfe", at="Regular season"), standing(*"abcdef", at="Final table")], [], set("abcdef"))["a"] == 1
+    assert final_places([standing(*"abc", at="Eastern Conference"), standing(*"def", at="Western Conference")], [], set("abcdef")) == {}
+    assert final_places([standing(*"abc", at="Eastern Conference"), standing(*"def", at="Western Conference"), standing(*"adbecf", at="Overall table")], [], set("abcdef"))["d"] == 2
+
+
+def test_a_year_with_two_champions_has_no_final_places():
+    assert final_places([standing(*"abcdef", at="Apertura"), standing(*"badcfe", at="Clausura"), standing(*"abdcfe", at="Aggregate table")], [], set("abcdef")) == {}
+    assert final_places([standing(*"abcdef", at="First stage"), standing(*"badcfe", at="Second stage")], [], set("abcdef")) == {}
+
+
+def test_the_round_for_the_title_decides():
+    """Belgium 2022–23: Genk won the regular season and Antwerp the play-off of the first four."""
+    main, top, rest = standing("genk", "union", "antwerp", "brugge", "gent", "standard", "westerlo", "cercle", at="Regular season"), standing("antwerp", "genk", "union", "brugge", at="Play-off I"), standing("gent", "cercle", "standard", "westerlo", at="Play-off II")
+    got = final_places([main], [main, top, rest], {c for c, _ in main["clubs"]})
+    assert got == {"antwerp": 1, "genk": 2, "union": 3, "brugge": 4, "gent": 5, "cercle": 6, "standard": 7, "westerlo": 8}
+    europe = {"at": ["Teams in Europe"], "clubs": [["brugge", None], ["genk", None], ["union", None], ["antwerp", None]]}         # by the alphabet, without places
+    assert final_places([main], [europe], {c for c, _ in main["clubs"]})["genk"] == 1
+    group = standing("brugge", "genk", "cercle", at="Group A")                                        # no block of the table: a group of its own
+    assert final_places([main], [group], {c for c, _ in main["clubs"]})["genk"] == 1
+
+
+def test_a_season_that_splits_after_the_first_stage():
+    """Ukraine 2016–17: two rounds of all twelve, then the first six and the last six among themselves."""
+    first, top, rest = standing(*"abcdefgh", at="First stage"), standing(*"badc", at="Championship round"), standing(*"hefg", at="Relegation round")
+    everyone = set("abcdefgh")
+    assert final_places([first, top, rest], [first, top, rest], everyone) == {"b": 1, "a": 2, "d": 3, "c": 4, "h": 5, "e": 6, "f": 7, "g": 8}
+    assert final_places([first], [first], everyone) == {} == final_places([first, standing(*"badcfehg", at="Second stage")], [], everyone)       # how it ended isn't known; two champions
+    assert final_places([first, standing(*"badcfehg", at="Overall table")], [], everyone)["b"] == 1
+
+
+def test_a_season_that_is_not_over():
+    now = standing(*"abcdef", complete=False)
+    assert final_places([now], [], set("abcdef"), running=True) == {} == final_places([standing(*"abcdef")], [], set("abcdef"), running=True)
+    assert final_places([now], [], set("abcdef"))["f"] == 6                                           # "update=8 May 2011" on a season of years ago
+    assert final_places([standing(*"abcdef", complete=True)], [], set("abcdef"), running=True)["f"] == 6
+
+
+def test_a_table_in_a_template_of_its_own():
+    page = read_standings("{{Infobox football league season | competition = [[Serie A]] }}\n==League table==\n{{2024–25 Serie A table}}\n==Results==\nsee {{Cite web|title=2024 table}}")
+    assert [(t["at"], t["kind"], t["template"], t["clubs"]) for t in page] == [(["League table"], "table", "2024–25 Serie A table", [])]
+    text = "{{#invoke:Sports table|main|style=WDL|update=complete\n|team1=NAP|team2=INT|team3=ATA\n|name_NAP=[[SSC Napoli|Napoli]]|name_INT=[[Inter Milan]]|name_ATA=[[Atalanta BC|Atalanta]]}}"
+    (t,) = read_table_page({"t": "Template:2024–25 Serie A table", "x": text})
+    assert t["complete"] is True and [c[:3] for c in t["clubs"]] == [["SSC Napoli", "Napoli", 1], ["Inter Milan", "Inter Milan", 2], ["Atalanta BC", "Atalanta", 3]]
+    assert read_table_page({"t": "Template:2024–25 Serie A table/doc", "x": text}) is None and read_table_page({"t": "Template:Serie A", "x": "{{Navbox}}"}) is None
+
+
+def test_two_seasons_that_began_in_one_year():
+    """Spain's league had a season in the first half of 1929 and another from that autumn on. The players' tables and the league's own pages may write the year differently."""
+    from build import Places
+    b = builder([page("1950 Football League First Division", table(None, "Everton F.C.", "Leeds United F.C.", "Burnley F.C.", "Derby County F.C.")),
+                 page("1950–51 Football League First Division", table(None, "Burnley F.C.", "Everton F.C.", "Fulham F.C.", "Derby County F.C."))])
+    b.read_tables()
+    b.tm_comp, b.tm, b.ctx.team_seasons, b.ctx.line = {}, SimpleNamespace(execute=lambda q: []), {}, {}
+    b.out["player_seasons"], b.out["team_seasons"] = [], []
+    places = Places(b)
+    places.season_ground = {}
+    for t in b.ctx.teams.values():
+        t["page"] = None
+    places.team_seasons()
+    places.both_seasons()
+    got = {(b.ctx.name_of(r[0]).split()[0], r[1]): r[4] for r in b.out["team_seasons"]}
+    assert got == {("Everton", "1950"): 1, ("Leeds", "1950"): 2, ("Burnley", "1950"): 3, ("Derby", "1950"): 4, ("Burnley", "1950–51"): 1, ("Everton", "1950–51"): 2, ("Fulham", "1950–51"): 3, ("Derby", "1950–51"): 4}
+    assert {r[2] for r in b.out["team_seasons"]} == {1950}

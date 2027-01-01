@@ -283,7 +283,7 @@ def _added_up(r, i, groups, total, spans, vals):
             continue
         cells = [r[g[k]] for g in groups.values() if g is not total and k in g]
         figures = [v if (v := integer(c)) is not None else 0 if _NIL.fullmatch(plain(c)) else None for c in cells]
-        fair = None not in figures and not any(_APART.search(t) or _TOTAL.match(t) and g is not total for t, g in groups.items())
+        fair = len(cells) > 1 and None not in figures and not any(_APART.search(t) or _TOTAL.match(t) and g is not total for t, g in groups.items())
         if vals[k] is not None or _NIL.fullmatch(plain(r[total[k]])):
             out[k] = vals[k], sum(figures) if fair else None, any(not plain(c).strip() for c in cells)
     return out
@@ -302,7 +302,7 @@ def _mend_totals(out, subs, checks):
             least, s = r["league_" + k] or 0, None if blank or not trust[k] else s
             if t is None or t < least:
                 r[k] = s
-            elif s is not None and s < t:
+            elif s and s < t:                         # all noughts beside a total of 9: nobody filled them in
                 r[k] = s
             elif s is not None and s > t:
                 sub = next((q for q in subs if q["at"] > n), None)                # the total line below this club's rows

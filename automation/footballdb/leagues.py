@@ -92,7 +92,7 @@ _SPLIT = re.compile(r"(?i)until (\d{4}):? level (\d+)\W+(?:since|from) (\d{4}):?
 _PLACE = re.compile(r"(?i)\b(?:football|soccer|futsal|sports?|leagues?|cup|competitions?|tournaments?)\b.*\bin (?:the )?(.+)$")
 
 # (kind, what its categories say, what its title says)
-_KINDS = [("other sport", r"rugby|handball|bandy|basketball|hockey|volleyball|cricket|baseball|gaelic|hurling|netball|water polo|gridiron|american football|australian rules", r"handball|bandy|basketball|rugby|hockey|volleyball|cricket|cycling"),
+_KINDS = [("other sport", r"rugby|handball|bandy|basketball|hockey|volleyball|cricket|baseball|gaelic|hurling|netball|korfball|floorball|water polo|gridiron|(?<!south )(?<!central )(?<!north )american football|australian rules|seven-a-side|\b7-a-side|minifootball", r"handball|bandy|basketball|rugby|hockey|volleyball|cricket|cycling|korfball|floorball"),
           ("women", r"women|girls|female", r"women|femen|fémin|feminin|frauen|damall"),
           ("futsal", r"futsal|five-a-side", r"futsal"),
           ("beach", r"beach (?:soccer|football)", r"de praia|beach"),
@@ -126,6 +126,12 @@ def kind_of(title, cats, level=None):
             continue                                   # MLS Next Pro: second teams in the third level
         return kind
     return "cup" if _CUP.search(title) and not re.search(r"(?i)league(?! cup)", re.sub(r"(?i)^uefa .*", "", title)) else "league"
+
+
+def another_sport(title, cats):
+    """Is the page of one season about handball, hockey or an indoor league? "2017–18 Eliteserien (women's handball)" has the box of a football league and its name too."""
+    _, said, named = _KINDS[0]
+    return bool(re.search(named + r"|\(women|\bindoor\b|futsal", title, re.I) or any(re.search(said + r"|futsal|beach soccer|\bindoor\b", c, re.I) for c in cats))
 
 
 def season_name(title):

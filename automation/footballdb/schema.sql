@@ -142,7 +142,7 @@ CREATE TABLE team_seasons (
   season           TEXT NOT NULL,                       -- '2005–06', or '2005' where the league follows the calendar year
   start_year       SMALLINT NOT NULL,
   league_id        INTEGER REFERENCES competitions(competition_id),
-  league_position  SMALLINT,                            -- final place, when the league's table or the club's season page gives it
+  league_position  SMALLINT,                            -- place in the final table; empty for half-year championships and the season going on now
   stadium_id       INTEGER REFERENCES stadiums(stadium_id),      -- where it played its home games that season, when a source says so
   sources          TEXT NOT NULL,
   PRIMARY KEY (team_id, season)

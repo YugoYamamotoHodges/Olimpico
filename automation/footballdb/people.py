@@ -516,6 +516,23 @@ def table_covers(e, first, last):
     return years[0] <= first and years[-1] >= end - 1 and all(b - a <= 2 for a, b in zip(years, years[1:]))
 
 
+def all_matches(e, w_apps, whole, tm_apps=None, tm_full=False):
+    """(appearances, goals, how much of his time there they cover) in all competitions. w_apps: the league matches of his career box. Season rows with as many league matches as the box miss nothing,
+    also when he was there twice (Montella at Sampdoria); without that figure they have to follow each other (whole)."""
+    rows, goals = add_up(r["apps"] for r in e.seasons), add_up(r["goals"] for r in e.seasons)
+    league = add_up(r["league_apps"] for r in e.seasons)
+    if league is not None and all(r["apps"] is not None for r in e.seasons) and (whole if w_apps is None else abs(league - w_apps) <= max(3, 0.03 * w_apps)):
+        return rows, goals, "whole spell"
+    sub = [r for r in e.totals if r["apps"] is not None]
+    if sub and w_apps is not None and abs(sum(r["league_apps"] or 0 for r in sub) - w_apps) <= 3:
+        return add_up(r["apps"] for r in sub), add_up(r["goals"] for r in sub), "whole spell"
+    tm_goals = add_up(r["goals"] for r in e.tm)
+    if tm_full and tm_apps is not None and (w_apps is None or tm_apps >= w_apps - 2):
+        return tm_apps, tm_goals, "whole spell"
+    best = max([(rows or 0, goals), (tm_apps or 0, tm_goals)], key=lambda x: x[0])
+    return (*best, "part of it") if best[0] else (None, None, None)
+
+
 def in_his_years(lists, ev, t, born):
     """May the man in a club's list of players be this one? Lists often link to somebody else of that name: George Tulloch (born 1938) didn't play for St Johnstone in 1979–1983."""
     spells = [s for x, e in ev.items() if x != t for s in e.spells if s["start"]]
@@ -633,22 +650,8 @@ def judge(pid, p, ev, ctx, issues, tm=None, born=None, footballer=True):
             all_apps, all_goals = apps, goals
             cover = "whole spell" if apps is not None else None
         else:
-            sub = [r for r in e.totals if r["apps"] is not None]
-            sum_apps, sum_goals = add_up(r["apps"] for r in e.seasons), add_up(r["goals"] for r in e.seasons)
-            full_rows = all(r["apps"] is not None for r in e.seasons) if e.seasons else False
-            agree = whole and full_rows and s_apps is not None and (w_apps is None or abs(s_apps - w_apps) <= max(3, 0.03 * w_apps))
-            tm_full = tm_whole_spell(e, first, last, ctx)
-            tm_goals, tm_ast = add_up(r["goals"] for r in e.tm), add_up(r["assists"] for r in e.tm)
-            if agree:
-                all_apps, all_goals, cover = sum_apps, sum_goals, "whole spell"
-            elif sub and w_apps is not None and abs(sum(r["league_apps"] or 0 for r in sub) - w_apps) <= 3:
-                all_apps, all_goals, cover = add_up(r["apps"] for r in sub), add_up(r["goals"] for r in sub), "whole spell"
-            elif tm_full and tm_apps is not None and (w_apps is None or tm_apps >= w_apps - 2):
-                all_apps, all_goals, cover = tm_apps, tm_goals, "whole spell"
-            else:
-                best = max([(sum_apps or 0, sum_goals), (tm_apps or 0, tm_goals)], key=lambda x: x[0])
-                if best[0]:
-                    all_apps, all_goals, cover = best[0], best[1], "part of it"
+            tm_ast = add_up(r["assists"] for r in e.tm)
+            all_apps, all_goals, cover = all_matches(e, w_apps, whole, tm_apps, tm_whole_spell(e, first, last, ctx))
             if all_apps is not None and apps is not None and all_apps < apps:
                 all_apps, all_goals = (None, None) if cover == "part of it" else (all_apps, all_goals)
                 cover = None if all_apps is None else "part of it"

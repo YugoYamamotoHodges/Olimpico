@@ -3,7 +3,7 @@ import types
 from collections import defaultdict
 
 from context import Context
-from people import colleges, Evidence, Issues, by_category, by_league, covers, in_his_years, namesake_abroad, one_club, second_team, split_states, two_to_one
+from people import all_matches, colleges, Evidence, Issues, by_category, by_league, covers, in_his_years, namesake_abroad, one_club, second_team, split_states, two_to_one
 
 CHARLTON, PLYMOUTH, OLD, NEW, U21, UVA, SC, BELENENSES, BSAD = 1, 2, 3, 4, 5, 6, 7, 8, 9
 
@@ -273,3 +273,19 @@ def test_a_man_in_the_list_of_a_club():
     assert not in_his_years(stay(2002, 2006), box, 8, 1980) and in_his_years(stay(2002, 2002), box, 8, 1980)                    # he was elsewhere all that time; a loan his page forgot
     box[7].spells = [spell("A", "Oxford", 1988, 1994), spell("B", "B", 1995, 2001)]
     assert not in_his_years(stay(1988, 1996), box, 8, 1964)     # Gary Smart of Bath City is not the one of Oxford United
+
+
+def test_all_matches_of_a_man_who_came_back():
+    """Montella at Sampdoria, 1996–1999 and 2007–08: his rows have the 96 league matches of the career box, so nothing is missing though the years between are."""
+    e = Evidence(1)
+    row = lambda year, league, apps, goals: {"start": year, "league_apps": league, "league_goals": None, "apps": apps, "goals": goals, "assists": None}
+    e.seasons = [row(1996, 28, 30, 24), row(1997, 33, 39, 21), row(1998, 22, 29, 16), row(2007, 13, 18, 5)]
+    assert all_matches(e, 96, False) == (116, 66, "whole spell")
+    assert all_matches(e, None, False) == (116, 66, "part of it")
+    assert all_matches(e, None, True) == (116, 66, "whole spell")
+    assert all_matches(e, 180, True) == (116, 66, "part of it")                                       # the box knows of more
+    e.totals = [{"league_apps": 180, "apps": 211, "goals": 80}]
+    assert all_matches(e, 180, False) == (211, 80, "whole spell")
+    e.seasons[0]["apps"], e.totals = None, []
+    assert all_matches(e, 96, True, 90, False) == (90, None, "part of it")
+    assert all_matches(Evidence(1), 10, False) == (None, None, None)

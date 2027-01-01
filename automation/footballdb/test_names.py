@@ -5,6 +5,7 @@ from collections import Counter
 import pytest
 
 from build import Towns, display_name
+from names import spelt_alike
 
 
 class Shown:
@@ -182,3 +183,10 @@ def test_the_big_city_around_a_ground():
     assert CLUBS.around(["Football venues in Bolton", "Sports venues in Greater Manchester"], "Bolton") is None
     assert CLUBS.around(["Rugby union stadiums in London", "Football venues in England"], "Watford") is None
     assert CLUBS.whole("Victoria", "Melbourne", {"australia"}) == ("Melbourne", None) and CLUBS.whole("Victoria", None, {"canada"}) == ("Victoria", None)
+
+
+def test_one_name_in_two_spellings():
+    for a, b in ("yuriy krasnozhan", "yuri krasnozhan"), ("sergiy rebrov", "serhiy rebrov"), ("pepe bordalas", "jose bordalas"), ("cuco ziganda", "jose angel ziganda"), ("yuriy semin", "yury syomin"), ("johnny heitinga", "john heitinga"):
+        assert spelt_alike(a, b), (a, b)
+    for a, b in ("sergio rodriguez", "sergio fernandez"), ("eric bedouet", "paulo sousa"), ("marco silva", "marco rose"), ("", "x y"):
+        assert not spelt_alike(a, b), (a, b)

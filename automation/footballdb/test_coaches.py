@@ -118,3 +118,36 @@ def test_a_club_of_the_same_name_abroad():
     assert who(cats=(), more=there) == {5, 7}
     assert who(cats=("Alianza (El Salvador) managers", "Alianza (Colombia) managers"), more=there) == {5, 7} == who(players=["Alianza (Colombia) players"], more=there)
     assert who([(6, listed(2022, 2023))], cats=()) == {6}   # the club's own list names him
+
+
+def test_a_match_record_overrules_the_clubs_list():
+    """Marco Donadel isn't on CF Montréal's list of managers, but sat on the bench as the man in charge for 29 games."""
+    c = ctx()
+    c.not_on_list = lambda *a: True
+    heads = lambda games, known=True: [(s["team"], s["role"], "".join(sorted(s["src"]))) for s in _with_reports(c, [box(OTHER, 2025, 2026)], [(OTHER, games, "2025-03-30", "2025-10-18", known)])[0]]
+    assert heads(29) == [(OTHER, "manager", "TW")]
+    assert heads(2) == []
+
+
+def test_an_assistant_in_charge_for_months():
+    """Rob Maas, assistant at Vitesse, took over for the rest of the season. Markus Krösche only stood in while Leverkusen's manager was suspended."""
+    c = ctx()
+    job = {**box(OTHER, 2014, 2016, "assistant")}
+    heads, staff = _with_reports(c, [job], [(OTHER, 17, "2016-01-16", "2016-05-08", True)])
+    assert [(s["from"], s["to"], s["role"]) for s in heads] == [("2016-01-16", "2016-05-08", "caretaker")] and len(staff) == 1
+    assert _with_reports(c, [job], [(OTHER, 5, "2016-02-28", "2016-10-29", True)])[0] == []
+
+
+def test_another_spelling_only_confirms():
+    c = ctx()
+    assert [sorted(s["src"]) for s in _with_reports(c, [box(OTHER, 2016, 2020)], [(OTHER, 147, "2016-08-28", "2020-03-15", False)])[0]] == [["T", "W"]]
+    assert _with_reports(c, [box(NEW, 2016, 2020)], [(OTHER, 147, "2016-08-28", "2020-03-15", False)])[0][0]["team"] == NEW
+    assert len(_with_reports(c, [box(NEW, 2016, 2020)], [(OTHER, 147, "2016-08-28", "2020-03-15", False)])[0]) == 1
+
+
+def _with_reports(c, managed, reports):
+    c.tm_managers = {1: [(t, {"games": n, "won": n, "drawn": 0, "lost": 0, "first": a, "last": b, "known": known}) for t, n, a, b, known in reports]}
+    try:
+        return managing({"managed": managed, "manager_record": [], "known_as": "Man"}, 1, "Man", None, c, Issues(), {})
+    finally:
+        c.tm_managers = {}

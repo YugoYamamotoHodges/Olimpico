@@ -93,6 +93,7 @@ ASSOC = re.compile(rb"(?i)association football|soccer|FIFA|UEFA|footballer|footb
 RX_FB = re.compile(rb"(?i)football|soccer|FIFA|UEFA|CONMEBOL|CONCACAF|premier league|la liga|bundesliga|serie a\b|ligue 1|copa (?:am|lib|sud)|world cup|champions league|euro(?:pa league|pean cup)| F\.C\.| A\.F\.C\.| FC\b|\bFC ")
 RX_BOX2 = re.compile(rb"(?i)infobox[ _]+(?:[a-z ]*?)(?:football|soccer|stadium|venue|club season)")
 RX_CAT = re.compile(rb"(?i)\[\[ *category *:[^\]\n]*?(?:football|soccer|FIFA|UEFA|premier league|la liga|bundesliga|serie a\b|ligue 1|world cup)")
+RX_TABLE = re.compile(rb"(?i)#invoke: *sports[ _]table")               # the league tables that stand in a template of their own
 RX_KIND = re.compile(templates.KIND.pattern.encode("utf8"), re.I)     # the same boxes by their older names
 
 
@@ -103,7 +104,7 @@ def u(b):
 def wanted(ns, title, raw_title, page):
     """Players, managers, clubs, stadiums, seasons, squads, categories and the templates that go with them."""
     if ns == 10:
-        return any(k in page for k in KEYS) or title.startswith("Template:Country data") or "squad" in title.lower() or bool(templates.LEAGUE_CODES.match(title))
+        return any(k in page for k in KEYS) or title.startswith("Template:Country data") or "squad" in title.lower() or bool(templates.LEAGUE_CODES.match(title)) or bool(RX_TABLE.search(page))
     if ns == 14:
         return bool(RX_FB.search(page))
     return bool(RX_BOX2.search(page) or RX_KIND.search(page) or RX_CAT.search(page) or RX_FB.search(raw_title))

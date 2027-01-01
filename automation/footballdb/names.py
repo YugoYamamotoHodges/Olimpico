@@ -1,4 +1,5 @@
 """Comparing names. fold() removes case, accents and punctuation; norm() is exactly the rule the game uses on answers."""
+import difflib
 import re
 import unicodedata
 
@@ -16,3 +17,13 @@ def fold(s):
 def norm(s):
     parts = fold(s).split()
     return " ".join([w for w in parts if w not in STRIP] or parts)
+
+
+def spelt_alike(a, b):
+    """Two folded names that may be one person's: "yuriy krasnozhan" and "yuri krasnozhan", "pepe bordalas" and "jose bordalas"."""
+    a, b = a.split(), b.split()
+    if not a or not b:
+        return False
+    like = lambda x, y: difflib.SequenceMatcher(None, x, y).ratio()
+    first, last = like(a[0], b[0]), like(a[-1], b[-1])
+    return last >= 0.9 or last >= 0.75 and (a[0][0] == b[0][0] or first >= 0.5) or last >= 0.7 and first >= 0.6

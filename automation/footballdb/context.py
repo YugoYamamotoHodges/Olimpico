@@ -171,14 +171,31 @@ class Context:
             want.add(season_name(r["title"]))
             for t in r.get("standings") or ():
                 want.update([t["box"][0]] if t["box"] else ())
+                want.update(["Template:" + t["template"]] if "template" in t else ())
                 want.update(title for c in t["clubs"] for title in (c[0], c[3]))
+        for r in f["league table"]:
+            want.update(c[0] for t in r["tables"] for c in t["clubs"])
         want.update(page for page, *_ in self.divisions if page)
         want.update([season_name(t) for t in (*{page for page, *_ in self.divisions if page}, *extra_wanted, *(r["league"][0] for r in f["season"]), *((r.get("league") or [None])[0] for r in f["club"]))])
         want.discard(None)
         want.update({re.sub(r" (?:players|footballers)$", "", c) for _, _, cats, _, _ in self.people for c in cats if c.endswith((" players", " footballers"))})
         self.titles.load_redirects(pages_dir, want, self.titles.page)
         self.titles.load_qids(pages_dir)
+        self.put_tables_in()
         self.log(f"redirects kept: {len(self.titles.redirect):,}; pages with a Wikidata number: {sum(1 for p in self.titles.page.values() if p in self.titles.qid):,} of {len(self.titles.page):,}")
+
+    def put_tables_in(self):
+        """"2024–25 Serie A" shows {{2024–25 Serie A table}}: the league tables that stand in templates go where the page shows them."""
+        tables, n = {r["title"]: r["tables"] for r in self.facts["league table"]}, 0
+        for r in self.facts["competition"]:
+            if any("template" in t for t in r.get("standings") or ()):
+                out = []
+                for t in r["standings"]:
+                    here = [t] if "template" not in t else [{**x, "at": t["at"] + x["at"], "box": t["box"], "doubt": max(t["doubt"], x["doubt"]), "pos": t["pos"]} for x in tables.get((self.titles.final("Template:" + t["template"]) or "")[9:], ())]
+                    n += len(here) if "template" in t else 0
+                    out += here
+                r["standings"] = out
+        self.log(f"league tables that stand in templates: {len(tables):,}, shown on pages {n:,} times")
 
     # ---------------------------------------------------------------- teams
     @staticmethod
@@ -964,6 +981,7 @@ class Context:
                 continue
             y = int(m.group(1))
             season = f"{y}–{m.group(2)[-2:]}" if m.group(2) and m.group(2)[-2:] != "00" else f"{y}–{y + 1}" if m.group(2) else str(y)
+            tid = self.in_time(tid, y)                 # "1987–88 Clydebank F.C. season" is about the club that folded in 2002
             self.team_seasons[(tid, y)] = (season, r)
             for s in r["squads"]:
                 if any(_SQUAD_SKIP.search(h) for h in s["headings"]):
@@ -1140,7 +1158,6 @@ class Context:
             n = number_of.get(self.titles.id_of(title))
             if n and when:
                 careers[n] = [(t, y // 10000, y % 10000) for (page, nm), y in zip(sen, when) if y >= 10000 and (t := self.link_id(page, nm)) and self.teams[t]["kind"] == "club"]
-        self.spans = None
         votes, men = defaultdict(Counter), Counter()
         def vote(player, club, year, fits):
             c = int(club) if str(club).isdigit() else None

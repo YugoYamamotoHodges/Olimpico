@@ -399,3 +399,10 @@ def test_a_lost_cell_moves_the_total():
     fine = [("Foo FC", str(y), "L1", "10", "1", "2", "0", "12", "1") for y in range(2000, 2004)]
     assert totals_of(*fine, ("Foo FC", "2004", "L1", "32", "5", "4", "43", "10"))[-1] == (43, 10)
     assert totals_of(*fine, ("Foo FC", "2004", "L1", "32", "5", "4", "10"))[-1] == (None, None)
+    assert totals_of(*fine, ("Foo FC", "2004", "L1", "0", "0", "0", "0", "9", "0"))[-1] == (9, 0)               # noughts that nobody filled in
+
+
+def test_a_table_with_nothing_but_totals():
+    """István Csopaki's years with Hungary's youth teams: there is nothing to add up."""
+    t = '{| class="wikitable"\n!rowspan=2|Team\n!rowspan=2|Year\n!colspan=2|Total\n|-\n!Apps!!Goals\n' + "".join(f"|-\n|[[Hungary U{n}]]\n|20{n}\n|{a}\n|{g}\n" for n, a, g in ((16, 3, 0), (17, 5, 0), (19, 5, 1), (20, 2, 0))) + "|}"
+    assert [(r["apps"], r["goals"]) for r in tables.career_table(t)[0]] == [(3, 0), (5, 0), (5, 1), (2, 0)]

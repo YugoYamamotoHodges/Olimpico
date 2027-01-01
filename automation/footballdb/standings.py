@@ -16,6 +16,11 @@ _OTHER_CLUBS = re.compile(r"(?i)play[ -]?-?offs?|play[ -]?outs?|promotion|relega
 _ASIDE = re.compile(r"(?i)aggregate|combined|overall|disciplin|\bhome\b|\baway\b|half|results|changes|personnel|kits?\b|sponsor|statistics|attendances?|awards?|see also")
 _LISTS = re.compile(r"(?i)^(?:the |list of |(?:participating|competing|member|league|qualified|19\d\d|20\d\d|[\d–/-]+) )*(?:teams?|clubs?|participants?|members?|entrants|competitors|stadi(?:a|ums?)(?: and locations?)?|locations?|venues?|grounds?|team (?:locations?|overview|information|summar(?:y|ies))|overview|club (?:locations?|information))\b")
 _MARKS = re.compile(r"(?i)\s*(?:\((?:c|p|r|o|q|x|y|a|e|t|w|d|champions?|promoted|relegated|team|new|title holders?|defending champions?|reserves? team|withdrew|withdrawn|expelled|disqualified|excluded|folded|[–—-]?\d+(?: ?p(?:oin)?ts?)?)\)|[*†‡§#^+]+|\[[^\[\]]*\])\s*$")
+_TABLE_TEMPLATE = re.compile(r"(?i)\b(?:tables?|standings?|classification|ranking|seasons?|league|liga|group|conference|division|round|stage|phase)\b")       # {{2024–25 Serie A table}}
+_HALF = re.compile(r"(?i)\b(?:apertura|clausura|opening|closing|inicial|torneo final|metropolitano|(?:torneo|campeonato) nacional(?= \d)|(?:first|second|third|1st|2nd|3rd|i+|fall|autumn|spring|summer|winter)[ -](?:half|stage|phase|round|season|part|tournament)|half[ -]?(?:season|time)|(?:stage|round|phase) (?:one|two|[12]|i+))\b")
+_FIRST = re.compile(r"(?i)\b(?:first|1st|i)[ -](?:stage|phase|round|part)\b|\b(?:stage|round|phase) (?:one|[1i])\b")
+_NO_FINAL = re.compile(r"(?i)\battack|fair ?play|\bhome\b|\baway\b|by (?:round|week|matchday)|progress|projected|provisional|\baverages?\b|all-time|coefficient|promedio|descenso|\bform\b|head[- ]to[- ]head|youth|reserve|under-?\d|women|\bxg\b|calendar year|third[- ]placed|runners?[- ]up|europe|\bcups?\b|attendance|stadium")
+_LAST_WORD = (re.compile(r"(?i)\b(?:final|full|overall|combined|season|whole)\b.*\b(?:table|standings?|classification|ranking)|^overall$"), re.compile(r"(?i)^(?:league |the )*(?:tables?|standings?|classification|ranking)$"))
 _NO_CLUB = re.compile(r"(?i)^(?:|-+|–|—|tbd|tba|tbc|bye|vacant|team|club|total|source|notes?|none|n/a|\d+\.?)$|^(?:source|rules|updated|note)\b")
 
 
@@ -71,7 +76,7 @@ def read_standings(text):
     boxes = [(start, (links(d.get("competition") or "") or [[None, plain(d.get("competition") or "")[:80] or None]])[0]) for _, d, start, _ in find_templates(x, SEASON_BOX)]
     out = []
 
-    def add(pos, kind, clubs):
+    def add(pos, kind, clubs, **more):
         at = list(_at(heads, pos))
         seen, rows = set(), []
         for c in clubs:
@@ -79,17 +84,22 @@ def read_standings(text):
             if k not in seen and len(c[1]) <= 60:
                 seen.add(k)
                 rows.append(c + [None] * (4 - len(c)))
-        if 3 <= len(rows) <= 200:
+        if 3 <= len(rows) <= 200 or more.get("template"):
             named = {fold(h): i for i, h in enumerate(at)}        # two boxes at the top of the page: the one that bears the name of this section
             own = max((b for _, b in boxes), key=lambda b: max((named.get(fold(x or ""), -1) for x in b), default=-1), default=None)
             if not own or not any(fold(x or "") in named for x in own):
                 own = next((b for p, b in reversed(boxes) if p < pos), boxes[0][1] if boxes else None)
             box, said = own, " / ".join(at)
-            out.append({"at": at, "box": list(box) if box else None, "kind": kind, "doubt": 2 if _OTHER_CLUBS.search(at[-1] if at and kind == "list" else said) else 1 if _ASIDE.search(said) else 0, "clubs": rows})
+            out.append({"at": at, "box": list(box) if box else None, "kind": kind, "doubt": 2 if _OTHER_CLUBS.search(at[-1] if at and kind == "list" else said) else 1 if _ASIDE.search(said) else 0, "clubs": rows, "pos": pos, **more})
 
     for rx, kind in ((r"#invoke:\s*sports[ _]table", "table"), (r"#invoke:\s*sports[ _]results", "grid")):
         for _, d, start, _ in find_templates(x, rx):
-            add(start, kind, _module(d))
+            now = (d.get("update") or "").strip().lower()
+            add(start, kind, _module(d), **({"complete": now.startswith("complete")} if now and kind == "table" else {}))
+    for m in re.finditer(r"\{\{\s*([^{}|\n#:<>]{4,90}?)\s*(?=\||\}\})", x):
+        name = re.sub(r"[\s_]+", " ", m.group(1))
+        if re.search(r"\d{4}", name) and _TABLE_TEMPLATE.search(name):
+            add(m.start(), "table", [], template=name[:1].upper() + name[1:])        # a table with a page of its own: build.py puts it in
     for start, _, source in find_tables(x):
         rows = grid(source)
         for n, head in enumerate(rows[:3]):
@@ -106,7 +116,7 @@ def read_standings(text):
                         clubs.append([title, name, place, g[0][0] if g else None])
                 add(start, kind, clubs)
                 break
-    if not any(r["kind"] in ("table", "list") and not r["doubt"] for r in out):
+    if not any(r["kind"] in ("table", "list") and not r["doubt"] and r["clubs"] for r in out):
         out += _bullets(x, heads, add) or []
     return out
 
@@ -127,3 +137,33 @@ def _bullets(x, heads, add):
                     clubs.append([title, name, None])
         add(pos + 1, "list", clubs)
 
+
+def read_table_page(p):
+    """The league table that stands in a template of its own ("Template:2024–25 Serie A table"), or None."""
+    if re.search(r"/(?:doc|sandbox|testcases)$", p["t"]) or not re.search(r"(?i)#invoke:\s*sports[ _]table", p["x"]) and not ("{|" in p["x"] and _TABLE_TEMPLATE.search(p["t"])):
+        return None
+    return [t for t in read_standings(p["x"]) if t["kind"] == "table" and t["clubs"]] or None
+
+
+def final_places(tables, groups, everyone, running=False):
+    """{club: place} at the end of the season. tables: those of this league, in the order of the page; groups: others on the page that hold some of the clubs, such as "Championship round"; their clubs are [key, place].
+    everyone: all clubs of the league. Nothing when no table holds nearly all of them (two conferences) or when a year has two champions (Apertura and Clausura). A season that splits after a "First stage"
+    ends with the groups. running: the season may not be over, so the table has to say that it is complete."""
+    heading = lambda t: (t["at"] or [""])[-1]
+    full = [t for t in tables if len(t["clubs"]) > 3 and len({k for k, _ in t["clubs"]} & everyone) * 5 >= len(everyone) * 4 and not _NO_FINAL.search(heading(t))]
+    main = min(full, key=lambda t: next((i for i, rx in enumerate(_LAST_WORD) if rx.search(heading(t))), 2), default=None)
+    halves, split = [" / ".join(t["at"]) for t in full if _HALF.search(" / ".join(t["at"]))], False
+    if halves:
+        if len(halves) > 1 or not _FIRST.search(halves[0]) or len(full) > 1 and not _LAST_WORD[0].search(heading(main)):
+            return {}
+        split = len(full) == 1
+    if not main or running and not main.get("complete"):
+        return {}
+    place, moved = {k: n for k, n in main["clubs"] if k and n}, set()
+    for t in groups:                                  # the six best play on for the title: whatever they were before, they end as first to sixth
+        mine = [k for k, _ in t["clubs"]]
+        before = sorted(place.get(k, 0) for k in mine)
+        if 2 < len(mine) < len(place) and all(n for _, n in t["clubs"]) and before == list(range(before[0], before[0] + len(mine))) and before[0] and (t.get("complete") or not running) and not _NO_FINAL.search(heading(t)):
+            place.update({k: before[0] + i for i, k in enumerate(mine)})
+            moved |= set(mine)
+    return place if not split or len(moved) * 5 >= len(place) * 4 else {}

@@ -80,6 +80,8 @@ def facts(p):
             yield {"k": "navbox", "page_id": p["id"], "title": t, "ts": p["ts"], **r}
         elif "updater" in t.lower() or templates.LEAGUE_CODES.match(t):
             yield {"k": "updater", "title": t, "text": p["x"][:400000]}
+        elif tables_ := standings.read_table_page(p):
+            yield {"k": "league table", "title": t[9:], "tables": tables_}
         elif t.startswith("Template:Country data "):
             m = re.search(r"\|\s*alias\s*=\s*([^\n|}]+)", p["x"])
             yield {"k": "country", "title": t, "name": t[22:], "alias": m.group(1).strip() if m else t[22:], "codes": re.findall(r"\|\s*redir\d+\s*=\s*([^\n|}]+)", p["x"])}

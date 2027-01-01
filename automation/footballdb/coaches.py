@@ -95,6 +95,7 @@ def managing(p, mid, title, wd, ctx, issues, around, nations=()):
         t = ctx.link_id(s["team"], s["name"])
         if t:
             local.setdefault(ctx.fold(s["name"]), t)
+    in_charge = lambda t, a, b: any(x == t and r["games"] >= 3 and a <= _year(r["last"]) and _year(r["first"]) <= b for x, r in ctx.tm_managers.get(mid, ()))
     for s in (p or {}).get("managed", []):
         note = s.get("note") or ""
         role = role_of(note) if note else s["role"]
@@ -104,7 +105,7 @@ def managing(p, mid, title, wd, ctx, issues, around, nations=()):
         if how == "link" and (b := namesake(s, t, p, title, ctx, nations)):
             issues.add("manager_spells", mid, b, "team_id", ctx.teams[b]["title"] or ctx.name_of(b), ctx.teams[t]["title"] or ctx.name_of(t), "L" if any(x[0] == b for x in ctx.managed_lists.get(title, ())) else "C", "W", 1)
             t = b
-        if role == "manager" and ctx.not_on_list(t, title, p.get("known_as"), s["start"], s["end"]):
+        if role == "manager" and ctx.not_on_list(t, title, p.get("known_as"), s["start"], s["end"]) and not in_charge(t, s["start"], NOW if s["open"] else s["end"] or s["start"]):
             role = "not on the club's list of managers"
             issues.add("manager_spells", mid, t, "managed", "left out", f"{s['start']} to {s['end'] or ''}", "L", "W", 2)
         if role in HEAD:
@@ -185,8 +186,8 @@ def managing(p, mid, title, wd, ctx, issues, around, nations=()):
             s["src"].add("T")
             if s["wdl"] is None and r["first"] > "2012-09-15" and s["start"] and s["start"] >= 2012 and ctx.tm_league.get(t):
                 s["wdl"] = (r["games"], r["won"], r["drawn"], r["lost"])
-        elif r["games"] >= 3 and not any(x["team"] == t for x in staff):
-            s = add(t, _year(r["first"]), _year(r["last"]), False, "manager" if r["games"] >= 10 else "caretaker", "T")
+        elif r["games"] >= (8 if any(x["team"] == t for x in staff) else 3) and r.get("known", True):          # an assistant who sat there for a game or two while the manager was suspended never had the job
+            s = add(t, _year(r["first"]), _year(r["last"]), False, "manager" if r["games"] >= 10 and not any(x["team"] == t for x in staff) else "caretaker", "T")
             s["from"], s["to"], s["from_p"], s["to_p"] = r["first"], r["last"], "month", "month"
     one_job(heads, ctx, mid, issues)
     for s in heads:
