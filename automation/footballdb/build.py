@@ -1504,7 +1504,7 @@ class Builder:
         """The league of one table. A heading that is the name of the page's league, of one on its boxes or of a part of these ("Nord" under
         "Regionalliga") goes first, then comes the box above the table, then the page. Returns it with what named it. called: what the page calls its leagues."""
         for h in reversed(t["at"]):
-            words = fold(_TABLE_WORDS.sub("", h or ""))
+            words = fold(_TABLE_WORDS.sub("", _COMPASS.sub("", h or "")))
             if called.get(words):
                 return called[words], "heading"
             for lg in {lg for lg in called.values() if lg} if words else ():
@@ -1602,21 +1602,21 @@ class Builder:
     def placed(self, team, page, words, year):
         """(team, league) of one season row. When the league isn't the one that his club was in, the row is about its second team ("Club Brugge" in
         the second division, where Club NXT played), or one of the two is a slip."""
-        lg, own = self.league_id(page, words, team, year), self.club_league(team, year)
-        if not own or lg == own or lg and self.league_kind[lg] != "league" or self.ctx.teams[team]["kind"] != "club":
-            return team, lg
+        lg, own, kind = self.league_id(page, words, team, year), self.club_league(team, year), self.ctx.teams[team]["kind"]
+        if not own or lg == own or lg and (self.league_kind[lg] != "league" or (self.title_of(lg) or "").startswith(f"{self.title_of(own)} ")) or kind not in ("club", "reserve"):
+            return team, lg                            # the Regionalliga Süd is a part of the Regionalliga
+        low, high, there = self.level_in(lg, year), self.level_in(own, year), self.league_tables.get((team, year), {})
+        told = own in there and lg not in there and not (low and high and low - high > 1)       # the league's own list of that season knows
+        if kind == "reserve":
+            return team, own if lg and told else lg
         if not lg:
             return team, own if self.may_mean(page, words, own, year) else None
-        low, high = self.level_in(lg, year), self.level_in(own, year)
         sides = [t for t in self.ctx.sides.get(team, ()) if self.ctx.teams[t]["kind"] == "reserve"] if not low or not high or low >= high else []      # never above the first team
         for side in sides:
             if self.club_leagues.get((side, year), {}).get(lg):
                 return side, lg
         if lg in (self.club_league(team, year - 1), self.club_league(team, year + 1)):       # they went up or down that year
-            there = self.league_tables.get((team, year), {})
-            if own in there and lg not in there and not (low and high and low - high > 1):
-                return team, own                       # the league's own table knows: Arne Friedrich's page has Arminia Bielefeld in the Bundesliga in 2000–01, when they were 13th of the second one
-            return team, lg
+            return team, own if told else lg           # Arne Friedrich's page has Arminia Bielefeld in the Bundesliga in 2000–01, when they were 13th of the second one
         for side in sides:                             # nobody says where the second team was that year, but it was in this league just before or after
             if not self.club_leagues.get((side, year)) and any(self.club_leagues.get((side, year + d), {}).get(lg) for d in (-1, 1, -2, 2)):
                 return side, lg
@@ -1666,6 +1666,7 @@ class Builder:
 
 
 _TABLE_WORDS = re.compile(r"(?i)\b(?:(?:final|league|full|overall) )*(?:tables?|standings?|classification|rankings?|season)\b")
+_COMPASS = re.compile(r"(?i)\s*\((?:north|south|east|west|cent)[\w /-]*\)\s*$")          # "Regionalliga Süd (South)"
 _LEAGUE_WORD = re.compile(r"(?i)league|lig[ae]|ligue|divisi|serie|deild|klasse|class\b|premiership")
 _SIDES = {"south": "sud", "north": "nord", "southwest": "sudwest", "south west": "sudwest", "northeast": "nordost", "north east": "nordost"}       # in German
 _RANKS = [re.compile(rf"(?i)\b(?:{w})\b") for w in ("premier|first|top|1st|1", "second|2nd|2", "third|3rd|3", "fourth|4th|4")]

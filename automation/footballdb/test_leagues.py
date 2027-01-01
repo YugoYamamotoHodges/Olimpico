@@ -289,6 +289,22 @@ def test_the_league_s_own_table_knows_better():
     assert row() == (7, 1)                                                              # both tables have the club: two clubs that became one
     b.league_levels[1], b.league_tables = [(4, 1888, None)], {(7, 2006): {2: ("2006–07", 13)}}
     assert row() == (7, 1)                                                              # two levels lower it isn't a slip of the league
+    b.league_levels[1], b.club_leagues = [(1, 1888, None)], {(9, 2006): Counter({2: 12})}
+    of_the_second = lambda: b.placed(9, "Football League First Division", "First Division", 2006)
+    assert of_the_second() == (9, 1)
+    b.league_tables = {(9, 2006): {2: ("2006–07", None)}}
+    assert of_the_second() == (9, 2)                                                    # Lyon's second team had gone down to the National 3 in 2023
+
+
+def test_a_part_of_a_league():
+    """A page that says "Regionalliga Süd" is more exact than the club's own row, which says "Regionalliga"."""
+    b = builder()
+    b.leagues.update({"Regionalliga": 11, "Regionalliga Süd": 12}), b.league_kind.update({11: "league", 12: "league"}), b.league_home.update({11: 21, 12: 21})
+    b.league_levels.update({11: [(4, None, None)], 12: [(4, None, None)]})
+    b.club_leagues, b.league_tables = {(7, 2010): Counter({11: 12})}, {(7, 2010): {11: ("2010–11", 3)}}
+    assert b.placed(7, "Regionalliga Süd", "Regionalliga Süd", 2010) == (7, 12)
+    b.club_leagues, b.league_tables = {(7, 2010): Counter({12: 12})}, {(7, 2010): {12: ("2010–11", 3)}}
+    assert b.placed(7, "Regionalliga", "Regionalliga", 2010) == (7, 12)
 
 
 def test_the_league_of_the_match_records():

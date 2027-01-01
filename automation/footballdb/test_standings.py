@@ -254,6 +254,7 @@ def test_the_heading_names_the_league():
     b.league_kind.update({8: "league", 9: "league"}), b.league_home.update({8: 21, 9: 21})
     b.league_levels.update({8: [(3, 1921, 1957)], 9: [(4, 1958, 1991)]}), b.league_life.update({8: (1921, 1957), 9: (1958, 1991)})
     b.ctx.titles.names = {"English Football League": ["Football League"]}
+    assert b.table_league({"at": ["Third Division North (North)", "League table"], "box": ["English Football League", "English Football League"]}, 3, {"football league": 3}, 1950) == (8, "heading")      # "Regionalliga Nord (North)"
     t = lambda *at, box=None: {"at": list(at), "box": box}
     called = {"football league": 3}
     assert b.table_league(t("Third Division North", "Results"), 3, called, 1950) == (8, "heading")
