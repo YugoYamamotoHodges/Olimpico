@@ -1,7 +1,7 @@
 """What kind of team a name stands for."""
 import pytest
 
-from teams import SECOND_TEAM, team_kind, written_ground
+from teams import SECOND_TEAM, one_market, team_kind, written_ground
 
 
 @pytest.mark.parametrize("title, box, cats, classes, about, want", [
@@ -123,3 +123,9 @@ def test_womens_teams_by_their_league():
     pride = ["Women's Professional Soccer teams", "Defunct soccer clubs in California", "Professional soccer clubs in the United States"]
     assert team_kind("FC Gold Pride", "FC Gold Pride", "club", pride, [], league="2010 Women's Professional Soccer season") is None
     assert team_kind("VV Pernis", "VV Pernis", "club", ["Women's futsal clubs", "Football clubs in Rotterdam"], [], league="Futsal Eredivisie (women)") == "club"
+
+
+def test_countries_that_share_a_league():
+    """Brunei's DPMM played in Malaysia and in Singapore, Wellington Phoenix play in Australia, Cardiff City in England."""
+    assert 833 in one_market(921) and 334 in one_market(921) and one_market(664) == {408, 664} and len(one_market(21)) > 1
+    assert one_market(29) == {29} and one_market(None) == {None}

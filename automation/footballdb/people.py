@@ -675,7 +675,7 @@ def judge(pid, p, ev, ctx, issues, tm=None, born=None, footballer=True, fame=0):
         if ok and e.src == {"W"} and kind == "club" and real:       # nothing but the career box names this club
             a, b = min([s["start"] for s in real if s["start"]] or [0]) or None, None if any(s["open"] for s in real) else max([s["end"] or s["start"] or 0 for s in real]) or None
             quiet, apps = all(s.get("quiet") for s in real), add_up(s["apps"] for s in real)
-            fresh = not quiet and any(s["open"] for s in real) and (apps or 0) <= 25           # he is still there, and a few matches can be this autumn's, after the match records end: Javison Idele at Atalanta
+            fresh = not quiet and any(s["open"] for s in real) and (apps or 0) <= 25 and all(ctx.named(s["shown"], t) for s in real if s.get("shown"))       # he is still there, and a few matches can be this autumn's, after the match records end: Javison Idele at Atalanta, not "Young Reds Antwerp" with a link to Royal Antwerp
             silent = not fresh and ((t, a) in ctx.all_listed and not without_a_link(p, t, ctx) or tm_silent(t, a, b, ctx)) and (quiet or fame < 15)       # the match records lack a few men (Nacer Chadli at Standard Liège), and many people watch over a famous player's page
             joke = quiet and info.get("known", 0) >= FAMOUS and 1960 <= (a or 0) < NOW - 1 and not named_there(p, t, a, ctx)
             if apps and (silent or joke):

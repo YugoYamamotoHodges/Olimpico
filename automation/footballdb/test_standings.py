@@ -311,6 +311,31 @@ def test_two_seasons_that_began_in_one_year():
     got = {(b.ctx.name_of(r[0]).split()[0], r[1]): r[4] for r in b.out["team_seasons"]}
     assert got == {("Everton", "1950"): 1, ("Leeds", "1950"): 2, ("Burnley", "1950"): 3, ("Derby", "1950"): 4, ("Burnley", "1950–51"): 1, ("Everton", "1950–51"): 2, ("Fulham", "1950–51"): 3, ("Derby", "1950–51"): 4}
     assert {r[2] for r in b.out["team_seasons"]} == {1950}
+    b.out["team_seasons"] = [r for r in b.out["team_seasons"] if r[1] == "1950"]
+    burnley, everton = (next(t for t in b.ctx.teams if b.ctx.name_of(t).startswith(x)) for x in ("Burnley", "Everton"))
+    places.by_hand = {(everton, "1950–51"): None}                                         # corrections.csv: that table means another Everton
+    places.both_seasons()
+    got = {r[0]: r[3:5] for r in b.out["team_seasons"] if r[1] == "1950–51"}
+    assert got[everton] == (None, None) and got[burnley][1] == 1
+
+
+def test_seasons_from_january_to_december():
+    """La Liga's first season was called 1929. Counting every Spanish club as one that plays from January to December would give a player who left on relegation the league below as well."""
+    from build import Places, calendar_seasons
+    one_year = calendar_seasons({1: {1929: "1929", 1930: "1930–31", 1996: "1996–97", 1997: "1997–98"}, 2: {2009: "2009", 2010: "2010", 2011: "2011–12"}})
+    assert [one_year(1, y) for y in (1928, 1929, 1930, 1996, 2020)] == [True, True, False, False, False]
+    assert [one_year(2, y) for y in (1990, 2010, 2011, 2012)] == [True, True, False, False] and not one_year(3, 2000)
+    b = builder([])
+    b.out["competitions"] = [{"competition_id": i, "kind": "league"} for i in (1, 4, 5)]
+    b.out["team_seasons"] = [(1, "1929", 1929, 1, None, "L"), (1, "1995–96", 1995, 1, None, "L"), (1, "1996–97", 1996, 1, None, "L"), (1, "1997–98", 1997, 5, None, "L"),
+                             (2, "1995", 1995, 1, None, "L"), (2, "1996", 1996, 1, None, "L"), (2, "1997", 1997, 5, None, "L")]
+    b.out["player_spells"] = [(pid, 1, t, 1995, 1997, None, None, 0, 0, apps, None, None, "W") for pid, t, apps in ((11, 1, 70), (12, 2, 100))]
+    b.out["player_teams"] = [{"player_id": 11, "team_id": 1, "has_played": True}, {"player_id": 12, "team_id": 2, "has_played": True}]
+    b.out["player_seasons"], b.out["league_cats"] = [], []
+    places = Places.__new__(Places)
+    places.b, places.ctx, places.out = b, b.ctx, b.out
+    places.player_leagues()
+    assert sorted(r[:4] for r in b.out["player_leagues"]) == [(11, 1, 1995, 1996), (12, 1, 1995, 1996), (12, 5, 1997, 1997)]
 
 
 def test_the_league_a_club_plays_in_now():

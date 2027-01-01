@@ -379,13 +379,14 @@ def test_goals_nobody_can_have_scored():
     assert goals_after("Defender", 1981, W=[(1, 99, 99), (2, 99, 99), (3, 99, 99), (4, 12, 1)]) == [None, None, None, 1]        # somebody filled in the box
 
 
-def judged(known=10, seasons={}, apps=37, quiet=True, start=2014, end=2016, more=None, listed=(), fame=3, unlinked={}, no_page={}, still=False):
+def judged(known=10, seasons={}, apps=37, quiet=True, start=2014, end=2016, more=None, listed=(), fame=3, unlinked={}, no_page={}, still=False, shown=None):
     import types
     from people import Evidence, Issues, judge
-    ctx = types.SimpleNamespace(teams={1: {"kind": "club", "known": known, "match_names": {"a"}}}, tm_season=seasons, tm_caps={}, on_tm=set(), all_listed=set(listed), unlinked=unlinked, no_page=no_page, today="2026-12-01")
+    ctx = types.SimpleNamespace(teams={1: {"kind": "club", "known": known, "match_names": {"a"}}}, tm_season=seasons, tm_caps={}, on_tm=set(), all_listed=set(listed), unlinked=unlinked, no_page=no_page, today="2026-12-01",
+                                named=lambda name, t: name.lower() in ctx.teams[t]["match_names"])
     e = Evidence(1)
     e.src |= {"W", *(more or ())}
-    e.spells.append({"team": 1, "start": start, "end": end, "open": still, "loan": False, "apps": apps, "goals": 0, "note": None, **({"quiet": True} if quiet else {})})
+    e.spells.append({"team": 1, "start": start, "end": end, "open": still, "loan": False, "apps": apps, "goals": 0, "note": None, "shown": shown, **({"quiet": True} if quiet else {})})
     return [r["has_played"] for r in judge(1, {"title": "Dom Sullivan (footballer)", "senior": e.spells, "national": []}, {1: e}, ctx, Issues(), fame=fame)]
 
 
@@ -418,6 +419,7 @@ def test_a_debut_after_the_match_records_end():
     assert judged(**now, quiet=False, apps=1) == [True] and judged(**now, quiet=False, apps=0) == [False]
     assert judged(**now, quiet=False, apps=60) == []                   # too many for one autumn
     assert judged(**now, apps=1) == []                                 # the text of his page doesn't name the club
+    assert judged(**now, quiet=False, apps=8, shown="A") == [True] and judged(**now, quiet=False, apps=8, shown="Young Reds A") == []       # Wilkims Ochieng's box links Antwerp's young side to the first team
 
 
 def test_a_club_written_over_another():

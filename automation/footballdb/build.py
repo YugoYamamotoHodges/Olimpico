@@ -137,6 +137,16 @@ def of_the_second_team(row, at, labels, level):
     return bool(level) and level > here and labels[lg, year][label] < 3 and steady(year - 1) and steady(year + 1)
 
 
+def calendar_seasons(labels):
+    """(club, year) -> did its season of that year run from January to December? Where that season isn't known, the nearest one tells. It can change: La Liga began with a season
+    called 1929 and went on with 1929–30, and Russia's leagues moved to the autumn in 2011. labels: club -> {year: "2010" or "2010–11"}"""
+    @functools.lru_cache(maxsize=None)
+    def one_year(club, year):
+        known = labels.get(club)
+        return bool(known) and len(known[year] if year in known else known[min(known, key=lambda y: (abs(y - year), y))]) == 4
+    return one_year
+
+
 def leagues_now(teams, seasons, tier):
     """Settles teams.league_id, the league a club plays in now, and returns how many were put right. A club that has gone plays nowhere. The box of a club can be years
     old ("Orduspor, Süper Lig"): where the list of this season's clubs is complete, the list decides. Only the box of a club whose league runs from January to
@@ -2386,7 +2396,7 @@ class Places:
         for r in sorted(self.more_seasons, key=lambda r: r[4] is None):
             if r[0] in known and (r[0], r[1]) not in have and not of_the_second_team(r, at, labels, self.b.level_in(r[3], r[2])):
                 have.add((r[0], r[1]))
-                self.out["team_seasons"].append(r)
+                self.out["team_seasons"].append((*r[:3], self.by_hand[r[:2]], None, *r[5:]) if r[:2] in self.by_hand else r)
 
     def player_leagues(self):
         """Which leagues each player played in. A season table settles it; without one, his years at the club are laid over the club's leagues,
@@ -2395,13 +2405,13 @@ class Places:
         A spell given as 2003–2005 surely covers the seasons 2003–04 and 2004–05. He may also have joined in January 2003 or left in autumn 2005,
         unless an exact date rules that out. He surely played in a league when he has more matches than the club's other seasons could hold."""
         full, half = 46, 25                            # the most league matches in a season, and in half of one
-        league, calendar, ever, b = {}, set(), defaultdict(set), self.b
+        league, labels, ever, b = {}, defaultdict(dict), defaultdict(set), self.b
         for tid, label, y, lg, *_ in self.out["team_seasons"]:
             if lg:
                 league[(tid, y)] = lg
                 ever[tid].add(lg)
-            if len(label) == 4:
-                calendar.add(tid)
+            labels[tid][y] = label
+        one_year = calendar_seasons(labels)
         named = defaultdict(set)                       # player -> the leagues that Wikipedia lists him under
         for pid, lg in self.out.pop("league_cats", ()):
             named[pid].add(lg)
@@ -2428,13 +2438,12 @@ class Places:
             end = end or (NOW if now else start)
             seen = table.get((pid, t), ())
             could = {y: full for y in range(start, max(end, start + 1))}
-            if t in calendar:
+            if not one_year(t, start - 1) and not (sd and sd[5:7] >= "06"):
+                could.setdefault(start - 1, half)
+            if one_year(t, end):
                 could[end] = full
-            else:
-                if not (sd and sd[5:7] >= "06"):
-                    could.setdefault(start - 1, half)
-                if end > start and not (ed and ed[5:7] <= "07"):
-                    could.setdefault(end, half)
+            elif end > start and not (ed and ed[5:7] <= "07"):
+                could.setdefault(end, half)
             if guest:                                  # Paddy Mulligan with the Boston Beacons in 1968: only Wikipedia's list of the league's players can make it count
                 for y in could:
                     if lg := league.get((t, y)):

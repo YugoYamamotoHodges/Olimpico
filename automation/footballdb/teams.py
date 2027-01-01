@@ -91,8 +91,8 @@ class Wiki:
 
 
 def one_market(country):
-    """The countries whose clubs can play in the leagues of this one."""
-    return next((s for s in (BRITISH, NORTH_AMERICA) if country in s), {country})
+    """The countries whose clubs can play in the leagues of this one: Cardiff in England, Wellington Phoenix in Australia, a club of Brunei in Malaysia."""
+    return next((s for s in (BRITISH, NORTH_AMERICA, {408, 664}, {833, 334, 921}) if country in s), {country})
 
 
 def iso_date(v):
