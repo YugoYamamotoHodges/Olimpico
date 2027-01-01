@@ -108,6 +108,7 @@ class Context:
         self.manager_cover = {}                        # team id -> everyone on the club's own list of managers, and the years it covers
         self.same = {}                                 # a second Wikidata entry -> the team it repeats
         self.by_title = {}                             # pages that aren't a football club's own (a whole sports club, a town) -> the team players' pages mean by them
+        self.apart = {}                                # see split_up()
         self._cache, self._life = {}, {}
         self.own, self.heirs = {}, {}                  # see eras()
         self.contests = set()                          # the titles of all pages about leagues and cups
@@ -577,11 +578,11 @@ class Context:
         return base_title(t["title"]) if t["title"] else t.get("label")
 
     def match_names(self, title, name, wd, tid):
-        out = {fold(name)}
-        if title:
-            out.add(fold(base_title(title)))
-        for n in (wd.f[tid].get("label", []) + wd.f[tid].get("alias", [])) if tid in wd.f else []:
-            out.add(fold(n))
+        """All names of a team. Not those of its second team, which Wikidata gives for a few clubs as well: "TSG Hoffenheim II" next to "TSG Hoffenheim"."""
+        own = [name or "", *([base_title(title)] if title else ()), *((wd.f[tid].get("label", []) + wd.f[tid].get("alias", [])) if tid in wd.f else ())]
+        out = {fold(n) for n in own}
+        if not any(SIDE.search(n) for n in own[: 1 + bool(title)]):
+            out -= {fold(n) for n in own if SIDE.search(n) and fold(re.sub(r"\s+", " ", SIDE.sub(" ", n)).strip()) in out}
         return {n for n in out if n}
 
     def team_id(self, title):
@@ -594,6 +595,7 @@ class Context:
         if tid not in self.teams and tid not in self.same:
             tid = self.by_title.get(self.titles.final(title))
         tid = self.same.get(tid, tid)
+        tid = self.apart.get((tid, fold(base_title(title))), tid)
         if tid not in self.teams:
             tid = None
         self._cache[title] = tid
@@ -763,6 +765,30 @@ class Context:
         return self.small_team(words, title), "name only"
 
     # ---------------------------------------------------------------- learning from the crowd
+    def split_up(self):
+        """[[PKNS F.C.]] leads to the page of Selangor, but the two stood in the table of one league for nine years. Such a link means the other club of its country that bears
+        its name, when Wikidata has one. self.apart: (club, name in the link) -> that other club."""
+        met, called = defaultdict(set), defaultdict(set)
+        for i, t in self.teams.items():
+            for nm in t["match_names"] if t["kind"] == "club" else ():
+                called[nm].add(i)
+        for r in self.facts["competition"]:
+            for t in r.get("standings") or ():
+                here = defaultdict(dict)
+                for title, name, *_ in t["clubs"]:
+                    if title and (i := self.team_id(title)) and self.teams[i]["kind"] == "club" and not self.is_side(name, i):
+                        here[i].setdefault(title, fold(name))
+                for i, links in here.items():
+                    for title in links if len(set(links.values())) > 1 else ():
+                        if self.titles.final(title) != title:
+                            met[i, fold(base_title(title))].add(r["title"])
+        for (i, nm), pages in met.items():
+            other = [x for x in called[nm] if x != i and self.teams[x]["country"] == self.teams[i]["country"]] if len(pages) > 1 and nm not in self.teams[i]["match_names"] else []
+            if len(other) == 1:
+                self.apart[i, nm] = other[0]
+        self._cache.clear()
+        self.log(f"old names that lead to another club of the same league: {len(self.apart):,}")
+
     def align(self):
         """[[Fimleikafélag Hafnarfjarðar|FH]] leads to a sports club, not to its football team. For players with such a link, the one team in Wikidata's list
         that began in the same year and isn't linked elsewhere on the page is the team meant; when players agree, the page stands for that team."""
@@ -839,6 +865,7 @@ class Context:
         for t in ITSELF:
             if x := self.team_id(t):
                 self.teams[x]["match_names"].add(fold(t))
+        self.split_up()
         self.align()
         for title, sen, cs, man, you in self.people:
             ids = []

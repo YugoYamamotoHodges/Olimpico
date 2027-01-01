@@ -146,3 +146,22 @@ def test_is_a_row_of_the_list_about_him():
     assert one_stay(r(1902, 1902), q(1924, 1924), True, 1881) is False and one_stay(r(None, 1925, 0), q(1903, 1905, 8), False, 1904) is False
     assert one_stay(r(1909, 1909, 1), q(1909, 1909, 1), False, 1885) and one_stay(r(1981, 1987, 80), q(1981, 1981), False, 1963) is None      # "D Coupe"; "Carlos" of Santos may be Toninho Carlos
     assert one_stay(r(None, None), q(None, None), False, None) is None and one_stay(r(None, None), q(None, None), True, None)
+
+
+def test_wikidata_mixes_up_two_men_of_one_name():
+    from build import mixed_up
+    people = {1: "Masato Nakayama", 2: "Masato Nakayama", 3: "Omar Tena", 4: "Alfredo Omar Tena", 5: "Danilo", 6: "Danilo Sacramento", 7: "Matteo Rossi", 8: "Matteo Rossi", 9: "Xabi Prieto"}
+    def row(pid, team, first, last, apps, goals, src):
+        return {"player_id": pid, "team_id": team, "first_year": first, "last_year": last, "league_appearances": apps, "league_goals": goals, "sources": src}
+    rows = [row(1, 50, 2025, None, None, None, "D"), row(1, 51, 2024, 2024, None, None, "D"), row(2, 50, 2025, None, 24, 0, "WC"),     # born in 2001 and in 1992: Nara Club is the second one's
+            row(3, 52, 2009, 2011, 7, 0, "D"), row(4, 52, 2009, 2011, 7, 0, "WCD"),                                                   # one man, two entries
+            row(5, 53, 2012, 2012, None, None, "D"), row(6, 53, 2012, 2012, 32, 4, "WCD"),                                            # one word in common and no figures: perhaps two men
+            row(7, 54, 1991, 1994, 84, 1, "D"), row(8, 54, 1991, 1994, 84, 1, "W"), row(7, 55, 1989, 1990, 12, 0, "D"), row(8, 55, 1989, 1990, 12, 0, "WC"),
+            row(7, 56, 1982, 1990, 3, 0, "D"), row(8, 56, None, None, 3, 0, "WC"),                                                    # two clubs in common: so is the third, where one has no years
+            row(9, 50, 2025, None, 24, 0, "D")]                                                                                       # another name
+    out = {"players": [{"player_id": i, "known_as": x} for i, x in people.items()], "player_teams": rows, "managers": [{"player_id": None}], "player_spells": [(r["player_id"], 1, r["team_id"]) for r in rows],
+           "player_seasons": [], "player_shirt_numbers": [(1, 50, "2025", 7)], "player_names": [("Tena", 3), ("Tena", 4)], "player_nationalities": [(3, 9), (4, 9)], "player_positions": [], "player_youth_spells": [(7, 1)]}
+    assert mixed_up(out) == (5, 2)
+    assert [r["player_id"] for r in out["players"]] == [1, 2, 4, 5, 6, 8, 9]
+    assert [(r["player_id"], r["team_id"]) for r in out["player_teams"]] == [(i, t) for i, _, t in out["player_spells"]] == [(1, 51), (2, 50), (4, 52), (5, 53), (6, 53), (8, 54), (8, 55), (8, 56), (9, 50)]
+    assert not out["player_shirt_numbers"] and not out["player_youth_spells"] and out["player_nationalities"] == [(4, 9)]

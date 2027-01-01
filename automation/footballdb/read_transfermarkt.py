@@ -22,6 +22,8 @@ SEASONS = [
           WHEN competition_id = 'KLUB' THEN CASE WHEN month(date) >= 8 THEN year(date) ELSE year(date) - 1 END ELSE CAST(season AS INTEGER) END AS VARCHAR) AS season) FROM games""",
     f"CREATE TEMP TABLE calendar AS SELECT DISTINCT home_club_id AS club_id FROM games WHERE competition_id IN {CALENDAR}",
 ]
+_OTHER = "CASE WHEN w.club_id = g.home_club_id THEN g.away_club_id ELSE g.home_club_id END"
+_RIVAL = f"CASE WHEN count(DISTINCT {_OTHER}) = 1 THEN any_value({_OTHER}) END AS rival"        # the opponent, when all these matches were against one club: people.other_side() needs it
 _SEASON = "CASE WHEN g.competition_id = 'KLUB' AND w.club_id IN (SELECT club_id FROM calendar) THEN CAST(year(g.date) AS VARCHAR) ELSE g.season END"
 SIDES = [
     # what the two records of a match say: the list of appearances (ac) and the line-up (lc)
@@ -55,10 +57,10 @@ Q = {
         p.highest_market_value_in_eur AS top_value FROM players p""",
     # one row per player, club, season and competition
     "seasons": f"""SELECT a.player_id, w.club_id, {_SEASON} AS season, g.competition_id, count(*) AS apps, sum(a.goals)::INT AS goals, sum(a.assists)::INT AS assists, sum(a.minutes_played)::INT AS minutes,
-        min(a.date)::VARCHAR AS first_date, max(a.date)::VARCHAR AS last_date FROM appearances a JOIN seen w ON w.game_id = a.game_id AND w.player_id = a.player_id JOIN played g ON g.game_id = a.game_id GROUP BY ALL""",
+        min(a.date)::VARCHAR AS first_date, max(a.date)::VARCHAR AS last_date, {_RIVAL} FROM appearances a JOIN seen w ON w.game_id = a.game_id AND w.player_id = a.player_id JOIN played g ON g.game_id = a.game_id GROUP BY ALL""",
     # named in a match squad (started or on the bench): membership even without an appearance, and the shirt number worn
     "squads": f"""SELECT l.player_id, any_value(l.player_name) AS player_name, w.club_id, {_SEASON} AS season, g.competition_type, TRY_CAST(l.number AS INTEGER) AS number, count(*) AS games,
-        sum(CASE WHEN l.type = 'starting_lineup' THEN 1 ELSE 0 END)::INT AS starts, min(l.date)::VARCHAR AS first_date, max(l.date)::VARCHAR AS last_date
+        sum(CASE WHEN l.type = 'starting_lineup' THEN 1 ELSE 0 END)::INT AS starts, min(l.date)::VARCHAR AS first_date, max(l.date)::VARCHAR AS last_date, {_RIVAL}
         FROM game_lineups l JOIN seen w ON w.game_id = l.game_id AND w.player_id = l.player_id JOIN played g ON g.game_id = l.game_id WHERE w.club_id IS NOT NULL GROUP BY l.player_id, w.club_id, {_SEASON}, g.competition_type, TRY_CAST(l.number AS INTEGER)""",
     "transfers": """SELECT player_id, transfer_date::VARCHAR AS date, from_club_id, to_club_id, from_club_name, to_club_name, transfer_fee::DOUBLE AS fee FROM transfers""",
     "clubs": "SELECT club_id, name, domestic_competition_id, stadium_name, TRY_CAST(stadium_seats AS INTEGER) AS stadium_seats, coach_name, last_season FROM clubs",

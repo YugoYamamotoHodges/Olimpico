@@ -2703,6 +2703,34 @@ def unique(rows, key):
     return lost
 
 
+def mixed_up(out):
+    """Wikidata writes a club of one man into the entry of another man of that name (Masato Nakayama, born in 2001, at Nara Club from the very year in which the one born in 1992 came), or it has two entries
+    for one man, with different birth dates. A row that rests on Wikidata alone goes when somebody of that name has a row for the same club and the same years from a better source, and its figures are the same
+    or missing. Who has no other club is that man himself, and his second entry goes altogether."""
+    words = {r["player_id"]: set(fold(r["known_as"]).split()) for r in out["players"]}
+    at, of, pairs = defaultdict(list), defaultdict(dict), defaultdict(set)
+    for r in out["player_teams"]:
+        of[r["player_id"]][r["team_id"]] = r
+        if r["first_year"]:
+            at[r["team_id"], r["first_year"], r["last_year"]].append(r)
+    for same in at.values():
+        for r in (x for x in same if x["sources"] == "D"):
+            for o in (x for x in same if x["sources"] != "D"):
+                a, b = words.get(r["player_id"]), words.get(o["player_id"])
+                equal = (r["league_appearances"], r["league_goals"]) == (o["league_appearances"], o["league_goals"])
+                if a and b and (a <= b or b <= a) and (equal if r["league_appearances"] else len(a & b) > 1):     # "Danilo" and "Danilo Sacramento" without figures may be two men
+                    pairs[r["player_id"], o["player_id"]].add(r["team_id"])
+    gone = {(i, t) for (i, j), teams in pairs.items() for t in (teams if len(teams) == 1 else (t for t, r in of[i].items() if r["sources"] == "D" and t in of[j]))}
+    nobody = {i for i, _ in gone if all((i, t) in gone for t in of[i])} - {r["player_id"] for r in out["managers"]}
+    out["player_teams"] = [r for r in out["player_teams"] if (r["player_id"], r["team_id"]) not in gone]
+    for table, i in {"player_spells": 2, "player_seasons": 1, "player_shirt_numbers": 1}.items():
+        out[table] = [r for r in out[table] if (r[0], r[i]) not in gone]
+    out["players"] = [r for r in out["players"] if r["player_id"] not in nobody]
+    for table in ("player_names", "player_nationalities", "player_positions", "player_youth_spells"):
+        out[table] = [r for r in out[table] if r[0] not in nobody]
+    return len(gone), len(nobody)
+
+
 def keep_known_teams(out):
     """Rows that point to a team left out of the database (women's sides, other sports) can't stay; optional pointers are blanked."""
     known, lost = {r["team_id"] for r in out["teams"]}, Counter()
@@ -2756,6 +2784,7 @@ def main():
     for pid in b.nameless:                             # managers whom only a club's list or a match report names
         b.person(pid, None, None, n)
     log("managers without a page: " + ", ".join(f"{v:,} {k}" for k, v in n.most_common()))
+    log("rows that Wikidata has in a namesake's entry: {:,}; second entries for one man: {:,}".format(*mixed_up(b.out)))
     known = b.out["player_teams"], {**{r["wikipedia_title"]: r["player_id"] for r in b.out["players"] if r["wikipedia_title"]}, **{i: i for i in nameless}}, {r["player_id"] for r in b.out["players"] if r["position"] == "Goalkeeper"}, b.issues
     for what, done in (("the clubs' own lists", totals.from_lists(b.ctx.club_lists, *known)), ("the clubs' pages of records", totals.from_records(b.ctx.club_tables, *known)), ("the leagues' all-time scorers", totals.from_scorers(b.ctx.scorer_lists, *known))):
         log(f"figures from {what}: " + ", ".join(f"{k} {v:,}" for k, v in done.most_common()))

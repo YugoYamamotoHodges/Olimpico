@@ -5,7 +5,7 @@ from collections import defaultdict
 import pytest
 
 from context import Context
-from people import all_matches, colleges, Evidence, Issues, by_category, by_league, covers, in_his_years, namesake_abroad, one_club, second_team, split_states, two_to_one, with_state
+from people import other_side, all_matches, colleges, Evidence, Issues, by_category, by_league, covers, in_his_years, namesake_abroad, one_club, second_team, split_states, two_to_one, with_state
 
 CHARLTON, PLYMOUTH, OLD, NEW, U21, UVA, SC, BELENENSES, BSAD = 1, 2, 3, 4, 5, 6, 7, 8, 9
 
@@ -159,6 +159,99 @@ def test_more_words_than_the_club_has():
             r.update(division_page=None, division="Liga MX")
         one_club(order, table, None, c, listed, {SC, UVA})
         assert order[0]["team"] == SC and table[1][1] == club
+
+
+def test_namesakes_and_slips_of_the_pen():
+    c = context()
+    def one(order, table, listed, named=(), fits=lambda t, *_: None):
+        c.fits = fits
+        for r, _ in table:
+            r.update(division_page=None, division="Argentine Primera División")
+        one_club(order, table, None, c, listed, {*listed, *named})
+        return [o["team"] for o in order], [t for _, t in table]
+    there = lambda t, *_: 2 if t == PLYMOUTH else 0
+    c.teams[PLYMOUTH]["match_names"].add("river")
+    c.teams[CHARLTON]["match_names"].add("river montevideo")
+    # Giovanni González: all his years at River Plate Montevideo stand under River Plate of Argentina in the table, where he went much later
+    assert one([spell(CHARLTON, "River Montevideo", 2014, 2017, 66, 3), spell(PLYMOUTH, "River", 2026, 2026, 1, 0)], [season(PLYMOUTH, "River", 2014, 30, 1), season(PLYMOUTH, "River", 2015, 36, 2)],
+               {CHARLTON, PLYMOUTH}, fits=there) == ([CHARLTON, PLYMOUTH], [CHARLTON, CHARLTON])
+    # Sebastián Ribas: the same, and he never was in Argentina; in one country the league tells (Gonzalo Jara at Oliveirense)
+    for land, club in ((77, CHARLTON), (21, PLYMOUTH)):
+        c.teams[CHARLTON]["country"] = land
+        assert one([spell(CHARLTON, "River Montevideo", 2016, 2016, 10, 1)], [season(PLYMOUTH, "River", 2016, 10, 1)], {CHARLTON}, {PLYMOUTH}, there) == ([club], [club])
+    c = context()
+    # Paul Scholes: "Royston Town" in the box, "Royton Town" in the table, neither with a link
+    c.teams[UVA] = {"id": UVA, "title": None, "label": "Plymouth Argile", "kind": "club", "country": 21, "page": None, "box": "name", "match_names": {"plymouth argile"}}
+    for known, club in (((), UVA), ({PLYMOUTH}, PLYMOUTH)):
+        assert one([spell(PLYMOUTH, "Plymouth Argyle", 2018, 2018, 2, 0)], [season(UVA, "Plymouth Argile", 2018, 2, 0)], known, fits=lambda t, *_: 0 if t == PLYMOUTH else None) == ([club], [club])
+    # Jonathan Moya: "FC Angang" is Anyang in the second of his two spells there; the row before belongs to the first one
+    c.teams[UVA].update(label="FC Xyz", match_names={"fc xyz"})
+    assert one([spell(SC, "Tochigi SC", 2021, 2021, 28, 13), spell(SC, "Tochigi SC", 2022, 2023, 35, 14)], [season(SC, "Tochigi SC", 2021, 28, 13), season(UVA, "FC Xyz", 2022, 30, 9), season(UVA, "FC Xyz", 2023, 5, 5)],
+               {SC}) == ([SC, SC], [SC, SC, SC])
+
+
+def test_the_box_writes_one_club_twice():
+    c = context()
+    def one(order, table, listed, named=()):
+        one_club(order, table, None, c, listed, {*listed, *named})
+        return [o["team"] for o in order], [t for _, t in table]
+    # Bogdan Țîru: nine years at Viitorul, which the box gives to Farul, his later club; the category knows both. With one spell only, each club has forgotten the other
+    later = spell(PLYMOUTH, "Plymouth Argyle", 2024, 2026, 50, 2)
+    assert one([spell(PLYMOUTH, "Plymouth Argyle", 2011, 2020, 151, 6), later], [season(CHARLTON, "Charlton Athletic", 2010, 100, 6), season(CHARLTON, "Charlton Athletic", 2019, 51, 0), season(PLYMOUTH, "Plymouth Argyle", 2024, 50, 2)],
+               {PLYMOUTH, CHARLTON}) == ([CHARLTON, PLYMOUTH], [CHARLTON, CHARLTON, PLYMOUTH])
+    assert one([spell(PLYMOUTH, "Plymouth Argyle", 2011, 2020, 151, 6)], [season(CHARLTON, "Charlton Athletic", 2010, 100, 6), season(CHARLTON, "Charlton Athletic", 2019, 51, 0)], {PLYMOUTH, CHARLTON}) == ([PLYMOUTH], [CHARLTON, CHARLTON])
+    # Licá: half a season at Belenenses and then three years at B-SAD, which begin in the same year; the matches tell which spell these rows are
+    assert one([spell(PLYMOUTH, "Plymouth Argyle", 2018, 2018, 14, 3), spell(PLYMOUTH, "Plymouth Argyle", 2018, 2020, 67, 18)], [season(CHARLTON, "Charlton Athletic", 2017, 14, 3), season(PLYMOUTH, "Plymouth Argyle", 2018, 34, 11), season(PLYMOUTH, "Plymouth Argyle", 2019, 33, 7)],
+               {PLYMOUTH, CHARLTON}) == ([CHARLTON, PLYMOUTH], [CHARLTON, PLYMOUTH, PLYMOUTH])
+
+
+def test_a_row_for_a_club_nobody_knows_him_at():
+    c = context()
+    def one(order, table, listed, named=()):
+        one_club(order, table, None, c, listed, {*listed, *named})
+        return [o["team"] for o in order], [t for _, t in table]
+    # Lucas Mineiro: three games for Cerezo Osaka, which the table gives to Gamba Osaka. Few matches are enough when nobody else knows him at the club of the table
+    for named, club in (((), PLYMOUTH), ({CHARLTON}, CHARLTON)):
+        assert one([spell(PLYMOUTH, "Plymouth Argyle", 2020, 2020, 3, 0)], [season(CHARLTON, "Charlton Athletic", 2020, 3, 0)], {PLYMOUTH}, named) == ([PLYMOUTH], [club])
+    assert one([spell(PLYMOUTH, "Plymouth Argyle", 2020, 2020, 3, 0)], [season(CHARLTON, "Charlton Athletic", 2020, 3, 0)], ()) == ([PLYMOUTH], [CHARLTON])      # nobody knows him at either
+    # Kazune Kubota: 26 matches in the box and 25 in the table; with two or more between them, they are two clubs
+    for apps, club in ((26, PLYMOUTH), (27, CHARLTON)):
+        assert one([spell(PLYMOUTH, "Plymouth Argyle", 2019, 2019, apps, 0)], [season(CHARLTON, "Charlton Athletic", 2019, 25, 0)], {PLYMOUTH}) == ([PLYMOUTH], [club])
+    # Topi Keskinen: "SavU" in the box and "Savilahden Urheilijat" in the table, neither with a page
+    for t, name in ((UVA, "Savu"), (77, "Savilahden Urheilijat")):
+        c.teams[t] = {"id": t, "title": None, "label": name, "kind": "club", "country": 21, "page": None, "box": "name", "match_names": {name.lower()}}
+    assert one([spell(UVA, "SavU", 2020, 2020, 3, 0)], [season(77, "Savilahden Urheilijat", 2020, 3, 0)], ()) == ([UVA], [UVA])
+    # Yuta Kinowaki: "Kyoto Shiko" has no page and plays in an amateur league; the box and a category say Kyoto Sanga. Nobody can tell, so both stay
+    c.teams[77].update(label="Kyoto Shiko", match_names={"kyoto shiko"})
+    c.fits = lambda t, *_: 0 if t == PLYMOUTH else None
+    row = season(77, "Kyoto Shiko", 2015, 3, 1)
+    row[0].update(division_page=None, division="Kansai Soccer League")
+    assert one([spell(PLYMOUTH, "Plymouth Argyle", 2015, 2015, 3, 1)], [row], {PLYMOUTH}) == ([PLYMOUTH], [77])
+
+
+def test_a_match_filed_under_the_other_side():
+    c = context()
+    c.tm_team = {1: CHARLTON, 2: PLYMOUTH}
+    def row(club, date, apps=1, rival=None):
+        return {"club_id": club, "season": int(date[:4]) - (date[5:7] < "07"), "apps": apps, "first_date": date, "last_date": date, "rival": rival}
+    def out(rows, order=(), known=(), moves=(), squads=()):
+        return other_side({"seasons": rows, "squads": list(squads), "moves": [{"to_club_id": a, "from_club_id": b} for a, b in moves]}, order, set(known), c)
+    here = spell(PLYMOUTH, "Plymouth Argyle", 2019, 2020, 31, 1)
+    salisu = [row(1, "2019-01-09", rival=2), row(2, "2019-01-15", rival=1)]
+    assert out(salisu, [here], {PLYMOUTH}) == {1}
+    # somebody else knows him there, a transfer leads there, he played there more often, or against others too
+    assert out(salisu, [here], {PLYMOUTH, CHARLTON}) == out(salisu, [here], {PLYMOUTH}, [(1, 9)]) == out([row(1, "2019-01-09", 3, 2)], [here], {PLYMOUTH}) == out([row(1, "2019-01-09", 2)], [here], {PLYMOUTH}) == set()
+    # his page has him elsewhere before and after: a namesake. Not when the other club's second team was his
+    renato = [row(1, "2013-02-17", rival=5)]
+    flamengo = spell(PLYMOUTH, "Plymouth Argyle", 2012, 2015, 40, 3)
+    assert out(renato, [flamengo], {PLYMOUTH}) == {1} and out(renato, [spell(PLYMOUTH, "Plymouth Argyle", 2012, 2013, 40, 3)], {PLYMOUTH}) == {1}
+    assert out(renato, [spell(PLYMOUTH, "Plymouth Argyle", 2013, 2015, 40, 3)], {PLYMOUTH}) == set()                # he may have come there from this one
+    c.teams[UVA]["parent"] = CHARLTON
+    assert out(renato, [flamengo], {PLYMOUTH, UVA}) == set()
+    # nobody has a page for him: the matches before and after tell, and one of them alone doesn't
+    assert out([row(2, "2018-11-01"), row(1, "2018-12-01", rival=2), row(2, "2019-02-01")]) == {1} and out([row(2, "2018-11-01"), row(1, "2018-12-01", rival=2)]) == set()
+    # only on the bench: the same, but never because of a namesake
+    assert out([], [here], {PLYMOUTH}, squads=[row(1, "2019-01-09", None, 2)]) == {1} and out([], [flamengo], {PLYMOUTH}, squads=[row(1, "2013-02-17", None, 5)]) == set()
 
 
 def test_two_clubs_stay_two():

@@ -91,6 +91,18 @@ def test_a_link_to_a_whole_sports_club_means_its_football_team():
     assert c.team_id(sports_club) == 3
 
 
+def test_an_old_name_that_leads_to_another_club_of_the_same_league():
+    c = context()
+    c.titles.redirect.update({"PKNS F.C.": "Dover F.C.", "Dover FC (1891)": "Dover F.C.", "Dover Town F.C.": "Dover F.C."})
+    c.teams[9] = {"id": 9, "title": None, "label": "Dover reserves", "kind": "club", "country": ENGLAND, "page": None, "box": "wikidata", "match_names": {"pkns fc"}}
+    table = lambda *clubs: {"clubs": [[title, name, None, None] for title, name in clubs]}
+    seasons = [{"title": str(y), "standings": [table(("Dover F.C.", "Dover"), ("PKNS F.C.", "PKNS"), ("Dover Town F.C.", "Dover Town"))]} for y in (2004, 2005)]
+    for pages, club in ((seasons[:1], 1), (seasons, 9)):           # one table can have a slip
+        c.facts = {"competition": pages}
+        c.split_up()
+        assert [c.team_id(t) for t in ("PKNS F.C.", "PKNS FC", "Dover F.C.", "Dover FC (1891)", "Dover Town F.C.")] == [club, None, 1, 1, 1]      # nobody knows a Dover Town
+
+
 def test_a_link_to_a_league_or_to_a_namesake_abroad_means_no_club():
     """[[Premier Soccer League|Real Rovers]] says nothing about the league's page; the Serbians of FK Sopot are listed at KP Sopot of Poland in Wikidata."""
     for page, shown, other, want in (("Fimleikafélag Hafnarfjarðar", "FH", "league", None), ("FH II", "FH", None, None), ("Fimleikafélag Hafnarfjarðar", "FH", "abroad", None), ("Fimleikafélag Hafnarfjarðar", "FH", None, 3)):
@@ -120,6 +132,14 @@ def test_a_club_once_called_like_a_second_team():
     c.learn()
     assert c.link_id("FC Lokomotiv-2 Moscow", "FC Lokomotiv-2 Moscow") == c.link_id("FC Kazanka Moscow", "FC Lokomotiv-2 Moscow") == 3
     assert c.link_id("FC Kazanka Moscow", "FC Kazanka-2 Moscow") == 9
+
+
+def test_the_second_teams_name_among_the_names_of_a_club():
+    c = context()
+    class Facts:
+        f = {1: {"label": ["TSG 1899 Hoffenheim"], "alias": ["1899 Hoffenheim", "1899 Hoffenheim II", "TSG Hoffenheim", "TSG Hoffenheim II", "Hoffenheim Academy"]}, 2: {"label": ["Willem II"], "alias": ["Willem", "Willem II Tilburg"]}}
+    assert c.match_names("TSG 1899 Hoffenheim", "TSG Hoffenheim", Facts, 1) == {"tsg 1899 hoffenheim", "1899 hoffenheim", "tsg hoffenheim", "hoffenheim academy"}       # there is no plain "Hoffenheim" here
+    assert c.match_names("Willem II (football club)", "Willem II", Facts, 2) == {"willem ii", "willem", "willem ii tilburg"}
 
 
 def test_what_a_category_is_about():
