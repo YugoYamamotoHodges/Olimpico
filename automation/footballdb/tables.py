@@ -5,10 +5,10 @@ so they don't depend on the column order.
 """
 import re
 
-from wikitext import find_templates, integer, links, plain, strip_noise, years, date
+from wikitext import find_templates, integer, links, plain, strip_noise, date
 
 _SPECIAL = re.compile(r"\{\{|\}\}|\[\[|\]\]|\|")
-_ATTR = re.compile(r"""\b(rowspan|colspan)\s*=\s*["']?\s*(\d+)""", re.I)
+_ATTR = re.compile(r"""(?:^|[\s"'])(rowspan|colspan)\s*=\s*["']?\s*(\d+)""", re.I)
 
 
 def _mask(text):
@@ -29,7 +29,7 @@ def _mask(text):
 
 def find_tables(text):
     """[(start, end, source)] of the outermost {| … |} tables."""
-    out, pos = [], 0
+    out = []
     rx = re.compile(r"^[ \t:*]*(\{\||\|\})(?!\})", re.M)
     depth, start = 0, 0
     for m in rx.finditer(text):
@@ -48,9 +48,10 @@ def find_tables(text):
 
 
 class Cell(str):
-    """A cell's source text; header=True for '!' cells, own=True only in the grid square where the cell starts."""
+    """A cell's source text; header=True for '!' cells, own=True only in the grid square where the cell starts, below=True in the rows under the one where it starts."""
     header = False
     own = True
+    below = False
 
 
 def _cell(src, header, own=True):
@@ -104,6 +105,7 @@ def grid(table):
             if col in carry:
                 c, left = carry[col]
                 line.append(_cell(c, c.header, False))
+                line[-1].below = True
                 if left > 1:
                     carry[col] = (c, left - 1)
                 else:
@@ -168,80 +170,175 @@ def season_of(text):
 _APPS = re.compile(r"^(?:apps?|appearances?|games|matches|gp|pld|played|caps|app\.|gms|mp)\b", re.I)
 _GOALS = re.compile(r"^(?:goals?|gls?|scored|g)\b\.?", re.I)
 _AST = re.compile(r"^(?:assists?|ast|a|asts)\b\.?$", re.I)
-_LEAGUE = re.compile(r"^(?:league|national league|domestic league|championship|regular season|division|league\b.*|campionato|liga)$", re.I)
+_LEAGUE = re.compile(r"^(?:league|national league|domestic league|championship|regular season|division|league\b.*|campionato|liga|first team)$", re.I)
 _TOTAL = re.compile(r"^(?:career |overall |combined |all )?(?:total|totals|overall|all competitions)", re.I)
+_FLAT = re.compile(r"^(.*\w)[\s*:]+((?:apps?|appearances?|games|matches|goals?|gls|assists?)\b[\s.\d]*)$", re.I)               # "League Apps", "FA Cup Goals", "Cup*Apps" in one cell
+_NO_LEAGUE = re.compile(r"""\b(?:state|carioc\w+|paulist\w+|mineir\w+|ga[uú]ch\w+|pernambuc\w+|baian\w+|paranaense|catarinense|cearense|goian\w+|estadual|rio.{1,3}s[aã]o\ paulo     # a Brazilian state's own league
+    |cup\d?|copa|coupe|coppa|cupa|pokal|ta[cç]a|trophy|shield|piala|play-?offs?|other|friendl\w+|competitive|tournament|qualif\w+|super\ ?c[uo]p\w*
+    |continental|international|asia\d?|africa|europe|uefa|afc|caf|concacaf|conmebol|champions\ league|europa\ league|libertadores|sudamericana)\b|^campeonato$""", re.I | re.X)
+_TIER = re.compile(r"\bs[ée]rie\ [a-d]\b|\b(?:super|premier|first|second|third|1st|2nd)\ (?:league|division)\b", re.I)
+_INDOOR = re.compile(r"\b(?:indoor|futsal|arena\ soccer|MISL)\b|National\ Professional\ Soccer\ League\ \(1984", re.I)
+_SUM = re.compile(r"(?i)(?:career|grand|overall|combined|senior|club)?\s*total")
 
 
-def career_table(text):
-    """Season rows from the 'Career statistics' table: [{team, name, loan, season, start, division, league_apps, league_goals,
-    league_assists, apps, goals, assists}]. Subtotal rows are returned separately so they can be checked against the seasons."""
-    x = strip_noise(text)
-    best = ([], [])
-    for start, end, src in find_tables(x):
-        if "span" not in src and "eason" not in src:
+def _sum(values):
+    """None when nothing is known, otherwise the sum of what is."""
+    values = [v for v in values if v is not None]
+    return sum(values) if values else None
+
+
+def _columns(cols, rows, n):
+    """Where a career table keeps its club, season and division, and which columns hold the figures: (club, season, division, {column: kind}, {column: the heading above it}), or None."""
+    low = [[t.lower().strip(" .*!") for t in c] for c in cols]
+    has = lambda rx, skip=(): next((j for j, c in enumerate(low) if j not in skip and any(re.fullmatch(rx, t) for t in c)), None)
+    if any(re.fullmatch(r"from|to|record|win ?%|win percentage|w|d|l", t) for c in low for t in c):
+        return None
+    if any(re.fullmatch(r"pim|fgm|fga|\+/[-–−]|[pr]pg|tds?", t) for c in low for t in c):       # ice hockey, American football, basketball
+        return None
+    club = has(r"clubs?|teams?|club/team|club name|team name")
+    season = has(r"seasons?|years?|season/year")
+    if club is None:
+        club = has(r"(?!.*performance).*\bclub\b.*", (season,))
+    if any("national team" in t for c in low[:3] for t in c):
+        return None
+    kinds, tops = {}, {}
+    for j, c in enumerate(cols):
+        if j in (club, season):
+            continue
+        for t in c:
+            flat = _FLAT.match(t)
+            top, word = (flat.group(1), flat.group(2)) if flat else (None, t.strip())
+            k = next((name for name, rx in (("apps", _APPS), ("goals", _GOALS), ("assists", _AST)) if rx.match(word) and not (name == "assists" and len(c) == 1 and not flat)), None)
+            if k:
+                kinds[j], tops[j] = k, (top if flat else next((u for u in c if u != t), "")).strip()
+                break
+        if kinds.get(j) == "goals" and not tops[j] and kinds.get(j - 1) == "apps" and tops[j - 1]:        # "Cup Matches, Goals"
+            tops[j] = tops[j - 1]
+    div = has(r"divisions?|level|tier|league|league level|competition|league name|league division", (club, season, *kinds))
+    dated = lambda j: sum(season_of(r[j])[0] is not None for r in rows[n:] if j is not None and j < len(r))
+    words = [j for j in range(min(len(cols), 5)) if j not in kinds]
+    if season is None or club is None:                # a column without a heading, or with another one: "Japan, Season, League", "Club, Club, League"
+        if not any(_LEAGUE.match(t) or _TOTAL.match(t) for t in tops.values()) or club is None and season is None:
+            return None
+        if season is None:
+            season = max((j for j in words if j != club), key=dated, default=None)
+            if season is None or dated(season) * 2 < len(rows) - n:
+                return None
+            div = next((j for j in words if j not in (club, season)), None) if div == season else div
+        else:
+            club = next((j for j in words if j not in (season, div) and not low[j][1:] and not any(re.search(r"college|school|universit|class|conference", t) for t in low[j]) and sum(bool(links(r[j])) for r in rows[n:] if j < len(r)) >= 1
+                         and sum(bool(re.search(r"[^\W\d]{2}", plain(r[j]))) for r in rows[n:] if j < len(r)) * 2 > len(rows) - n), None)
+    if club is None or season is None or club == season:
+        return None
+    best = max(words, key=dated, default=season)
+    if dated(season) * 3 < dated(best):               # the headings say "Season, Club" and the rows begin with the club (Sol Campbell)
+        club, div, season = (season, div, best) if best == club else (club, season, best)
+    return club, season, div, kinds, tops
+
+
+def _spans(rows, n, club, season, kinds):
+    """{(row, column): first row, or None} for the figures that stand in one cell for several rows. Rows of the same club and season share it (Apertura and Clausura with one total);
+    over several seasons nobody can say how many belong to each, so there it is None."""
+    out, key = {}, lambda i: (plain(rows[i][club]), season_of(rows[i][season])) if len(rows[i]) > max(club, season) else None
+    for j in kinds:
+        i = n
+        while i < len(rows):
+            end = i + 1
+            while end < len(rows) and j < len(rows[end]) and rows[end][j].below:
+                end += 1
+            if end - i > 1 and integer(rows[i][j] if j < len(rows[i]) else ""):        # a nought is a nought for every one of them
+                one = len({key(k) for k in range(i, end)}) == 1
+                out.update({(k, j): i if one else None for k in range(i, end)})
+            i = end
+    return out
+
+
+def career_tables(text):
+    """Every table of seasons on the page: (rows, subtotals)."""
+    for start, end, src in find_tables(strip_noise(text)):
+        if "span" not in src and "eason" not in src and not ("Year" in src and re.search("Club|Team", src)):
             continue
         rows = grid(src)
         n, cols = headings(rows)
-        if not n or len(rows) <= n:
+        if not n or len(rows) <= n or not (where := _columns(cols, rows, n)):
             continue
-        low = [[t.lower().strip(" .*") for t in c] for c in cols]
-        has = lambda rx, skip=(): next((j for j, c in enumerate(low) if j not in skip and any(re.fullmatch(rx, t) for t in c)), None)
-        club = has(r"clubs?|teams?|club/team|club name|team name")
-        season = has(r"seasons?|years?|season/year")
-        if club is None or season is None or club == season or any("national team" in t for c in low[:3] for t in c):
-            continue
-        if any(re.fullmatch(r"from|to|record|win ?%|win percentage|w|d|l", t) for c in low for t in c):
-            continue
-        if any(re.fullmatch(r"pim|fgm|fga|\+/[-–−]|[pr]pg|tds?", t) for c in low for t in c):       # ice hockey, American football, basketball
-            continue
-        kinds, tops = {}, {}
-        for j, c in enumerate(cols):
-            if j in (club, season):
-                continue
-            k = next(((name, t) for t in c for name, rx in (("apps", _APPS), ("goals", _GOALS), ("assists", _AST)) if rx.match(t.strip()) and not (name == "assists" and len(c) == 1)), None)
-            if k:
-                kinds[j], tops[j] = k[0], next((t for t in c if t != k[1]), "")
-        div = has(r"divisions?|level|tier|league|competition|league name|league division|league level", (club, season, *kinds))
+        club, season, div, kinds, tops = where
         groups = {}
         for j, k in kinds.items():
-            groups.setdefault(tops[j].strip(), {}).setdefault(k, j)
-        league = next((g for t, g in groups.items() if _LEAGUE.match(t)), None) or groups.get("")
+            groups.setdefault(tops[j], {}).setdefault(k, j)
         total = next((g for t, g in groups.items() if _TOTAL.match(t)), None)
+        league = [g for t, g in groups.items() if _LEAGUE.match(t)][:1] or ([groups[""]] if "" in groups else [])
+        if not league:                                # headings such as "Premier League" name the league itself; "State League, Brazilian Série A, Brazilian Série B" has two of them
+            named = [(t, g) for t, g in groups.items() if g is not total and not _NO_LEAGUE.search(t)]
+            league = [g for i, (t, g) in enumerate(named) if not i or _TIER.search(t) and _TIER.search(named[0][0])]
         if not league and not total:
             continue
-        if not league and groups:                     # headings such as 'Premier League' name the league itself
-            first = next(iter(groups.values()))
-            league = first if first is not total else None
-        out, subs = [], []
-        cups = [g["apps"] for g in groups.values() if g is not league and g is not total and "apps" in g]
-        for r in rows[n:]:
+        out, subs, above = [], [], None
+        cups = [g["apps"] for g in groups.values() if g not in league and g is not total and "apps" in g]
+        spans = _spans(rows, n, club, season, kinds)
+        for i, r in enumerate(rows[n:], n):
             if len(r) <= max(club, season):
                 continue
-            get = lambda g, k: integer(r[g[k]]) if g and k in g and g[k] < len(r) else None
-            vals = {"league_apps": get(league, "apps"), "league_goals": get(league, "goals"), "league_assists": get(league, "assists"),
-                    "apps": get(total, "apps"), "goals": get(total, "goals"), "assists": get(total, "assists")}
+            num = lambda j: None if j is None or j >= len(r) or spans.get((i, j), i) != i else integer(r[j])
+            vals = {"league_apps": _sum(num(g.get("apps")) for g in league), "league_goals": _sum(num(g.get("goals")) for g in league), "league_assists": _sum(num(g.get("assists")) for g in league),
+                    "apps": num((total or {}).get("apps")), "goals": num((total or {}).get("goals")), "assists": num((total or {}).get("assists"))}
             if vals["apps"] and vals["apps"] == vals["league_apps"] and not any(plain(r[j]).strip(" ?") for j in cups if j < len(r)):
                 vals.update(apps=None, goals=None, assists=None)       # the cup columns are blank: whoever wrote the table knew only the league, and its "total" is no total
             label, sea = plain(r[club]), plain(r[season])
             L = links(r[club])
-            if re.match(r"(?i)(career|grand|overall|combined|senior|club)?\s*total", sea) or re.match(r"(?i)(career|grand|overall|combined|senior|club)?\s*total", label):
-                if not re.match(r"(?i)(career|grand|overall|combined|senior|club)?\s*total", label):
+            if _SUM.match(sea) or _SUM.match(label):
+                if not _SUM.match(label):
                     subs.append({"team": L[0][0] if L else None, "name": re.sub(r"\s*\(.*?\)\s*$", "", label), **vals})
                 continue
-            y, lab = season_of(r[season])
-            if not y or not label:
+            when, what = (div, season) if div is not None and div < len(r) and not season_of(r[season])[0] and season_of(r[div])[0] else (season, div)       # this row has the two the other way round
+            y, lab = season_of(r[when])
+            level = plain(r[what]) if what is not None and what < len(r) else ""
+            if not label and above and level in ("", above[2]) and any(v is not None for v in vals.values()):       # an empty cell: still the club of the row above
+                label, L = above[:2]
+            if not y or not label or label in (sea, level) and not (r[club].own and r[season].own):       # one note across all columns: "no league championship was held"
+                continue
+            above = label, L, level
+            page = (links(r[what]) or [[None]])[0][0] if what is not None and what < len(r) else None
+            if _SUM.match(level) or _INDOOR.search(f"{level} {page}"):
+                continue
+            if out and any(j in kinds and spans.get((i, j), i) not in (i, None) for j in range(len(r))):        # shares a figure with the row above: one season in two halves
+                for k, v in vals.items():
+                    out[-1][k] = _sum((out[-1][k], v))
                 continue
             out.append({"team": L[0][0] if L else None, "name": re.sub(r"\s*\((?:[^()]*)\)\s*$", "", label), "loan": bool(re.search(r"\bloan\b", label, re.I)), "season": lab, "start": y,
-                        "division": plain(r[div])[:60] if div is not None and div < len(r) and not re.fullmatch(r"[\s—–\-]*", plain(r[div])) else None,
-                        "division_page": (links(r[div]) or [[None]])[0][0] if div is not None and div < len(r) else None,
-                        "season_page": (links(r[season]) or [[None]])[0][0], **vals})
+                        "division": level[:60] if not re.fullmatch(r"[\s—–\-]*", level) else None,
+                        "division_page": page, "season_page": (links(r[when]) or [[None]])[0][0], **vals})
         for group in (out, subs):                     # later mentions of a club are often not linked again
             for r in group:
                 if not r["team"]:
                     r["team"] = next((q["team"] for q in out if q["team"] and q["name"] == r["name"]), None)
-        if len(out) > len(best[0]):
-            best = (out, subs)
-    return best
+        yield out, subs
+
+
+def career_table(text, clubs=()):
+    """Season rows from the 'Career statistics' table: [{team, name, loan, season, start, division, league_apps, league_goals,
+    league_assists, apps, goals, assists}]. Subtotal rows are returned separately so they can be checked against the seasons.
+    clubs: those of his career box. Seasons there that only a second table has are added (Pelé's years in New York); its other rows may be about cricket or the university."""
+    found, nation = [], ([], [])
+    for out, subs in career_tables(text):
+        if sum(bool(re.search(r"(?i)\bnational\b.*\bteam", r["team"] or "")) for r in out) * 2 > len(out):       # the years with his country are a table of their own, often a longer one
+            nation = max(nation, (out, subs), key=lambda t: len(t[0]))
+        else:
+            found.append((out, subs))
+    best = max(found, key=lambda t: len(t[0]), default=([], []))
+    key = lambda r: r["team"] or r["name"]
+    for out, subs in found:
+        if out is not best[0]:
+            have, summed = {(key(r), r["start"]) for r in best[0]}, {key(r) for r in best[1]}
+            best[0].extend(r for r in out if key(r) in clubs and (key(r), r["start"]) not in have)
+            best[1].extend(r for r in subs if key(r) in clubs and key(r) not in summed)
+    for r in best[0]:
+        if clubs and key(r) not in clubs and r["name"] not in clubs and (r["division_page"] in clubs or r["division"] in clubs):       # "Pro League, Sepahan" under the headings "Club, Division"
+            r.update(team=r["division_page"], name=r["division"], division=r["name"], division_page=r["team"])
+    for r in nation[0] + nation[1]:                    # "Competitive, Friendly, Total": all of them are caps
+        if r["apps"] is not None:
+            r.update(league_apps=r["apps"], league_goals=r["goals"])
+    return best[0] + nation[0], best[1] + nation[1]
 
 
 def international_table(text):

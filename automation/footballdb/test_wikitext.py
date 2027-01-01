@@ -102,6 +102,8 @@ def test_a_switch_is_no_label():
 def test_neat(text, want):
     assert neat(text) == want
     assert neat("2010,", name=True) is None
+    assert neat("Octávio Veiga manager = Alberto Teixeira") == "Octávio Veiga" and neat("Defender current_club = Escorpiones") == "Defender"
+    assert neat("founded = 1983") is None and neat("52,500 (Ed Sheeran, +–=÷× Tour)") == "52,500 (Ed Sheeran, +–=÷× Tour)"
 
 
 def test_sortname_is_a_link():
@@ -251,3 +253,83 @@ def test_a_career_box_inside_the_box_of_a_politician():
     assert (own["birth_place"], own["dob"], own["dod"]) == ("Monrovia", "1966-10-01", "1999-01-01")               # what the football box says itself comes first
     apart = read_person(page("{{Infobox person\n| birth_place = Paris\n}}\n" + inner % ""))
     assert apart["birth_place"] is None                                                                               # a box beside it is another person's
+
+
+def test_the_rows_tell_which_column_is_the_season():
+    """Sol Campbell: the headings say Season, Club, but every row begins with the club."""
+    head = '{| class="wikitable"\n!rowspan="2"|Season\n!rowspan="2"|Club\n!rowspan="2"|Division\n!colspan="2"|League\n!colspan="2"|Total\n|-\n!Apps!!Goals!!Apps!!Goals\n|-\n'
+    rows = '|rowspan="2"|[[Tottenham Hotspur F.C.|Tottenham Hotspur]]\n|[[1992–93 Tottenham Hotspur F.C. season|1992–93]]\n|[[Premier League]]\n|1||1||1||1\n|-\n|1993–94\n|Premier League\n|34||0||42||1\n|}'
+    got = tables.career_table(head + rows)[0]
+    assert [(r["team"], r["season"], r["division"], r["league_apps"], r["apps"]) for r in got] == [("Tottenham Hotspur F.C.", "1992–93", "Premier League", 1, None), ("Tottenham Hotspur F.C.", "1993–94", "Premier League", 34, 42)]
+
+
+def test_a_mark_before_the_attribute_switches_it_off():
+    """Sergio Agüero: |!colspan="2"|[[2011–12 Manchester City F.C. season|2011–12]]. Browsers show one column, so do we."""
+    t = '{| class="wikitable"\n!Club!!Season!!Division!!Apps!!Goals\n|-\n|[[Manchester City F.C.|Manchester City]]\n|!colspan="2"|[[2011–12 Manchester City F.C. season|2011–12]]\n|[[Premier League]]\n|34||23\n|}'
+    assert [(r["season"], r["division"], r["league_apps"], r["league_goals"]) for r in tables.career_table(t)[0]] == [("2011–12", "Premier League", 34, 23)]
+
+
+def _career(head, rows):
+    got = tables.career_table('{| class="wikitable"\n' + head + "".join("|-\n" + "".join(c if c[:1] == "|" else f"|{c}\n" for c in r) for r in rows) + "|}")[0]
+    return [(r["name"], r["season"], r["league_apps"], r["league_goals"], r["apps"], r["goals"]) for r in got]
+
+
+_TWO = '!rowspan="2"|Club\n!rowspan="2"|Season\n!rowspan="2"|Division\n!colspan="2"|League\n!colspan="2"|Cup\n!colspan="2"|Total\n|-\n!Apps!!Goals!!Apps!!Goals!!Apps!!Goals\n'
+
+
+def test_one_figure_for_several_rows():
+    """Martín Palermo: Apertura and Clausura have a row each but one total. Ranti Martins: "49 matches" for three seasons together."""
+    half = _career(_TWO, [["Boca Juniors", '|rowspan="2"|2006–07\n', "Apertura", "16", "11", '|rowspan="2"|10\n', '|rowspan="2"|5\n', '|rowspan="2"|47\n', '|rowspan="2"|27\n'],
+                          ["Boca Juniors", "Clausura", "15", "11"], ["Boca Juniors", "2007–08", "Apertura", "17", "12", "1", "0", "18", "12"]])
+    assert half == [("Boca Juniors", "2006–07", 31, 22, 47, 27), ("Boca Juniors", "2007–08", 17, 12, 18, 12)]
+    years = _career(_TWO, [["Dempo", "2004–05", "NFL", '|rowspan="2"|49\n', "15", "–", "7", '|rowspan="2"|66\n', "22"], ["Dempo", "2005–06", "NFL", "14", "–", "1", "15"], ["Dempo", "2006–07", "NFL", "18", "12", "–", "–", "18", "12"]])
+    assert years == [("Dempo", "2004–05", None, 15, None, 22), ("Dempo", "2005–06", None, 14, None, 15), ("Dempo", "2006–07", 18, 12, 18, 12)]
+    noughts = _career(_TWO, [["Aberdeen", "1994–95", "Premier", "20", '|rowspan="2"|0\n', "1", "0", "21", '|rowspan="2"|0\n'], ["Aberdeen", "1995–96", "Premier", "12", "2", "0", "14"]])
+    assert [(r[3], r[5]) for r in noughts] == [(0, 0), (0, 0)]
+
+
+def test_a_league_of_a_state_is_not_the_league():
+    head = '!rowspan="2"|Club\n!rowspan="2"|Season\n!colspan="2"|State League\n!colspan="2"|Brazilian Série A\n!colspan="2"|Brazilian Série B\n!colspan="2"|Copa do Brasil\n!colspan="2"|Total\n|-\n!Apps!!Goals!!Apps!!Goals!!Apps!!Goals!!Apps!!Goals!!Apps!!Goals\n'
+    assert _career(head, [["Vasco", "2009", "11", "2", "–", "–", "30", "3", "5", "0", "46", "5"], ["|\n", "2010", "9", "0", "20", "1", "–", "–", "2", "0", "31", "1"]]) \
+        == [("Vasco", "2009", 30, 3, 46, 5), ("Vasco", "2010", 20, 1, 31, 1)]             # the empty cell is still Vasco
+
+
+def test_headings_in_one_cell():
+    head = "!Season!!Team!!Division!!League Apps!!League Goals!!Cup*Apps!!Cup Goals!!Total Apps!!Total Goals\n"
+    assert _career(head, [["2000–01", "Torquay", "3", "6", "1", "2", "0", "8", "1"]]) == [("Torquay", "2000–01", 6, 1, 8, 1)]
+    assert _career("!Year!!Club!!Games!!Goals\n", [["1995", "Smena", "34", "1"]]) == [("Smena", "1995", 34, 1, None, None)]
+
+
+def test_rows_in_another_order_indoor_seasons_and_sums():
+    """Harry Seaden: "League One | 2018–19" in some rows and "2022–23 | Isthmian League" in others. Ron Futcher's indoor season is no football season."""
+    got = _career(_TWO, [["Southend", "League One", "2018–19", "3", "0", "–", "–", "3", "0"], ["Billericay", "2022–23", "Isthmian League", "42", "0", "4", "0", "46", "0"], ["Tulsa", "2023–24", "NASL Indoor", "26", "23", "–", "–", "26", "23"],
+                          ["Margate", "2023–24", "Total", "42", "0", "4", "0", "46", "0"]])
+    assert got == [("Southend", "2018–19", 3, 0, 3, 0), ("Billericay", "2022–23", 42, 0, 46, 0)]
+
+
+def test_a_second_table():
+    """Pelé's years in New York stand in a table of their own. Harold Jarman also played cricket for Gloucestershire."""
+    table = lambda club, *years: '{| class="wikitable"\n!Club!!Season!!Apps!!Goals\n' + "".join(f"|-\n|[[{club}]]\n|{y}\n|{n}\n|1\n" for y, n in years) + "|}\n"
+    text = table("Santos", ("1972", 30), ("1973", 28), ("1974", 20)) + table("New York Cosmos", ("1975", 9), ("1976", 22)) + table("Gloucestershire", ("1961", 3))
+    assert [(r["team"], r["start"]) for r in tables.career_table(text, {"Santos", "New York Cosmos"})[0]] == [("Santos", 1972), ("Santos", 1973), ("Santos", 1974), ("New York Cosmos", 1975), ("New York Cosmos", 1976)]
+    assert len(tables.career_table(text)[0]) == 3
+
+
+def test_league_and_club_the_other_way_round():
+    """Ali Ahmadi: the headings are Club, Division, Season and the rows begin with the league. A note across all columns is no season."""
+    t = '{| class="wikitable"\n!Club!!Division!!Season!!Apps!!Goals\n|-\n|[[Persian Gulf Pro League|Pro League]]\n|[[Sepahan S.C.|Sepahan]]\n|2016–17\n|3\n|0\n|-\n|colspan="5"|In 2017–18 there was no league\n|}'
+    assert [(r["team"], r["name"], r["season"], r["division"], r["league_apps"]) for r in tables.career_table(t, {"Sepahan S.C.", "Sepahan"})[0]] == [("Sepahan S.C.", "Sepahan", "2016–17", "Pro League", 3)]
+
+
+def test_club_years_and_years_with_the_country():
+    """Cristiano Ronaldo has more rows with Portugal's teams than with his clubs: both tables count."""
+    club = '{| class="wikitable"\n!Club!!Season!!Division!!Apps!!Goals\n|-\n|[[Real Madrid CF|Real Madrid]]\n|2009–10\n|[[La Liga]]\n|29||26\n|}\n'
+    land = '{| class="wikitable"\n!rowspan="2"|Team\n!rowspan="2"|Year\n!colspan="2"|Competitive\n!colspan="2"|Total\n|-\n!Apps!!Goals!!Apps!!Goals\n|-\n|rowspan="2"|[[Portugal national football team|Portugal]]\n|2003||0||0||2||0\n|-\n|2004||11||7||16||7\n|}'
+    assert [(r["name"], r["start"], r["league_apps"]) for r in tables.career_table(club + land)[0]] == [("Real Madrid", 2009, 29), ("Portugal", 2003, 2), ("Portugal", 2004, 16)]
+
+
+def test_blank_cup_columns_make_no_total():
+    head = '{| class="wikitable"\n!rowspan="2"|Club\n!rowspan="2"|Season\n!colspan="3"|League\n!colspan="2"|Cup\n!colspan="2"|Total\n|-\n!Division!!Apps!!Goals!!Apps!!Goals!!Apps!!Goals\n|-\n|rowspan="3"|[[Borussia Mönchengladbach]]\n'
+    rows = "|1980–81||Bundesliga||14||3||||||14||3\n|-\n|1981–82||Bundesliga||30||2||4||1||34||3\n|-\n|1982–83||Bundesliga||24||3||colspan=\"2\"|—||24||3\n|}"
+    got = [(r["season"], r["league_apps"], r["apps"], r["goals"]) for r in tables.career_table(head + rows)[0]]
+    assert got == [("1980–81", 14, None, None), ("1981–82", 30, 34, 3), ("1982–83", 24, 24, 3)]

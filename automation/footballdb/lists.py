@@ -2,8 +2,8 @@
 'Spain squad 2010 FIFA World Cup'. They are second opinions on who played for or managed a team."""
 import re
 
-from squads import _person, number, template_rows
-from tables import _TOTAL, find_tables, grid, headings, season_of
+from squads import _person, template_rows
+from tables import _TOTAL, find_tables, grid, headings
 from wikitext import date, find_templates, integer, links, plain, spans, strip_noise, years
 
 LIST_PLAYERS = re.compile(r"^List of (.+?) (?:men's )?(?:players|footballers|soccer players|international footballers|international players|internationals|captains|club captains)(?: \(.*\))?$")

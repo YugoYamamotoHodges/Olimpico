@@ -13,7 +13,6 @@ OUT_DIR/all.qids.tsv       page number and Wikidata number
 import argparse
 import bz2
 import concurrent.futures as cf
-import glob
 import gzip
 import hashlib
 import html

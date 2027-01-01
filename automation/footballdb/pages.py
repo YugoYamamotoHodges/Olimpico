@@ -7,7 +7,7 @@ import re
 
 from names import fold as norm
 from templates import CLUB_BOX, NATIONAL_BOX, PERSON_BOX, VENUE_BOX
-from wikitext import (LINK, boxes_around, categories, date, dates, find_templates, height_cm, integer, links, plain, spans, strip_noise, title_of, years)
+from wikitext import (boxes_around, categories, date, dates, find_templates, height_cm, integer, links, plain, spans, strip_noise, years)
 
 # ---------- people ----------
 _LOAN = re.compile(r"\bloans?\b|\bcedido\b|\bon-?loan\b|\bdual[- ]?regist", re.I)

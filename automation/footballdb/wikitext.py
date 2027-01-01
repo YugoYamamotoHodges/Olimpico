@@ -193,11 +193,14 @@ def plain(text, keep_lines=False):
     return re.sub(r"\s+", " ", t).strip()
 
 
+_NEXT = re.compile(r"(?:^|\s+)(?:[A-Za-z][A-Za-z_]*\s+=\s|[A-Za-z]+_[a-z_]+\s*=).*$", re.S)       # "Ruiru Education = St George": the stroke before the next line of the box was forgotten
 _DIRT = re.compile(r"[{}\[\]|<>\u200a\u200b\ufeff\u00a0]|''|\s\s|^[\s,;:/–—-]|[\s,;:/–—-]$|^\W+$")
 
 
 def neat(text, name=False):
     """A text as it goes into the database, without what a broken link, a flag or a cut-off list left behind. None when nothing readable remains; a person's name needs a letter."""
+    if "=" in text:
+        text = _NEXT.sub("", text)
     if _DIRT.search(text):
         t = re.sub(r"^\d+px\|\w+ ", "", text)             # "20px|Chile Arturo Vidal"
         t = re.sub(r"(?<=\w)\s*\[[^\[\]]*\]$", "", t)     # "Sun Jihai [孙继海]"

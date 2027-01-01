@@ -1,11 +1,9 @@
 """Teams, countries, competitions and grounds: who is who, what kind of team it is, and which country it belongs to."""
-import json
 import re
 from collections import Counter, defaultdict
 
-from names import fold, norm
+from names import fold
 from pages import base_title
-from titles import name_id
 
 WOMEN = re.compile(r"\bwom[ae]n|\bladies\b|\bw\.?f\.?c\b|\(w\)|femen[iìí]|f[eé]min|femin|\bgirls|\bdam(?:er|fotboll|lag)\b|kvinne|frauen|\bvrouwen|\bž?fk ljuboten|calcio femminile|\bWFC\b|\blfc\b(?=.*ladies)", re.I)
 # other kinds of football, and other sports whose name can also be part of a football club's: Rugby Town, Lima Cricket and Football Club, a sports club with a hockey side

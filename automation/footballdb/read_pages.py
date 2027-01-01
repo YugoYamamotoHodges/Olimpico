@@ -21,7 +21,6 @@ import squads
 import standings
 import tables
 import templates
-from names import fold
 from wikitext import categories, date, find_templates, links, plain, strip_noise
 
 FOOTBALL_PERSON = re.compile(r"footballers|soccer players|association football (?:goalkeepers|defenders|midfielders|forwards|players|managers|coaches|wingers|fullbacks|central defenders|sweepers)|football managers|soccer (?:managers|coaches)|FIFA World Cup (?:players|managers)|(?:F\.?C\.?|A\.?F\.?C\.?|CF|SC|United|City|Town|Rovers|Athletic) (?:players|managers)$", re.I)
@@ -95,7 +94,7 @@ def facts(p):
         r = pages.read_person(p)
         if r:
             if "{|" in p["x"]:
-                rows, subs = tables.career_table(p["x"])
+                rows, subs = tables.career_table(p["x"], {t for s in r["senior"] for t in (s["team"], s["name"]) if t})
                 if rows:
                     r["seasons"], r["season_totals"] = rows, subs
                 if cap := tables.international_table(p["x"]):

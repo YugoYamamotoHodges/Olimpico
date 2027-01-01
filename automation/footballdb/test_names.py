@@ -180,3 +180,5 @@ def test_the_big_city_around_a_ground():
     assert CLUBS.around(["Defunct football venues in England", "Sports venues in the London Borough of Bexley"], "Welling") == "London"
     assert CLUBS.around(["Football venues in Brussels", "Sports venues completed in 1917"], "Anderlecht") == "Brussels"
     assert CLUBS.around(["Football venues in Bolton", "Sports venues in Greater Manchester"], "Bolton") is None
+    assert CLUBS.around(["Rugby union stadiums in London", "Football venues in England"], "Watford") is None
+    assert CLUBS.whole("Victoria", "Melbourne", {"australia"}) == ("Melbourne", None) and CLUBS.whole("Victoria", None, {"canada"}) == ("Victoria", None)

@@ -8,10 +8,8 @@ The rules, in one place:
 """
 import re
 from collections import Counter, defaultdict
-from datetime import date as today_date
 
-from names import fold, norm
-from pages import positions
+from names import fold
 from teams import BRITISH, as_year, iso_date
 from titles import NOW, sports_words
 
@@ -518,6 +516,19 @@ def table_covers(e, first, last):
     return years[0] <= first and years[-1] >= end - 1 and all(b - a <= 2 for a, b in zip(years, years[1:]))
 
 
+def in_his_years(lists, ev, t, born):
+    """May the man in a club's list of players be this one? Lists often link to somebody else of that name: George Tulloch (born 1938) didn't play for St Johnstone in 1979–1983."""
+    spells = [s for x, e in ev.items() if x != t for s in e.spells if s["start"]]
+    rows = [r for r in lists if r.get("apps") and r.get("start")]
+    if not born or not spells or not rows:
+        return False
+    a, b = min(r["start"] for r in rows), max(r["end"] or r["start"] for r in rows)
+    first, last = min(s["start"] for s in spells), max(NOW if s["open"] else s["end"] or s["start"] for s in spells)
+    away = {y for s in spells if not s["loan"] for y in range(s["start"] + 1, NOW + 1 if s["open"] else s["end"] or s["start"])}         # the years when he was at another club from January to December
+    there = len(away & {*range(a, b + 1)})
+    return a >= 1946 and born + 16 <= a and b <= born + 41 and first - 2 <= a <= last + 2 and not (b > a and there * 2 > b - a + 1 and there > 1)
+
+
 def judge(pid, p, ev, ctx, issues, tm=None, born=None, footballer=True):
     """Decide which teams stand, and with which numbers. Returns player_teams rows (dicts). footballer: something besides these lists says that he is one."""
     rows = []
@@ -549,6 +560,8 @@ def judge(pid, p, ev, ctx, issues, tm=None, born=None, footballer=True):
                 ok = True                             # there is no full career to check it against
             elif not complete and footballer and "C" in e.src and kind in ("club", "national"):
                 ok = True
+            elif kind == "club" and listed_apps and in_his_years(e.lists, ev, t, born) and not any(x != t and o.spells and ctx.teams[x]["match_names"] & info["match_names"] for x, o in ev.items()):
+                ok = True                             # the club's own list has him with matches, the years fit the rest of his career, and he has no other club of that name (Santos of Cape Town)
             elif "D" in e.src or "L" in e.src or "T" in e.src and kind == "club":
                 issues.add("player_teams", pid, t, "played for", "left out", "listed", "W", "".join(sorted(e.src)), 3 if kind in ("club", "national") and "D" in e.src and not {"C", "T"} & e.src or listed_apps else 2 if kind in ("club", "national") else 1)
         if not ok:

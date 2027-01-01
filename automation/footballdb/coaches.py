@@ -3,7 +3,7 @@ import datetime
 import re
 
 from pages import role_of
-from people import INDOOR, NOW, exact, fits, to_int
+from people import INDOOR, NOW, exact, fits
 from teams import as_year
 from titles import ONLY_A_NAME
 

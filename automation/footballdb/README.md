@@ -103,7 +103,7 @@ Sites whose terms forbid copying (FBref, Transfermarkt itself, Sofascore, FotMob
 
 ## How the sources are compared
 
-* A club goes in when Wikipedia's career box or statistics table lists it, or a match record has him playing for it. A club that only Wikidata or a category names needs a second record; otherwise it is written to `data_issues`.
+* A club goes in when Wikipedia's career box or statistics table lists it, or a match record has him playing for it. A club that only Wikidata or a category names needs a second record; otherwise it is written to `data_issues`. A club's own list of players ("List of Sydney FC players") counts when it gives him matches and the years fit the rest of his career.
 * Youth, reserve, guest, trial, wartime and indoor football never count as playing for the club.
 * A link that leads to the wrong club is put right when the years rule it out (a spell in 2005 can't be at a club founded in 2018), or when the page's own category and Wikidata agree on another club.
 * A link can also lead to a club of the same name in another country: "Liverpool" on the page of a Uruguayan, "Independiente" on that of a Panamanian. The club of the other country is taken when the match records or the league in his statistics table say so, or when the page's category or Wikidata names it and his passport and other clubs fit it better. Each of these moves is in `data_issues`.
@@ -118,6 +118,8 @@ Sites whose terms forbid copying (FBref, Transfermarkt itself, Sofascore, FotMob
 * The birth date is the one most sources give: the career box, Wikidata, Transfermarkt, the page title and the page's own "1972 births" category each have a vote.
 * The birth country is today's country of the town: Split is in Croatia, also for someone born there under Austria-Hungary. Where his page names only the town, or an empire that is gone, the other people born in that town decide.
 * Numbers come from the career box. When others disagree, the figure two sources share wins, and the clash is logged.
+* The career box counts league matches only. Totals for all competitions (`all_appearances`) come from his season table, the match records or the club's own list of players. Each list is first compared with players whose figures are known, to learn whether it counts all matches or the league alone. A table whose cup columns are blank gives no total.
+* One figure that stands for several seasons ("49 matches, 2004–07") is not split: those seasons stay empty. A Brazilian state championship is not the league, though it counts in the total.
 * A manager counts as head coach only if the club's own list of managers doesn't say otherwise. The same years at two clubs that share a name or a history are one job, at the club his own page names. He is either still there or has a last day, never both.
 * A season is never put in a league before that league was founded or after it ended: a link to the Scottish Premier League (1998–2013) on a season of 1985 means the Premier Division. Words without a link ("First Division") mean what they meant on other pages of that country in those years. When neither helps, it is the league his club was in that year, if the level fits.
 * A league of the same name abroad ("Ligue 1" of an Algerian club, linked to the French one) gives way to the league at home.
@@ -138,4 +140,4 @@ Add a line to `corrections.csv` (the top of `adjust.py` shows the format) and ru
 | 2 read the pages | `read_pages.py`, `pages.py` (career boxes, clubs, grounds), `tables.py` (season tables), `standings.py` (league tables), `squads.py`, `lists.py`, `wikitext.py`, `templates.py`, `names.py` |
 | 3 match records | `read_transfermarkt.py` |
 | 4 Wikidata | `list_ids.py`, `get_wikidata.py` |
-| 5 compare and write | `build.py`, `context.py` (who is who), `teams.py`, `titles.py`, `people.py` (the rules for players), `coaches.py` (the rules for managers), `leagues.py` (the rules for leagues), `adjust.py`, `db.py`, `schema.sql` |
+| 5 compare and write | `build.py`, `context.py` (who is who), `teams.py`, `titles.py`, `people.py` (the rules for players), `totals.py` (figures from the clubs' own lists), `coaches.py` (the rules for managers), `leagues.py` (the rules for leagues), `adjust.py`, `db.py`, `schema.sql` |

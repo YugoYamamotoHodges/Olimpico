@@ -3,7 +3,7 @@ import types
 from collections import defaultdict
 
 from context import Context
-from people import colleges, Evidence, Issues, by_category, by_league, covers, namesake_abroad, one_club, second_team, split_states, two_to_one
+from people import colleges, Evidence, Issues, by_category, by_league, covers, in_his_years, namesake_abroad, one_club, second_team, split_states, two_to_one
 
 CHARLTON, PLYMOUTH, OLD, NEW, U21, UVA, SC, BELENENSES, BSAD = 1, 2, 3, 4, 5, 6, 7, 8, 9
 
@@ -260,3 +260,16 @@ def test_the_league_tells_which_club_of_that_name():
     c.cat_team = {"São Paulo FC players": SAO_PAULO}
     by_league(order, table, {"cats": ["São Paulo FC players"]}, None, None, c)
     assert order[0]["team"] == table[0][1] == SAO_PAULO
+
+
+def test_a_man_in_the_list_of_a_club():
+    """"List of Sydney FC players" has Cameron Watson with one match in 2007, which his own page leaves out. The George Tulloch of St Johnstone is somebody else."""
+    box = {7: Evidence(7), 8: Evidence(8)}
+    box[7].spells = [spell("A", "A", 2006, 2007), spell("B", "B", 2007, 2009)]
+    stay = lambda a, b, n=5: [{"start": a, "end": b, "apps": n}]
+    assert in_his_years(stay(2007, 2007, 1), box, 8, 1987)
+    assert not in_his_years(stay(1979, 1983, 107), box, 8, 1938) and not in_his_years(stay(2015, 2016), box, 8, 1987)          # another man; years after his last club
+    box[7].spells = [spell("A", "A", 2000, 2010)]
+    assert not in_his_years(stay(2002, 2006), box, 8, 1980) and in_his_years(stay(2002, 2002), box, 8, 1980)                    # he was elsewhere all that time; a loan his page forgot
+    box[7].spells = [spell("A", "Oxford", 1988, 1994), spell("B", "B", 1995, 2001)]
+    assert not in_his_years(stay(1988, 1996), box, 8, 1964)     # Gary Smart of Bath City is not the one of Oxford United

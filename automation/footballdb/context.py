@@ -7,10 +7,11 @@ import sys
 from collections import Counter, defaultdict
 
 from leagues import season_name
-from names import fold, norm
+from names import fold
 from pages import base_title
-from teams import (BRITISH, ONCE_A_CLUB, OWN_CLUB, SECOND_TEAM, A_TEAM, FOOTBALL_KIN, OTHER_CODE, PARTS, SENIOR, STATES, UK, WOMEN, Countries, Wiki, as_year, build_countries, country_from_cats, country_of, iso_date, team_kind, uk_nation)
-from titles import NO_WIKIDATA, NOW, ONLY_A_NAME, SEASON_NOW, Majority, Titles, fact_files, name_id, read_facts, read_file, sports_words
+from teams import (BRITISH, ONCE_A_CLUB, OWN_CLUB, SECOND_TEAM, A_TEAM, FOOTBALL_KIN, OTHER_CODE, PARTS, STATES, UK, WOMEN, build_countries, country_of, iso_date, team_kind)
+from titles import NOW, SEASON_NOW, Majority, Titles, fact_files, name_id, read_facts, read_file, sports_words
+from totals import CAPS_ONLY
 
 LINKS = {"Mohun Bagan AC": "Mohun Bagan Super Giant", "Hong Kong Football Club": "HKFC (football club)"}     # pages that were missing on the day of the copy, though hundreds of players link to them
 SEASONS_OF = {"SK Rapid": "SK Rapid Wien"}                # "2025–26 SK Rapid season": the page of that name is about a club in Norway
@@ -72,6 +73,7 @@ class Context:
         self.labels = Majority()
         self.cat_team, self.cat_managed = {}, {}
         self.listed, self.managed_lists = defaultdict(list), defaultdict(list)
+        self.club_lists = []                           # [(page, year of its last edit, team id, [(person title, row)])]
         self.numbers = defaultdict(list)               # person title -> [(team id, season, start year, number, source)]
         self.squads = defaultdict(list)                # person title -> [(team id, tournament, year, number, club title, caps)]
         self.tm_team, self.tm_league, self.tm_caps, self.tm_managers = {}, {}, {}, defaultdict(list)
@@ -1013,11 +1015,14 @@ class Context:
             tid = self.team_id(name) or self.named_team(name)
             if not tid or self.teams[tid]["kind"] is None:
                 continue
-            for q in r["rows"]:
-                who = person(q["title"])
-                if who:
-                    self.listed[who].append((tid, q))
-                    n["club lists"] += 1
+            people = [(who, q) for q in r["rows"] if (who := person(q["title"]))]
+            if self.teams[tid]["kind"] == "club" and CAPS_ONLY.search(r["title"]):       # "List of Yeovil Town F.C. internationals": the figures are caps
+                people = [(who, {**q, "apps": None, "goals": None}) for who, q in people]
+            for who, q in people:
+                self.listed[who].append((tid, q))
+                n["club lists"] += 1
+            if self.teams[tid]["kind"] == "club":
+                self.club_lists.append((r["title"], int((r.get("ts") or "9999")[:4]), tid, people))
         for r in self.facts["manager list"] + [x for x in self.facts["navbox"] if x["kind"] == "managers"]:
             tid = self.team_id(r["team"]) or self.named_team(r["team"])
             if not tid or self.teams[tid]["kind"] in (None, "other"):

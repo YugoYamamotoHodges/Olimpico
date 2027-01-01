@@ -19,13 +19,14 @@ from collections import Counter, defaultdict
 import adjust
 import db
 import leagues
+import totals
 from coaches import managing
 from context import SIDE, Context
 from names import fold, norm
 from pages import base_title, positions, split_name
-from people import (CAT_POSITION, NOW, TM_POSITION, WD_POSITION, Issues, add_up, career, exact, judge, split_states, to_int, vote)
+from people import (CAT_POSITION, NOW, TM_POSITION, WD_POSITION, Issues, add_up, career, judge, split_states, to_int, vote)
 from tables import SEASON, season_of
-from teams import BRITISH, OLD_STATE, ONCE_A_CLUB, PARTS, UK, WOMEN, Wiki, as_year, country_from_cats, country_of, iso_date, uk_nation, written_ground
+from teams import BRITISH, OLD_STATE, ONCE_A_CLUB, PARTS, UK, WOMEN, Wiki, as_year, country_from_cats, iso_date, uk_nation, written_ground
 from titles import NO_WIKIDATA, ONLY_TRANSFERMARKT, ShortIds, name_id, read_file
 from wikitext import neat
 
@@ -1310,7 +1311,10 @@ _NO_TOWN = re.compile(r"(?i)\b(?:road|street|avenue|boulevard|blvd|highway|motor
 
 # where a club's page says it is at home: "Football clubs in London", "Sport in Grimsby", "is a football club based in Horwich, Greater Manchester"
 _CLUBS_IN = re.compile(r"(?i)^(?:(?:defunct|former|professional|amateur|men's|association|military|jewish) )*(?:football|soccer|association football) (?:clubs?|teams?)(?: (?:based|established))? in (?:the )?(?:city of )?(.+)$")
-_GROUNDS_IN = re.compile(r"(?i)^(?:[a-z()-]+ )*?(?:venues|stadiums|grounds|arenas) in (?:the )?(?:city of )?(.+)$")
+_GROUNDS_IN = re.compile(r"(?i)^(?:(?:defunct|former|demolished|association|football|soccer|sports?|multi-purpose) )*(?:venues|stadiums|grounds|arenas) in (?:the )?(?:city of )?(.+)$")       # not "Rugby union stadiums in London", which Watford's ground was
+_STATES = {"australia": {"victoria", "new south wales", "queensland", "south australia", "western australia", "tasmania", "northern territory", "australian capital territory"},       # states that share their name with towns elsewhere
+           "united states": set("alabama alaska arizona arkansas california colorado connecticut delaware florida georgia hawaii idaho illinois indiana iowa kansas kentucky louisiana maine maryland massachusetts michigan minnesota mississippi "
+                                "missouri montana nebraska nevada ohio oklahoma oregon pennsylvania tennessee texas utah vermont virginia wisconsin wyoming".split()) | {"new hampshire", "new jersey", "new mexico", "north carolina", "north dakota", "rhode island", "south carolina", "south dakota", "west virginia"}}
 _SPORT_IN = re.compile(r"(?i)^(?:(?:defunct|multi-sport) )*sports?(?: clubs| teams)?(?: and teams| clubs)? in (?:the )?(?:city of )?(.+)$")
 _CAPITAL = r"[A-ZÀ-ÞĀ-ŽȘȚ‘’'ʻ0-9][\w’'‘ʻ`.\-–/]*"
 _BASED_IN = re.compile(r"\b(?:based|located|situated|headquartered|hailing|playing|plays|club|team|side|representing) (?:in|from|at|out of) (?:the )?((?:[a-z]+ ){0,5}?" + _CAPITAL + r"[^;(\n]{0,90})")
@@ -1420,8 +1424,15 @@ class Towns:
 
     def around(self, cats, city):
         """The big city that the categories of a ground name when its own town is another one: Welling in London."""
-        big = self.in_category(["Sports venues in London" if "London Borough of" in c else c for c in cats], _GROUNDS_IN)
+        big = self.in_category(["Sports venues in London" if "London Borough of" in c else c for c in cats if "Cape Verde" not in c], _GROUNDS_IN)
         return big if big and fold(big) != fold(city or "") and self.towns[fold(big)] > self.towns[fold(city or "")] else None
+
+    @staticmethod
+    def whole(city, big, own):
+        """(town, big city around it): the big city takes the place of a town that isn't known or is a state ("Victoria" in Australia). own: the names of the country."""
+        if not city or any(fold(city) in _STATES.get(n, ()) for n in own):
+            return big, None
+        return city, big
 
     def is_town(self, x):
         return fold(x) in _CITY_STATES or fold(x) in self.seats or fold(x) in self.own_title and self.towns[fold(x)] > 0
@@ -1761,7 +1772,8 @@ class Places:
             near, own = [wd.label(c) for prop in ("P131", "P276") for c in wd.items(sid, prop)], names_of[cid]
             city = towns.tidy(towns.pick(r["location"] or "", r["location_links"] or [], near)) or towns.abroad([*near, *(base_title(x).split(",")[0] for x in r["location_links"] or [])], own) \
                 or towns.tidy(towns.pick("", [], [wd.label(c) for x in r["tenants"] for t in [ctx.team_id(x["team"])] if t for c in wd.items(t, "P159")]))       # only a street is given: the town of the club that plays there
-            self.out["stadiums"].append({"stadium_id": sid, "name": base_title(r["title"]), "full_name": r["full_name"] if r["full_name"] and fold(r["full_name"]) != fold(base_title(r["title"])) else None, "search_name": norm(base_title(r["title"])), "city": city[:80] if city else None, "metro_city": towns.around(r["cats"], city), "country_id": cid,
+            city, big = towns.whole(city, towns.around(r["cats"], city), own)
+            self.out["stadiums"].append({"stadium_id": sid, "name": base_title(r["title"]), "full_name": r["full_name"] if r["full_name"] and fold(r["full_name"]) != fold(base_title(r["title"])) else None, "search_name": norm(base_title(r["title"])), "city": city[:80] if city else None, "metro_city": big, "country_id": cid,
                                          "latitude": coord[0] if coord else None, "longitude": coord[1] if coord else None, "capacity": cap if cap is None or cap <= 300000 else None, "capacity_most": max([x for x in (cap, r.get("capacity_most")) if x and x <= 300000], default=None), "opened": op, "opened_precision": opp if op else None, "closed": cl, "closed_precision": clp if cl else None,
                                          "is_open": int(not shut), "is_training_ground": int(sid in training), "surface": r["surface"], "owner": r["owner"], "architect": r["architect"], "record_attendance": r["record_attendance"] if r["record_attendance"] and r["record_attendance"] > 500 else None, "record_details": r["record_attendance_text"],
                                          "wikidata_id": f"Q{sid}" if sid < NO_WIKIDATA else None, "wikipedia_title": r["title"], "languages": to_int(wd.one(sid, "sitelinks")) or 1, "sources": "W" + ("D" if sid in wd.f else "")})
@@ -1900,6 +1912,7 @@ class Places:
             name = display_name(ctx, t) or t["title"] or str(tid)
             areas = [wd.label(c) for prop in ("P159", "P131") for c in wd.items(tid, prop) if wd.label(c)]
             city, metro = self.towns.of_club([t["title"], p.get("name"), p.get("full_name"), t.get("label"), name], p.get("cats") or (), p.get("lead"), areas, ground_in.get(self.main_ground.get(tid)), self.names_of[t["country"]]) if t["kind"] in ("club", "reserve", "youth", "college") else (None, None)
+            city, metro = self.towns.whole(city, metro, self.names_of[t["country"]])
             rows[tid] = {"team_id": tid, "name": name[:120], "full_name": p.get("full_name"), "short_name": p.get("short_name"), "search_name": norm(name), "team_type": t["kind"], "parent_team_id": None, "country_id": t["country"], "city": city, "metro_city": metro,
                          "founded": f, "founded_precision": fp if f else None, "dissolved": g, "is_active": int(not gone), "league_id": league or None, "stadium_id": self.main_ground.get(tid), "shirt_colour": p.get("home_shirt"), "shorts_colour": p.get("home_shorts"), "socks_colour": p.get("home_socks"),
                          "owner": p.get("owner"), "chairman": p.get("chairman"), "website": p.get("website"), "wikidata_id": f"Q{tid}" if tid < NO_WIKIDATA and not t.get("on_page_of") else None, "wikipedia_title": t["title"], "transfermarkt_id": tm_of.get(tid),
@@ -2234,6 +2247,8 @@ def main():
     log(f"competitions: {len(b.out['competitions']):,}")
     b.ctx.placed, b.ctx.league_land, b.ctx.homonym = b.placed, b.league_land, b.homonym
     b.people()
+    done = totals.from_lists(b.ctx.club_lists, b.out["player_teams"], {r["wikipedia_title"]: r["player_id"] for r in b.out["players"] if r["wikipedia_title"]}, {r["player_id"] for r in b.out["players"] if r["position"] == "Goalkeeper"}, b.issues)
+    log("figures from the clubs' own lists: " + ", ".join(f"{k} {v:,}" for k, v in done.most_common()))
     b.settle_births()
     b.settle_managers()
     places.lives()
