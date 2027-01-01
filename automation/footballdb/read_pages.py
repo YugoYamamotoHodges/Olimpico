@@ -123,7 +123,7 @@ def facts(p):
         if r:
             yield {"k": "venue", **r}
     if t.startswith("List of"):
-        for k, fn in (("player list", lists.read_player_list), ("manager list", lists.read_manager_list)):
+        for k, fn in (("player list", lists.read_player_list), ("manager list", lists.read_manager_list), ("club records", lists.read_club_records), ("caps list", lists.read_caps_list), ("scorer list", lists.read_scorer_list)):
             if r := fn(p):
                 yield {"k": k, "page_id": p["id"], "title": t, "ts": p["ts"], **r}
         return

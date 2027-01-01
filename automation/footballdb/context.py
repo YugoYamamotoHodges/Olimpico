@@ -73,6 +73,9 @@ class Context:
         self.labels = Majority()
         self.cat_team, self.cat_managed = {}, {}
         self.listed, self.managed_lists = defaultdict(list), defaultdict(list)
+        self.scorer_lists = []                         # [(page, person title, [(team id, goals, matches)])] from the all-time scorers of the leagues
+        self.caps_list = {}                            # person title -> caps, from "List of men's footballers with 100 or more international caps"
+        self.club_tables = []                          # the same for the tables on "List of FC Porto records and statistics": [(page, year, team id, [[(person title, row)]])]
         self.club_lists = []                           # [(page, year of its last edit, team id, [(person title, row)])]
         self.numbers = defaultdict(list)               # person title -> [(team id, season, start year, number, source)]
         self.squads = defaultdict(list)                # person title -> [(team id, tournament, year, number, club title, caps)]
@@ -156,6 +159,12 @@ class Context:
                 want.add(r.get("team_link"))
                 want.add(r.get("team_text"))
                 want.update(a for a, _ in r.get("coach", []))
+        for r in f["caps list"] + f["scorer list"]:
+            want.update(q["title"] for q in r["rows"])
+            want.update(c[0] for q in r["rows"] for c in q.get("clubs", ()))
+        for r in f["club records"]:
+            want.add(r["team"])
+            want.update(q["title"] for t in r["tables"] for q in t["rows"])
         for r in f["venue"]:
             want.update(x["team"] for x in r["tenants"])
         for r in f["competition"]:
@@ -1023,6 +1032,16 @@ class Context:
                 n["club lists"] += 1
             if self.teams[tid]["kind"] == "club":
                 self.club_lists.append((r["title"], int((r.get("ts") or "9999")[:4]), tid, people))
+        for r in self.facts["caps list"]:
+            self.caps_list.update((who, q["caps"]) for q in r["rows"] if (who := person(q["title"])))
+        for r in self.facts["scorer list"]:
+            for q in r["rows"]:
+                if who := person(q["title"]):
+                    self.scorer_lists.append((r["title"], who, [(t, g, a) for c, g, a in q["clubs"] if (t := self.team_id(c))]))
+        for r in self.facts["club records"]:
+            tid = self.team_id(r["team"]) or self.named_team(r["team"])
+            if tid and self.teams[tid]["kind"] == "club":
+                self.club_tables.append((r["title"], int((r.get("ts") or "9999")[:4]), tid, [[(who, q) for q in t["rows"] if (who := person(q["title"]))] for t in r["tables"]]))
         for r in self.facts["manager list"] + [x for x in self.facts["navbox"] if x["kind"] == "managers"]:
             tid = self.team_id(r["team"]) or self.named_team(r["team"])
             if not tid or self.teams[tid]["kind"] in (None, "other"):

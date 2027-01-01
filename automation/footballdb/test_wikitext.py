@@ -284,6 +284,8 @@ def test_one_figure_for_several_rows():
     assert half == [("Boca Juniors", "2006–07", 31, 22, 47, 27), ("Boca Juniors", "2007–08", 17, 12, 18, 12)]
     years = _career(_TWO, [["Dempo", "2004–05", "NFL", '|rowspan="2"|49\n', "15", "–", "7", '|rowspan="2"|66\n', "22"], ["Dempo", "2005–06", "NFL", "14", "–", "1", "15"], ["Dempo", "2006–07", "NFL", "18", "12", "–", "–", "18", "12"]])
     assert years == [("Dempo", "2004–05", None, 15, None, 22), ("Dempo", "2005–06", None, 14, None, 15), ("Dempo", "2006–07", 18, 12, 18, 12)]
+    line = _career(_TWO, [["Azovstal", '|colspan="2"|\n', '|colspan="2"|Championship\n', '|colspan="2"|Cup\n', '|rowspan="2"|22\n', '|rowspan="2"|3\n'], ["Azovstal", "1961", "Class B", "20", "3", "2", "0"]])
+    assert line == [("Azovstal", "1961", 20, 3, 22, 3)]
     noughts = _career(_TWO, [["Aberdeen", "1994–95", "Premier", "20", '|rowspan="2"|0\n', "1", "0", "21", '|rowspan="2"|0\n'], ["Aberdeen", "1995–96", "Premier", "12", "2", "0", "14"]])
     assert [(r[3], r[5]) for r in noughts] == [(0, 0), (0, 0)]
 
@@ -313,6 +315,8 @@ def test_a_second_table():
     text = table("Santos", ("1972", 30), ("1973", 28), ("1974", 20)) + table("New York Cosmos", ("1975", 9), ("1976", 22)) + table("Gloucestershire", ("1961", 3))
     assert [(r["team"], r["start"]) for r in tables.career_table(text, {"Santos", "New York Cosmos"})[0]] == [("Santos", 1972), ("Santos", 1973), ("Santos", 1974), ("New York Cosmos", 1975), ("New York Cosmos", 1976)]
     assert len(tables.career_table(text)[0]) == 3
+    college = table("SMU Mustangs", ("1994", 20), ("1995", 24)) + table("Carolina Courage", ("2001", 21))
+    assert [r["team"] for r in tables.career_table(college, {"Carolina Courage"})[0]] == ["Carolina Courage"]
 
 
 def test_league_and_club_the_other_way_round():
@@ -333,3 +337,65 @@ def test_blank_cup_columns_make_no_total():
     rows = "|1980–81||Bundesliga||14||3||||||14||3\n|-\n|1981–82||Bundesliga||30||2||4||1||34||3\n|-\n|1982–83||Bundesliga||24||3||colspan=\"2\"|—||24||3\n|}"
     got = [(r["season"], r["league_apps"], r["apps"], r["goals"]) for r in tables.career_table(head + rows)[0]]
     assert got == [("1980–81", 14, None, None), ("1981–82", 30, 34, 3), ("1982–83", 24, 24, 3)]
+
+
+def test_the_league_cup_is_not_the_league():
+    groups = lambda *t: {k: {} for k in t}
+    assert tables._leagues(groups("First Division", "FA Cup", "League Cup", "Europe", "Total"), ()) == ["First Division"]          # David Sadler
+    assert tables._leagues(groups("S.League", "Singapore Cup", "League Cup Charity Shield", "Total"), ()) == ["S.League"]
+    assert tables._leagues(groups("League Cup", "League", "Total"), ()) == ["League"]
+    assert tables._leagues(groups("League Championship", "Cup"), ()) == ["League Championship"]
+    assert tables._leagues(groups("Friendly", "Cup", "Regional championship", "Totals"), ["Friendly", "Division"]) == ["Regional championship"]
+    assert tables._leagues(groups("Bundesliga", "DFB-Pokal"), ["Bundesliga", "Division"]) == ["Bundesliga"]
+    assert tables._leagues(groups("Metropolitano", "Nacional", "Total"), ()) == ["Metropolitano", "Nacional"]                   # Norberto Alonso
+
+
+def test_a_footnote_over_two_lines_stays_in_its_cell():
+    """Mohammad Al-Shalhoub 2003–04: everything after the footnote used to end up in the same cell."""
+    t = '{| class="wikitable"\n!A!!B!!C!!D\n|-\n|15||9{{efn|\nOne match in the [[Arab Cup|cup]]}}||1||24\n|-\n|x||[[Foo|Bar]||2||3\n|}'
+    rows = tables.grid(t)
+    assert [plain(c) for c in rows[1]] == ["15", "9", "1", "24"]
+    assert [plain(c) for c in rows[2]][2:] == ["2", "3"] and len(rows[2]) == 4                    # a link that is never closed hides no cells
+
+
+def seasons(*rows, total="Total"):
+    head = f'{{| class="wikitable"\n!rowspan="2"|Club\n!rowspan="2"|Season\n!colspan="3"|League\n!colspan="2"|Cup\n!colspan="2"|{total}\n|-\n!Division!!Apps!!Goals!!Apps!!Goals!!Apps!!Goals\n'
+    return head + "".join("|-\n" + (f'|[[{rows[0][0]}]]\n!colspan="2"|Total\n!' + "!!".join(r[1:]) if r[0] == "Total" else f"|[[{r[0]}]]\n|" + "||".join(r[1:])) + "\n" for r in rows) + "|}"
+
+
+def totals_of(*rows, **kw):
+    return [(r["apps"], r["goals"]) for r in tables.career_table(seasons(*rows, **kw))[0]]
+
+
+def test_a_total_that_cannot_be_true():
+    fine = [("Foo FC", str(y), "L1", "10", "1", "2", "0", "12", "1") for y in range(2000, 2004)]
+    assert totals_of(*fine, ("Foo FC", "2004", "L1", "34", "0", "1", "0", "0", "0"))[-1] == (35, 0)            # Sogahata 2014: the total was never filled in
+    assert totals_of(*fine, ("Foo FC", "2004", "L1", "30", "5", "4", "1", "3", "6"))[-1] == (34, 6)
+    assert totals_of(*fine, ("Foo FC", "2004", "L1", "30", "5", "4", "1", "41", "9"))[-1] == (34, 6)           # higher than league and cup together
+    assert totals_of(*fine, ("Foo FC", "2004", "L1", "30", "5", "4", "1", "–", "–"))[-1] == (34, 6)
+    assert totals_of(*fine, ("Foo FC", "2004", "L1", "30", "5", "", "", "36", "6"))[-1] == (36, 6)             # a blank cup cell: nobody filled it in
+    assert totals_of(*fine, ("Foo FC", "2004", "L1", "30", "5", "", "", "3", "6"))[-1] == (None, 6)
+    assert totals_of(*fine, ("Foo FC", "2004", "L1", "30", "5", "?", "?", "36", "6"))[-1] == (36, 6)
+
+
+def test_a_total_below_the_sum():
+    """Matches: the sum. Goals: the total, unless the club's own total line fits the sum."""
+    fine = [("Foo FC", str(y), "L1", "10", "1", "2", "0", "12", "1") for y in range(2000, 2004)]
+    row = ("Foo FC", "2004", "L1", "30", "5", "4", "1", "32", "5")
+    assert totals_of(*fine, row)[-1] == (34, 5)
+    assert totals_of(*fine, row, ("Total", "70", "9", "12", "1", "82", "10"))[-1] == (34, 6)
+    assert totals_of(*fine, row, ("Total", "70", "9", "12", "1", "80", "9"))[-1] == (32, 5)
+    assert totals_of(*fine, row, ("Total", "70", "9", "12", "1", "99", "19"))[-1] == (34, 5)                   # fits neither
+
+
+def test_sums_count_only_where_the_table_adds_up():
+    odd = [("Foo FC", str(y), "L1", "10", "1", "2", "0", "15", "2") for y in range(2000, 2004)]                # the play-offs have no column
+    assert totals_of(*odd) == [(15, 2)] * 4
+    assert totals_of(*odd, ("Foo FC", "2004", "L1", "30", "5", "4", "1", "3", "6"))[-1] == (None, 6)
+
+
+def test_a_lost_cell_moves_the_total():
+    """Mandžukić 2017–18: "6|4" for "6||4"."""
+    fine = [("Foo FC", str(y), "L1", "10", "1", "2", "0", "12", "1") for y in range(2000, 2004)]
+    assert totals_of(*fine, ("Foo FC", "2004", "L1", "32", "5", "4", "43", "10"))[-1] == (43, 10)
+    assert totals_of(*fine, ("Foo FC", "2004", "L1", "32", "5", "4", "10"))[-1] == (None, None)

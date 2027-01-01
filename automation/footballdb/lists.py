@@ -4,9 +4,10 @@ import re
 
 from squads import _person, template_rows
 from tables import _TOTAL, find_tables, grid, headings
-from wikitext import date, find_templates, integer, links, plain, spans, strip_noise, years
+from wikitext import date, find_templates, integer, links, plain, spans, strip_noise, title_of, years
 
 LIST_PLAYERS = re.compile(r"^List of (.+?) (?:men's )?(?:players|footballers|soccer players|international footballers|international players|internationals|captains|club captains)(?: \(.*\))?$")
+CLUB_RECORDS = re.compile(r"^(?:List of )?(.+?) records(?: and statistics)?$")
 LIST_MANAGERS = re.compile(r"^List of (.+?) (?:managers|head coaches|coaches|managers and head coaches|coaches and managers|managers and coaches)$")
 _PLAYER_COL = re.compile(r"^(?:names?|players?|player name|footballer|full name)$", re.I)
 _APPS_COL = re.compile(r"^(?:total |league |number of |overall |all )?(?:apps?|appearances?|games(?: played)?|matches|caps?|played|gp|mp|apps\.?)\b", re.I)
@@ -77,6 +78,79 @@ def read_player_list(page):
                     s, e, _ = years(" ".join(re.findall(r"\(([^()]*)\)", plain(ln))))
                     out.append({"title": title, "name": shown, "start": s, "end": e, "apps": None, "goals": None})
     return {"team": m.group(1), "rows": out} if out else None
+
+
+def read_club_records(page):
+    """The tables of players on "List of FC Porto records and statistics" ("Most appearances", "Top scorers"): every column of figures, without saying what it counts.
+    The headings are of all kinds ("Total", "League", "408 (17)"), so totals.py finds that out from players it knows."""
+    m = CLUB_RECORDS.match(page["t"])
+    if not m or _NOT_SENIOR.search(page["t"]):
+        return None
+    x = strip_noise(page["x"])
+    out = []
+    for at, _, src in find_tables(x):
+        g = grid(src)
+        n, cols = headings(g)
+        flat = [[t.strip(" *†‡.[]0123456789") for t in c] for c in cols]
+        name = next((j for j, c in enumerate(flat) if any(_PLAYER_COL.match(t) for t in c)), None)
+        if not n or name is None or _NO_PLAYERS.search(_section(x, at)):
+            continue
+        yc = next((j for j, c in enumerate(flat) if j != name and any(_YEARS_COL.match(t) for t in c)), None)
+        rows = []
+        for r in g[n:]:
+            title = _person(r[name])[0] if name < len(r) and r[name].own else None
+            if not title:
+                continue
+            s, e, _ = years(r[yc]) if yc is not None and yc < len(r) else (None, None, None)
+            figures = {}
+            for j, c in enumerate(r):
+                if j not in (name, yc) and c.own and (v := re.fullmatch(r"\W*(\d{1,4})(?:\s*\((\d{1,4})\))?\W*", plain(c).replace(",", ""))):
+                    figures[str(j)] = int(v[1])
+                    if v[2]:
+                        figures[f"{j}b"] = int(v[2])
+            if figures:
+                rows.append({"title": title, "start": s, "end": e, "figures": figures})
+        if len(rows) >= 4:
+            out.append({"section": _section(x, at), "heads": [" / ".join(c) for c in cols], "rows": rows})
+    return {"team": m.group(1), "tables": out} if out else None
+
+
+def read_caps_list(page):
+    """The men with 100 caps or more, by FIFA's count: often newer than their own pages."""
+    if page["t"] != "List of men's footballers with 100 or more international caps":
+        return None
+    for _, _, src in find_tables(strip_noise(page["x"])):
+        g = grid(src)
+        n, cols = headings(g)
+        flat = [" ".join(c).strip().lower() for c in cols]
+        if n and "player" in flat and "caps" in flat and len(g) > 100:
+            p, c = flat.index("player"), flat.index("caps")
+            rows = [{"title": t, "caps": v} for r in g[n:] if len(r) > max(p, c) and (t := _person(r[p])[0]) and (v := integer(r[c])) and v >= 100]
+            return {"rows": rows} if rows else None
+    return None
+
+
+_CLUB_FIGURES = re.compile(r"\[\[([^\[\]|]+)(?:\|[^\[\]]*)?\]\]['}\s]*\((\d+)/(\d+)\)")
+
+
+def read_scorer_list(page):
+    """All-time scorers of a league that give each club: "Lazio (143/227)" on "List of Serie A players with 100 or more goals" is 143 goals in 227 matches."""
+    if not re.search(r"scorers|100 or more goals", page["t"]) or _NOT_SENIOR.search(page["t"]) or re.search(r"(?i)\bcup\b|champions|uefa|libertadores|copa|\bcaf\b|\bafc\b|internation|by country", page["t"]):
+        return None
+    out = []
+    for _, _, src in find_tables(strip_noise(page["x"])):
+        g = grid(src)
+        n, cols = headings(g)
+        heads = [" ".join(c) for c in cols]
+        name = next((j for j, c in enumerate(cols) if any(_PLAYER_COL.match(t.strip()) for t in c)), None)
+        if name is None or not any("goals/apps" in h.lower() for h in heads):
+            continue
+        for r in g[n:]:
+            title = _person(r[name])[0] if name < len(r) else None
+            clubs = [(title_of(m[1]), int(m[2]), int(m[3])) for c in r for m in _CLUB_FIGURES.finditer(c)]
+            if title and clubs:
+                out.append({"title": title, "clubs": clubs})
+    return {"rows": out} if out else None
 
 
 def read_manager_list(page):

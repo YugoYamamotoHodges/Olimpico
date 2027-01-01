@@ -843,10 +843,14 @@ class Builder:
         detail = (p.get("position_text") if p else None) or (tp["sub_position"] if tp else None)
         line = {t for t, (a, b) in ctx.states.items() if ctx.countries.row[ctx.teams[t]["country"]]["name"] != "Montenegro"}
         whole = next((r["line_total"] for r in rows if r["team_id"] in line and r.get("line_total")), None)
-        def total(what):                               # Yugoslavia, Serbia and Montenegro and Serbia count as one team, as FIFA counts them
-            if not main_nat or main_nat["team_id"] not in line:
-                return main_nat and main_nat[what]
-            return add_up(r[what] for r in rows if r["team_id"] in line) or whole and whole[what == "league_goals"]
+        def side(t):                                   # the Soviet Union and Russia, East Germany and Germany, Yugoslavia and Serbia count as one team, as FIFA counts them
+            c = ctx.teams[t]["country"]
+            while ctx.countries.row.get(c, {}).get("successor_id"):
+                c = ctx.countries.row[c]["successor_id"]
+            return c
+        same = [r for r in rows if ctx.teams[r["team_id"]]["kind"] == "national" and side(r["team_id"]) == side(main_nat["team_id"])] if main_nat else []
+        def total(what):
+            return add_up(r[what] for r in same) or (whole[what == "league_goals"] if whole and main_nat and main_nat["team_id"] in line else main_nat and main_nat[what])
         out["players"].append({"player_id": pid, **base, "position": pos, "position_detail": detail, "foot": foot, "height_cm": height, "career_start": c_start, "career_end": c_end if not c_start or not c_end or c_end >= c_start else None, "is_active": int(active),
                                "current_team_id": current, "current_number": number if number and number < 1000 else None, "national_team_id": main_nat["team_id"] if main_nat else None, "caps": total("league_appearances"),
                                "international_goals": total("league_goals"), "transfermarkt_id": tm_id, "page_checked": p["ts"][:10] if p else None})
@@ -2247,8 +2251,10 @@ def main():
     log(f"competitions: {len(b.out['competitions']):,}")
     b.ctx.placed, b.ctx.league_land, b.ctx.homonym = b.placed, b.league_land, b.homonym
     b.people()
-    done = totals.from_lists(b.ctx.club_lists, b.out["player_teams"], {r["wikipedia_title"]: r["player_id"] for r in b.out["players"] if r["wikipedia_title"]}, {r["player_id"] for r in b.out["players"] if r["position"] == "Goalkeeper"}, b.issues)
-    log("figures from the clubs' own lists: " + ", ".join(f"{k} {v:,}" for k, v in done.most_common()))
+    known = b.out["player_teams"], {r["wikipedia_title"]: r["player_id"] for r in b.out["players"] if r["wikipedia_title"]}, {r["player_id"] for r in b.out["players"] if r["position"] == "Goalkeeper"}, b.issues
+    for what, done in (("the clubs' own lists", totals.from_lists(b.ctx.club_lists, *known)), ("the clubs' pages of records", totals.from_records(b.ctx.club_tables, *known)), ("the leagues' all-time scorers", totals.from_scorers(b.ctx.scorer_lists, *known))):
+        log(f"figures from {what}: " + ", ".join(f"{k} {v:,}" for k, v in done.most_common()))
+    log(f"caps raised to the figure in the list of men with 100 caps: {totals.from_caps(b.ctx.caps_list, b.out['players'], b.out['player_teams'], b.issues):,}")
     b.settle_births()
     b.settle_managers()
     places.lives()

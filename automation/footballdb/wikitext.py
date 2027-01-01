@@ -182,9 +182,9 @@ _EXT = re.compile(r"\[(?:https?:)?//[^\s\]]+\s*([^\]]*)\]")
 def plain(text, keep_lines=False):
     """What a reader sees: links become their label, templates their text, tags and quote marks go."""
     t = expand(strip_noise(text or ""))
+    t = LINK.sub(lambda m: (m.group(2) if m.group(2) else m.group(1).lstrip(":")), t)       # before the line breaks: [[Northern Premier League|Northern<br>Premier]]
     t = _TAG_BREAK.sub("\n", t)
     t = _TAG.sub("", t)
-    t = LINK.sub(lambda m: (m.group(2) if m.group(2) else m.group(1).lstrip(":")), t)
     t = _EXT.sub(r"\1", t)
     t = re.sub(r"'{2,}", "", t)
     t = html.unescape(t).replace("\u00a0", " ").replace("\u200e", "").replace("\u200b", "").replace("\u00ad", "").replace("\ufeff", "")

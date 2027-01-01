@@ -1,5 +1,6 @@
+import lists
 from people import Issues
-from totals import from_lists, what_it_counts
+from totals import from_caps, from_lists, from_records, from_scorers, what_it_counts
 
 
 def row(pid, league, every=None, cover=None, years=(1980, 1988), **more):
@@ -47,3 +48,48 @@ def test_a_league_list_fills_the_league():
     gap = row(50, None)
     from_lists([("List of X players", 2024, 1, [line(i, 100 + i) for i in range(1, 9)] + [line(50, 88, 19)])], WHOLE + [gap], {f"P{i}": i for i in range(60)}, set(), Issues())
     assert (gap["league_appearances"], gap["league_goals"], gap["all_appearances"]) == (88, 19, None)
+
+
+def test_a_page_of_records():
+    """"List of FC Porto records and statistics": the last column of "Most appearances" holds all matches with the goals in brackets, and nobody has to say so."""
+    page = {"t": "List of FC Porto records and statistics", "x": """== Players ==
+=== Most appearances ===
+{| class="wikitable"
+! Rank !! Name !! Years !! League !! Total
+|-
+""" + "|-\n".join(f"| {k} || [[Man {k}]] || 1981–1990 || {200 + k} ({k}) || {300 + k} ({2 * k})\n" for k in range(1, 9)) + "|}"}
+    got = lists.read_club_records(page)
+    assert got["team"] == "FC Porto" and got["tables"][0]["rows"][0] == {"title": "Man 1", "start": 1981, "end": 1990, "figures": {"0": 1, "3": 201, "3b": 1, "4": 301, "4b": 2}}
+    tables = [[(q["title"], q) for q in t["rows"]] for t in got["tables"]]
+    year = (1981, 1990)
+    rows = [row(k, 200 + k, 300 + k, "whole spell", year, league_goals=k) for k in range(1, 7)] + [row(k, 200 + k, years=year, league_goals=k) for k in (7, 8)]
+    for r in rows[:6]:
+        r["all_goals"] = 2 * r["player_id"]
+    done = from_records([(page["t"], 2026, 1, tables)], rows, {f"Man {k}": k for k in range(1, 9)}, {8}, Issues())
+    assert [(r["all_appearances"], r["all_goals"], r["totals_cover"]) for r in rows[6:]] == [(307, 14, "whole spell"), (308, None, "whole spell")]       # a goalkeeper's figure may be goals let in
+    assert done["totals filled"] == 2 and done["goals filled"] == 1 and done["different"] == 0
+    few = [row(k, 200 + k, 300 + k, "whole spell", year) for k in range(1, 4)] + [row(7, 207, years=year)]
+    from_records([(page["t"], 2026, 1, tables)], few, {f"Man {k}": k for k in range(1, 9)}, set(), Issues())
+    assert few[3]["all_appearances"] is None           # three known men are not enough to tell
+
+
+def test_men_with_100_caps():
+    """Christopher Katongo's own page has 97 caps, FIFA's list 102. Ulf Kirsten won 49 of his 100 for East Germany."""
+    men = [{"player_id": i, "wikipedia_title": f"P{i}", "national_team_id": 1, "caps": n} for i, n in ((1, 97), (2, 100), (3, 130))]
+    rows = [row(1, 97), row(2, 51), row(3, 130)]
+    assert from_caps({"P1": 102, "P2": 101, "P3": 121}, men, rows, Issues()) == 2
+    assert [m["caps"] for m in men] == [102, 101, 130] and [r["league_appearances"] for r in rows] == [102, 51, 130]
+
+
+def test_scorers_of_a_league():
+    page = {"t": "List of Eredivisie top scorers", "x": """{| class="wikitable"
+! Rank !! Player !! Goals !! Apps !! Club(s) (goals/apps)
+|-
+| 9 || {{flagicon|NED}} [[Leo van Veen]] || 174 || 511 || {{nowrap|[[FC Utrecht|Utrecht]] (160/468)}}, {{nowrap|'''[[AFC Ajax|Ajax]]''' (14/43)}}
+|}"""}
+    got = lists.read_scorer_list(page)["rows"]
+    assert got == [{"title": "Leo van Veen", "clubs": [("FC Utrecht", 160, 468), ("AFC Ajax", 14, 43)]}]
+    assert lists.read_scorer_list({**page, "t": "List of UEFA Champions League top scorers"}) is None            # those are no league matches
+    empty, known = row(1, None), {**row(1, 50), "team_id": 2}
+    from_scorers([("List of Eredivisie top scorers", "P1", [(1, 160, 468), (2, 14, 43), (3, 1, 1)])], [empty, known], {"P1": 1}, set(), Issues())
+    assert (empty["league_appearances"], empty["league_goals"], empty["sources"]) == (468, 160, "WSL") and known["league_appearances"] == 50

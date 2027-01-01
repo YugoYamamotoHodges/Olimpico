@@ -172,7 +172,7 @@ CREATE TABLE players (
   current_team_id    INTEGER REFERENCES teams(team_id),
   current_number     SMALLINT,
   national_team_id   INTEGER REFERENCES teams(team_id),  -- the senior national team he won most caps for
-  caps               SMALLINT,                          -- caps and goals for that team; Yugoslavia, Serbia and Montenegro and Serbia are added up, as FIFA does
+  caps               SMALLINT,                          -- caps and goals for that team; a country that is gone and its successor (East Germany and Germany, Yugoslavia and Serbia) are added up, as FIFA does
   international_goals SMALLINT,
   wikidata_id        TEXT,                              -- Q + player_id
   wikipedia_title    TEXT UNIQUE,
