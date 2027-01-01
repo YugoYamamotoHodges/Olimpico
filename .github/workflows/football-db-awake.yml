@@ -1,0 +1,32 @@
+# Keeps the football database (automation/footballdb) from being paused. Supabase pauses a free project that gets too little use over a week;
+# "a few requests a day is usually enough to keep a project running" (https://supabase.com/kb/faqs/platform/free-project-pausing).
+# The database's address is the secret FOOTBALL_DATABASE_URL. The repo is public, so the log shows counts only.
+name: Keep the football database awake
+
+on:
+  schedule:
+    - cron: "23 1,7,13,19 * * *"     # four times a day
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: football-db-awake
+  cancel-in-progress: false
+
+jobs:
+  ask:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Ask three small questions
+        env:
+          DATABASE_URL: ${{ secrets.FOOTBALL_DATABASE_URL }}
+          PGCONNECT_TIMEOUT: "30"
+        run: |
+          if [ -z "$DATABASE_URL" ]; then echo "The secret FOOTBALL_DATABASE_URL isn't set yet: nothing to do."; exit 0; fi
+          for table in players teams managers; do
+            # psql's own messages name the server, so they stay out of this public log
+            psql "$DATABASE_URL" --no-psqlrc -At -v ON_ERROR_STOP=1 -c "SELECT '$table: ' || count(*) FROM football.$table" 2>/dev/null \
+              || { echo "::error::The football database doesn't answer. Is the project paused, or has its password changed?"; exit 1; }
+          done
