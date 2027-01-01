@@ -3,7 +3,7 @@
    birth years) plus Wikidata for position and nationality. Each one then goes through the same checks as every other prompt
    (300-answer cap, enough household names, Claude's wrong/missing review, difficulty and fun rating). */
 import { createHash } from "node:crypto";
-import { refdb, activeSince, IS_PLAYER, NOT_WOMEN } from "./engine.mjs";
+import { refdb, activeSince, playsAt, IS_PLAYER, NOT_WOMEN } from "./engine.mjs";
 import { CLUB_LIST, NATIONS_LIST } from "./catalog.mjs";
 import { ask, AUDIENCE, MODELS } from "./ai.mjs";
 
@@ -44,7 +44,8 @@ export function runRecipe(r) {
   if (!set) return { error: "a recipe needs at least one team or league" };
   if (r.bornFrom) set = new Set([...set].filter(q => +born[q] >= +r.bornFrom));
   const post = [IS_PLAYER, NOT_WOMEN];
-  if (r.position) { const p = POSITION_QID[String(r.position).toLowerCase()]; if (!p) return { error: "unknown position" }; post.push(`?item p:P413/ps:P413 ?pp . ?pp wdt:P279* wd:${p} .`); }
+  if (r.position) { const p = POSITION_QID[String(r.position).toLowerCase()]; if (!p) return { error: "unknown position" };
+    if (db.positions) set = new Set([...set].filter(q => playsAt(q, p))); else post.push(`?item p:P413/ps:P413 ?pp . ?pp wdt:P279* wd:${p} .`); }
   if (r.nationality) { const n = NATIONALITY[r.nationality]; if (!n) return { error: "unknown nationality " + r.nationality }; post.push(`{ ?item wdt:P1532 wd:${n} } UNION { ?item wdt:P27 wd:${n} }`); }
   return { qids: set, apps, post: post.join("\n  "), Y };
 }

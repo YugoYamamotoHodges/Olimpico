@@ -20,6 +20,7 @@ import { confirmStar, STAR_CHECK, offDay } from "./star.mjs";
 import { REPLACED } from "./bank.mjs";
 import { writePrompts, recipeIdea } from "./recipes.mjs";
 import { maint, rework } from "./maint.mjs";
+import { recheck } from "./recheck.mjs";
 import { describe, fillDay, addDays, etToday, ENT_GAP } from "./plan.mjs";
 
 const SB_URL = process.env.SUPABASE_URL || "https://qoizyuoqcjldpcxpkzdg.supabase.co";
@@ -73,6 +74,16 @@ async function write(row) {
   if (error) throw new Error("Supabase write failed: " + error.message);
 }
 
+/* an earlier draft meets the football database once more before it gets a day (recheck.mjs); if that fails, it stays as it was */
+async function refresh(row) {
+  const old = { answers: row.answers, meta: row.meta };
+  try {
+    const r = await recheck(row);
+    if (r.used && r.added.length + r.removed.length) { checkedDrafts++; say(`- football database: ${row.q}: +${r.added.length}${r.added.length ? ` (${r.added.slice(0, 8).join(", ")})` : ""} · −${r.removed.length}${r.removed.length ? ` (${r.removed.slice(0, 8).join(", ")})` : ""}`); }
+  } catch (e) { Object.assign(row, old); console.log(`  football database check failed for ${row.id}: ${e.message}`); }
+}
+let checkedDrafts = 0;
+
 /* ---------- ideas that failed the difficulty check rest for a while before being retried ---------- */
 const skip = existsSync(SKIP_FILE) ? JSON.parse(readFileSync(SKIP_FILE, "utf8")) : {};
 const today = etToday(), tomorrow = addDays(today, 1);
@@ -99,6 +110,7 @@ async function approvePlanned(from, to, title) {
     if (row.template === "award" && row.answers.length < 15) { row.status = "cut"; row.updated_at = new Date().toISOString(); await write(row); say(`- cut (only ${row.answers.length} winners on Wikidata, real list is longer): ${row.q}`); continue; }
     let slot = row.meta.plan.slot; if (taken[day].has(slot)) { slot = 0; while (taken[day].has(slot)) slot++; }
     if (slot > 6) { say(`- ${day} is full, left as a draft: ${row.q}`); continue; }
+    await refresh(row);
     let star; try { star = await confirmStar(row); } catch (e) { say(`- not checked this run (${e.message}), left as a draft: ${row.q}`); continue; }
     if (!star) { say(`- no Olímpico answer could be confirmed, left as a draft: ${row.q}`); continue; }
     row.status = "approved"; row.day = day; row.slot = slot; taken[day].add(slot);
@@ -241,6 +253,7 @@ async function main() {
     if (Date.now() - started > BUDGET_MS) return { ok: false, reason: "out of time this run", quiet: true };
     if (idea.reuse) {
       const row = await fullRow(idea.reuse);
+      await refresh(row);
       let star; try { star = await confirmStar(row); } catch (e) { return { ok: false, reason: e.message }; }
       if (!star) return { ok: false, reason: "no Olímpico answer could be confirmed" };
       return { ok: true, reuse: idea.reuse, row, spec: { ents: idea.ents }, diff: { known: 99 } };
@@ -310,6 +323,7 @@ async function main() {
     `Olímpico autopilot · ${MODE}${DRY ? " · DRY RUN (nothing saved)" : ""} · today ${today} (Eastern)`,
     ...report.map(([day, status, lines]) => `${day} · ${status}` + (lines.some(l => l.startsWith("⚠️")) ? " · short (see the private report)" : "")),
     unused,
+    ...(checkedDrafts ? [`Drafts corrected with the football database: ${checkedDrafts}`] : []),
     `AI spend this month $${aiSpent().usd.toFixed(2)}`,
     ...(keyRejected() ? [`⚠️ Claude is off: ${claudeOffReason()}. Until then only prompts whose Olímpico two sources agree on can be scheduled.`] : []),
   ]);

@@ -53,13 +53,21 @@ jobs:
           key: autopilot-state-${{ github.run_id }}
           restore-keys: autopilot-state-
       # the weekly reference database (automation/refdb): cleaned, multi-source club and national-team lists,
-      # kept in private Supabase Storage (not in this public repo)
+      # kept in private Supabase Storage (not in this public repo, and not in state/, which goes into the Actions cache:
+      # a pull request from a fork can read that)
       - name: Fetch the reference database
-        run: mkdir -p state && node refstore.mjs download state/refdb.json
+        run: mkdir -p state && rm -f state/refdb.json && node refstore.mjs download "$RUNNER_TEMP/refdb.json"
         env:
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+      # the football database (automation/footballdb, its own private Supabase project) replaces the lists it knows better;
+      # without the secret, or when it doesn't answer, the weekly lists are used as they are
+      - name: Read the football database
+        continue-on-error: true
+        run: node footballref.mjs "$RUNNER_TEMP/refdb.json"
+        env:
+          FOOTBALL_DATABASE_URL: ${{ secrets.FOOTBALL_DATABASE_URL }}
       - name: Fill the schedule
-        run: node fill.mjs
+        run: REFDB_FILE="$RUNNER_TEMP/refdb.json" node fill.mjs
         env:
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
           MODE: ${{ github.event_name == 'schedule' && (github.event.schedule == '30 2 * * *' && 'night' || 'plan') || inputs.mode || 'plan' }}

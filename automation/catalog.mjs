@@ -184,26 +184,31 @@ const DECADES = [1990, 2000, 2010, 2020];
 const REF_FUN = {};
 /* earliest era (1990 at the earliest) that keeps the list within the cap: returns { qids, Y } or null */
 const born = () => (refdb() && refdb().born) || {};
-function pickEra(key, test, min, filter = () => true) {
+/* at: that era and no other, whatever the size (a stored prompt being checked again, see recheck.mjs) */
+function pickEra(key, test, min, filter = () => true, at = null) {
+  if (at) return { qids: qidSet(ready(key).filter(r => filter(r) && test(r, at, +born()[r[0]] || null))), Y: at };
   for (const Y of ERAS) { const rs = ready(key).filter(r => filter(r) && test(r, Y, +born()[r[0]] || null)); if (rs.length <= CAP) return rs.length >= min ? { qids: qidSet(rs), Y } : null; }
   return null;
 }
-for (const [name, id] of CLUBS) for (const L of ["Z", "Q", "X", "J", "K", "V", "W", "Y"]) REF_FUN[`letter-${id.toLowerCase()}-${L.toLowerCase()}`] = { kind: "letter",
-  pick: async () => { const p = pickEra(id, activeSince, 15, r => norm(r[1]).includes(L.toLowerCase())); return p && { ...p, q: `Name ${aClub(name)} player with ${an(L)} in their name, since ${p.Y}`, hint: `Anywhere in the name as it's usually written. Played for the first team in ${p.Y} or later.` }; },
+for (const [name, id] of CLUBS) for (const L of ["Z", "Q", "X", "J", "K", "V", "W", "Y"]) REF_FUN[`letter-${id.toLowerCase()}-${L.toLowerCase()}`] = { kind: "letter", team: id,
+  pick: async at => { const p = pickEra(id, activeSince, 15, r => norm(r[1]).includes(L.toLowerCase()), at); return p && { ...p, q: `Name ${aClub(name)} player with ${an(L)} in their name, since ${p.Y}`, hint: `Anywhere in the name as it's usually written. Played for the first team in ${p.Y} or later.` }; },
   keep: r => norm(r.name).includes(L.toLowerCase()), post: FOOTBALLER_POST, min: 15, minKnown: 8 };
-for (const n of NATIONS) for (const d of DECADES) REF_FUN[`debut-${n.id.toLowerCase()}-${d}`] = { kind: "decade",
+/* surely not that decade (a year either way is how sources differ on a winter signing) */
+const offDecade = d => r => r[6] != null && (r[6] < d - 1 || r[6] > d + 10);
+for (const n of NATIONS) for (const d of DECADES) REF_FUN[`debut-${n.id.toLowerCase()}-${d}`] = { kind: "decade", team: n.id, off: offDecade(d),
   q: `Name a player who made his ${n.label.replace(/^the /, "")} debut in the ${d}s`, hint: `First cap for the men's senior team between ${d} and ${d + 9}.`,
   qids: async () => coverage(n.id, 6) < 0.85 ? new Set() : qidSet(ready(n.id).filter(r => r[6] >= d && r[6] < d + 10)), post: FOOTBALLER_POST, min: 15, minKnown: 8 };
-for (const [name, id] of CLUBS) for (const d of DECADES) REF_FUN[`joined-${id.toLowerCase()}-${d}`] = { kind: "decade",
+for (const [name, id] of CLUBS) for (const d of DECADES) REF_FUN[`joined-${id.toLowerCase()}-${d}`] = { kind: "decade", team: id, off: offDecade(d),
   q: `Name a player who first played for ${name} in the ${d}s`, hint: `Their first spell at the club started between ${d} and ${d + 9}.`,
   qids: async () => coverage(id, 6) < 0.85 ? new Set() : qidSet(ready(id).filter(r => r[6] >= d && r[6] < d + 10)), post: FOOTBALLER_POST, min: 20, minKnown: 10 };
 const apps = r => Math.max(r[3] || 0, r[5] || 0);
 /* stat prompts count players whose first spell / debut was in 1990 or later */
-const statIdea = (key, label, col, n, min, minKnown, q, hint) => ({ kind: "stats",
-  pick: async () => { if (coverage(key, col) < 0.85) return null; const p = pickEra(key, startedSince, min, r => (col === 3 ? apps(r) : r[col] || 0) >= n); return p && { ...p, q: q(p.Y), hint: hint(p.Y) }; },
+const statIdea = (key, label, col, n, min, minKnown, q, hint) => ({ kind: "stats", team: key,
+  off: r => { const v = col === 3 ? apps(r) : r[col]; return v > 0 && v < n * 0.9; },
+  pick: async at => { if (coverage(key, col) < 0.85) return null; const p = pickEra(key, startedSince, min, r => (col === 3 ? apps(r) : r[col] || 0) >= n, at); return p && { ...p, q: q(p.Y), hint: hint(p.Y) }; },
   post: FOOTBALLER_POST, min, minKnown });
 for (const [name, id] of CLUBS) {
-  REF_FUN[`apps100-${id.toLowerCase()}`] = statIdea(id, name, 3, 100, 20, 10, Y => `Name a player with 100 or more appearances for ${name} (joined ${Y} or later)`, () => "League appearances as recorded on Wikipedia/Wikidata (Transfermarkt counts from 2012 when higher).");
+  REF_FUN[`apps100-${id.toLowerCase()}`] = statIdea(id, name, 3, 100, 20, 10, Y => `Name a player with 100 or more appearances for ${name} (joined ${Y} or later)`, () => refdb().football ? "All competitions where the total is known, otherwise league games." : "League appearances as recorded on Wikipedia/Wikidata (Transfermarkt counts from 2012 when higher).");
   REF_FUN[`goals50-${id.toLowerCase()}`] = statIdea(id, name, 4, 50, 10, 6, Y => `Name a player who scored 50 or more league goals for ${name} (joined ${Y} or later)`, () => "League goals as recorded on Wikipedia/Wikidata.");
 }
 for (const n of NATIONS) {
@@ -211,16 +216,16 @@ for (const n of NATIONS) {
   REF_FUN[`caps50-${n.id.toLowerCase()}`] = statIdea(n.id, c, 3, 50, 12, 8, Y => `Name a player with 50 or more caps for ${c} (debut ${Y} or later)`, () => "Men's senior internationals.");
   REF_FUN[`intlgoals20-${n.id.toLowerCase()}`] = statIdea(n.id, c, 4, 20, 8, 6, Y => `Name a player who scored 20 or more goals for ${c} (debut ${Y} or later)`, () => "Men's senior internationals.");
 }
-/* two leagues: Transfermarkt's league games, complete from about 2012 */
+/* two leagues: Transfermarkt's league games, complete from about 2012; with the football database, from 1990 */
 const TM_LEAGUE = { pl: ["GB1", "the Premier League"], laliga: ["ES1", "La Liga"], seriea: ["IT1", "Serie A"], bundesliga: ["L1", "the Bundesliga"], ligue1: ["FR1", "Ligue 1"],
   mls: ["MLS1", "MLS"], eredivisie: ["NL1", "the Eredivisie"], primeira: ["PO1", "Portugal's Primeira Liga"] };
 for (const [a, b] of LEAGUE_PAIRS) REF_FUN[`league-${a}-${b}`] = { kind: "league",
-  pick: async () => {
+  pick: async at => {
     const L = (refdb() && refdb().leagues) || {}, A = L[TM_LEAGUE[a][0]], B = L[TM_LEAGUE[b][0]];
     if (!A || !B) return null;
-    for (const Y of [2012, 2016, 2020]) {
+    for (const Y of at ? [at] : refdb().football ? [1990, 2000, 2010, 2016, 2020] : [2012, 2016, 2020]) {
       const q = Object.keys(A.players).filter(x => B.players[x] && +A.players[x][2] >= Y && +B.players[x][2] >= Y);
-      if (q.length <= CAP) return q.length >= 25 ? { qids: new Set(q), Y, q: `Name a player who has played in both ${TM_LEAGUE[a][1]} and ${TM_LEAGUE[b][1]} since ${Y}`, hint: `League games in both, ${Y} or later (not necessarily in the same season).` } : null;
+      if (at || q.length <= CAP) return at || q.length >= 25 ? { qids: new Set(q), Y, q: `Name a player who has played in both ${TM_LEAGUE[a][1]} and ${TM_LEAGUE[b][1]} since ${Y}`, hint: `League games in both, ${Y} or later (not necessarily in the same season).` } : null;
     }
     return null;
   }, post: FOOTBALLER_POST, min: 25, minKnown: 12 };
@@ -267,7 +272,7 @@ export const CLUB_LIST = CLUBS.map(([name, id]) => ({ name, id }));
 export const NATIONS_LIST = COUNTRIES.map(([id, label]) => ({ id, name: label.replace(/^the /, "") }));
 function refIdea(k, f) { return { family: "fun", kind: f.kind, key: "fun:" + k, make: async () => ({
     id: "fun-" + k, ents: [], q: f.q, hint: f.hint, tpl: "fun", params: { tpl: "custom", fun: k }, people: !f.things,
-    min: f.min || 12, minKnown: f.minKnown || 8, keep: f.keep, clubNames: !!f.clubNames,
+    min: f.min || 12, minKnown: f.minKnown || 8, keep: f.keep, clubNames: !!f.clubNames, funTeam: f.team || null,
     prepare: async spec => {
       let core;
       if (f.pick) { const p = await f.pick(); if (!p) return "no era from 1990 on gives between the minimum and " + CAP + " answers (or the data is too patchy)"; spec.q = p.q; spec.hint = p.hint; spec.params.era = p.Y; core = "VALUES ?item { " + [...p.qids].map(x => "wd:" + x).join(" ") + " }"; spec.source = p.qids.size; }
@@ -276,6 +281,12 @@ function refIdea(k, f) { return { family: "fun", kind: f.kind, key: "fun:" + k, 
       spec.cond = spec.params.cond = "__CORE__" + core + "__POST__" + (f.post || "");
       return null;
     } }) }; }
+/* what the reference says a stored "fun" prompt's answers are today: { team, qids, off, keep } or null when it doesn't come from it */
+export async function funAnswers(k, era) {
+  const f = REF_FUN[k]; if (!f || f.things) return null;
+  const qids = f.pick ? era && ((await f.pick(era)) || {}).qids : f.qids && await f.qids();
+  return qids && qids.size ? { team: f.team || null, qids, off: f.off || null, keep: f.keep || null } : null;
+}
 export const honoursIdea = name => refIdea(`honours-${slug(name.replace(/\s*\(.*\)$/, ""))}`, honoursFun(name));
 
 /* ---------- the catalog ---------- */

@@ -394,16 +394,17 @@ export function refdb() {
   REFDB = _exists(f) ? JSON.parse(_read(f, "utf8")) : null;
   return REFDB;
 }
-/* team key -> { ready: Map(qid -> row), flagged: Set(qid) } */
+/* team key -> { ready: Map(qid -> row), flagged: Set(qid) }. A row whose state (r[8]) is null is neither: nobody knows
+   whether he played, so he isn't added, and stays when another source has him. */
 export function refdbTeam(key) {
   const db = refdb(); const list = db && db.teams[key];
   if (!list) return null;
   const ready = new Map(), flagged = new Set();
-  for (const r of list) (r[8] ? ready.set(r[0], r) : flagged.add(r[0]));
+  for (const r of list) { if (r[8]) ready.set(r[0], r); else if (r[8] === 0) flagged.add(r[0]); }
   for (const q of ready.keys()) flagged.delete(q);
   return { ready, flagged };
 }
-export async function reconcile(rows, teamKeys, { add = true, post = `${IS_PLAYER}\n  ${NOT_WOMEN}`, views = true } = {}) {
+export async function reconcile(rows, teamKeys, { add = true, post = `${IS_PLAYER}\n  ${NOT_WOMEN}`, views = true, only = null } = {}) {
   const ts = teamKeys.map(refdbTeam);
   if (ts.some(t => !t)) return { used: false };
   const ready = new Map([...ts[0].ready].filter(([q]) => ts.every(t => t.ready.has(q))));
@@ -414,18 +415,16 @@ export async function reconcile(rows, teamKeys, { add = true, post = `${IS_PLAYE
   rows.length = 0; rows.push(...kept);
   let added = 0;
   const have = new Set(rows.map(r => r.qid));
-  const miss = [...ready.keys()].filter(q => !have.has(q));
+  const miss = [...ready.keys()].filter(q => !have.has(q) && (!only || only(q)));   /* only: a position, an era */
   if (add && miss.length) {
     const extra = await buildRows("__CORE__VALUES ?item { " + miss.map(q => "wd:" + q).join(" ") + " }__POST__" + post, [], { views });
     const names = new Set(rows.map(r => norm(r.name)));
     for (const e of extra) if (!names.has(norm(e.name))) { rows.push(e); names.add(norm(e.name)); added++; }
   }
-  const count = new Map();
-  for (const r of rows) for (const k of new Set([r.name, ...r.al].map(norm))) count.set(k, (count.get(k) || 0) + 1);
-  for (const r of rows) r.al = r.al.filter(a => count.get(norm(a)) === 1);
+  uniqueAliases(rows);
   for (const r of rows) {
     const ms = ts.map(t => t.ready.get(r.qid));
-    const srcs = ms.filter(Boolean).map(x => x[2].split(",").length); r.c = srcs.length === ts.length && Math.min(...srcs) >= 2 ? "both" : "wd";
+    const srcs = ms.filter(Boolean).map(x => x[2].split(",").length); r.c = srcs.length === ts.length && Math.min(...srcs) >= 2 && ms.every(m => m[9] !== 0) ? "both" : "wd";   /* m[9]: the football database's own "sure" mark */
     /* appearances: the most any source records (Wikidata league games or Transfermarkt games since 2012); for two clubs, the smaller */
     const ap = ms.map(m => (m ? Math.max(m[3] || 0, m[5] || 0) : 0));
     if (ms.every(Boolean) && Math.min(...ap) > 0) { r.apps = Math.min(...ap); r.v = true; }
@@ -433,6 +432,39 @@ export async function reconcile(rows, teamKeys, { add = true, post = `${IS_PLAYE
     r.assoc = assocFactor(r.apps);
   }
   return { used: true, dropped, added, both: rows.filter(r => r.c === "both").length };
+}
+
+/* the positions the football database gives a player ("MF": midfielder first, then forward), by Wikidata's position ids;
+   null when it doesn't know him */
+const POS_LETTER = { Q201330: "G", Q336286: "D", Q193592: "M", Q280658: "F" };
+/* main: as his first position */
+export function playsAt(qid, pos, main = false) { const p = ((refdb() || {}).positions || {})[qid]; return p ? (main ? p[0] === POS_LETTER[pos] : p.includes(POS_LETTER[pos])) : null; }
+
+/* letter, decade and number prompts about one team: whoever the football database isn't sure about can't be the Olímpico */
+export function doubtUnsure(rows, key) {
+  const db = refdb(); if (!db || !db.football || !db.teams[key]) return;
+  const sure = new Set(db.teams[key].filter(r => r[9]).map(r => r[0]));
+  for (const r of rows) if (!r.c && !sure.has(r.qid)) r.c = "unsure";
+}
+
+/* managers: mark the ones the football database is sure about, and add those Wikipedia's category misses */
+export async function checkManagers(rows, club) {
+  const list = ((refdb() || {}).managers || {})[club];
+  if (!list) return { used: false };
+  const sure = new Set(list.filter(m => m[4]).map(m => m[0])), have = new Set(rows.map(r => r.qid));
+  for (const r of rows) r.c = sure.has(r.qid) ? "both" : "wd";
+  const miss = [...sure].filter(q => !have.has(q)), names = new Set(rows.map(r => norm(r.name)));
+  let added = 0;
+  if (miss.length) for (const e of await buildRows("__CORE__VALUES ?item { " + miss.map(q => "wd:" + q).join(" ") + " }__POST__", [], { views: false }))
+    if (!names.has(norm(e.name))) { e.c = "both"; rows.push(e); names.add(norm(e.name)); added++; }
+  uniqueAliases(rows);
+  return { used: true, added, both: rows.filter(r => r.c === "both").length };
+}
+/* aliases are made per batch: drop any that fit more than one answer */
+export function uniqueAliases(rows) {
+  const count = new Map();
+  for (const r of rows) for (const k of new Set([r.name, ...r.al].map(norm))) count.set(k, (count.get(k) || 0) + 1);
+  for (const r of rows) r.al = r.al.filter(a => count.get(norm(a)) === 1);
 }
 
 /* AI estimates (r.l, % of players expected to give the answer) come from ai.mjs; this floor stands in for answers it didn't rate */

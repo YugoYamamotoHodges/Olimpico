@@ -3,7 +3,7 @@
    data (Wikidata / Wikipedia / reference database) → names tidied → reference-database check → era (1990 at the earliest)
    chosen so the list has at most CAP answers → Claude's review (wrong / missing answers) → Claude's share estimates → difficulty check.
    Returns { ok, answers, diff } or { ok: false, reason, skipDays }. */
-import { norm, cleanLabel, assocFactor, buildRows, fetchViews, difficulty, crossCheck, titleNames, clubNames, reconcile, refdbTeam, eraFilter, CAP, ERAS, refdb, activeSince } from "./engine.mjs";
+import { norm, cleanLabel, assocFactor, buildRows, fetchViews, difficulty, crossCheck, titleNames, clubNames, reconcile, refdbTeam, eraFilter, CAP, ERAS, refdb, activeSince, playsAt, checkManagers, doubtUnsure } from "./engine.mjs";
 import { review, recall, findItems } from "./ai.mjs";
 import { wikipediaSays, titleOf } from "./wiki.mjs";
 
@@ -35,12 +35,20 @@ export async function buildIdea(s, log = console.log) {
   if (s.keep) answers = answers.filter(s.keep);
   if (s.annotate) { s.annotate(answers); for (const r of answers) if (r.apps > 0) r.assoc = assocFactor(r.apps); }
 
-  const rk = s.refdbTeams && refdbTeam(s.refdbTeams[0]) ? await reconcile(answers, s.refdbTeams, { add: s.refdbAdd !== false, views: false }) : { used: false };
+  /* a position prompt: the football database knows everybody's positions, so it can add players too (Wikidata lists most
+     wingers as midfielders only); the weekly lists don't have positions and only remove */
+  const pos = s.params && s.params.pos, canAdd = !!(pos && (refdb() || {}).positions);
+  const rk = s.refdbTeams && refdbTeam(s.refdbTeams[0]) ? await reconcile(answers, s.refdbTeams, { add: s.refdbAdd !== false || canAdd, only: canAdd ? q => playsAt(q, pos) : null, views: false }) : { used: false };
+  /* the Olímpico of a position prompt has to be known for that position */
+  if (canAdd && rk.used) for (const r of answers) if (r.c === "both" && !playsAt(r.qid, pos, true)) r.c = "wd";
   if (rk.used) log(`  reference database ${s.id}: dropped ${rk.dropped} flagged · added ${rk.added} · ${rk.both} confirmed by 2+ sources`);
   else if (s.cross) {
     try { const x = await s.cross(); const cr = await crossCheck(answers, x.cats, { extras: x.extras !== false }); if (cr.checked) log(`  cross-check ${s.id}: ${cr.both} on both · ${cr.wd} Wikidata only · ${cr.added} added`); }
     catch (e) { log(`  cross-check ${s.id} failed: ${e.message}`); }
   }
+
+  if (s.funTeam) doubtUnsure(answers, s.funTeam);
+  if (s.tpl === "managers") { const m = await checkManagers(answers, s.params.a.id); if (m.used) log(`  football database ${s.id}: added ${m.added} managers · ${m.both} of ${answers.length} confirmed`); }
 
   /* era and cap */
   if (s.era) {

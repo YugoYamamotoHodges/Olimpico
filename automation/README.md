@@ -58,3 +58,11 @@ cd automation && npm ci
 DRY_RUN=1 DAYS_AHEAD=2 node fill.mjs     # builds and reports, saves nothing
 npm test                                 # planner tests
 ```
+
+## The football database as reference
+
+`footballref.mjs` runs before every plan. It asks the football database (`footballdb/`, in its own private Supabase project, GitHub secret `FOOTBALL_DATABASE_URL`) for the autopilot's clubs and countries and writes the result over the weekly reference lists: who really played, in which years, how often, where on the pitch, in which leagues, and who managed whom. If the secret is missing or the database doesn't answer, the weekly lists are used as before. Only counts are printed.
+
+* New prompts about clubs, pairs of clubs, national teams, leagues, letters, decades, games, goals and managers get their answers checked against it, and their Olímpico needs a record the database is sure of.
+* `recheck.mjs` does the same for drafts made earlier, just before they get a day: who never played goes out, who is missing comes in. It makes no Claude calls and leaves reviewed prompts and bank prompts alone.
+* Not covered yet: trophies and awards, squads of one season or tournament, goals against somebody, and the hand-made bank prompts.
