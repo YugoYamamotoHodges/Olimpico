@@ -59,7 +59,7 @@ WENT_DOWN = {"Iceland": (1996, ((r"^(?:1\. ?deild(?!.*kvenna)|first division)", 
 _ELSEWHERE = re.compile(r"(?i)highland|junior|\beast|\bsouth|\bwest|\bnorth|\bcup\b|women|regional|youth|reserve")
 # a page about a whole system of leagues; the words of the link ("Second Division") say which one is meant. The years are those in which it had one division only.
 SYSTEMS = {"English Football League": [(1, 1888, 1891)], "Scottish Football League": [(1, 1890, 1892)], "National League (English football)": [(5, 1979, 2003)], "League of Ireland": [(1, 1921, 1984)],
-           "United Soccer League": [], "Northern Ireland Football League": []}
+           "United Soccer League": [], "Northern Ireland Football League": [], "Scottish Professional Football League": []}
 # the box gives only today's level. Checked against the history that each of these pages tells.
 LEVELS = {"Danish 1st Division": [(1, 1945, 1990), (2, 1991, None)], "Danish 2nd Division": [(2, 1945, 1990), (3, 1991, None)],      # the Superliga was put on top in 1991
           "Azadegan League": [(1, 1991, 2000), (2, 2001, None)], "Indian Football League": [(1, 2007, 2021), (2, 2022, None)],

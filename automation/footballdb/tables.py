@@ -283,7 +283,7 @@ def _added_up(r, i, groups, total, spans, vals):
             continue
         cells = [r[g[k]] for g in groups.values() if g is not total and k in g]
         figures = [v if (v := integer(c)) is not None else 0 if _NIL.fullmatch(plain(c)) else None for c in cells]
-        fair = len(cells) > 1 and None not in figures and not any(_APART.search(t) or _TOTAL.match(t) and g is not total for t, g in groups.items())
+        fair = len(cells) > 1 and None not in figures and any(integer(c) is not None for c in cells) and not any(_APART.search(t) or _TOTAL.match(t) and g is not total for t, g in groups.items())
         if vals[k] is not None or _NIL.fullmatch(plain(r[total[k]])):
             out[k] = vals[k], sum(figures) if fair else None, any(not plain(c).strip() for c in cells)
     return out

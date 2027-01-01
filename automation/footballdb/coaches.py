@@ -34,6 +34,13 @@ def _match(spells, team, start, end, slack=1, src=None):
     return same[0] if len(same) == 1 else None
 
 
+def _there(s, first, last):
+    """Was he in this job on some day between these two? What is known only as a year stands for all of it."""
+    begun = (s["from"] if s["from"] and s["from_p"] != "year" else None) or f"{s['start'] or 0:04d}-01-01"
+    ended = "9999" if s["open"] or not (s["to"] or s["end"]) else s["to"] if s["to"] and s["to_p"] != "year" else f"{s['end'] or _year(s['to'])}-12-31"
+    return begun <= last and ended >= first
+
+
 def only_spelt_differently(ctx, a, b):
     """a is only a name, b a club we know: 'Bangu AC' without a link is Bangu Atlético Clube, but 'São Bento-SC' is not the São Bento of São Paulo."""
     if a < ONLY_A_NAME or b >= ONLY_A_NAME:
@@ -189,6 +196,10 @@ def managing(p, mid, title, wd, ctx, issues, around, nations=()):
         elif r["games"] >= (8 if any(x["team"] == t for x in staff) else 3) and r.get("known", True):          # an assistant who sat there for a game or two while the manager was suspended never had the job
             s = add(t, _year(r["first"]), _year(r["last"]), False, "manager" if r["games"] >= 10 and not any(x["team"] == t for x in staff) else "caretaker", "T")
             s["from"], s["to"], s["from_p"], s["to_p"] = r["first"], r["last"], "month", "month"
+        for first, last, games in r.get("seasons", ()) if s else ():      # Jordi Cruyff stood in at Maccabi Tel Aviv in January 2017 and came back as manager that summer
+            if games >= 5 and r.get("known", True) and not any(_there(x, first, last) for x in heads if x["team"] == t):
+                x = add(t, _year(first), _year(last), False, "manager" if games >= 10 else "caretaker", "T")
+                x["from"], x["to"], x["from_p"], x["to_p"] = first, last, "month", "month"
     one_job(heads, ctx, mid, issues)
     for s in heads:
         if s["from"] and s["to"] and s["to"] < s["from"]:

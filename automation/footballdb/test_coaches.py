@@ -145,9 +145,20 @@ def test_another_spelling_only_confirms():
     assert len(_with_reports(c, [box(NEW, 2016, 2020)], [(OTHER, 147, "2016-08-28", "2020-03-15", False)])[0]) == 1
 
 
-def _with_reports(c, managed, reports):
-    c.tm_managers = {1: [(t, {"games": n, "won": n, "drawn": 0, "lost": 0, "first": a, "last": b, "known": known}) for t, n, a, b, known in reports]}
+def test_back_at_the_same_club():
+    """Jordi Cruyff took over at Maccabi Tel Aviv in January 2017 and was the manager again from that summer: his page knows the first time, the match reports know both."""
+    c = ctx()
+    first = [record(OTHER, "2017-01-02", "2017-02-06")]
+    spells = lambda *seasons, known=True, table=first: [(s["from"], s["to"], s["role"], "".join(sorted(s["src"]))) for s in _with_reports(c, [box(OTHER, 2017, 2017)], [(OTHER, sum(x[2] for x in seasons), seasons[0][0], seasons[-1][1], known, seasons)], table)[0]]
+    assert spells(("2017-01-07", "2017-02-05", 6), ("2017-06-29", "2018-05-20", 50)) == [("2017-01-02", "2017-02-06", "manager", "STW"), ("2017-06-29", "2018-05-20", "manager", "T")]
+    assert len(spells(("2017-01-07", "2017-02-05", 6), ("2017-06-29", "2018-05-20", 50), known=False)) == 1        # only the spelling of the name is alike
+    assert len(spells(("2017-01-07", "2017-02-05", 6), ("2017-06-29", "2017-07-20", 4))) == 1
+    assert len(spells(("2017-01-07", "2017-02-05", 6), ("2017-06-29", "2017-12-20", 20), table=())) == 1       # only the year is known, and it covers both
+
+
+def _with_reports(c, managed, reports, table=()):
+    c.tm_managers = {1: [(t, {"games": n, "won": n, "drawn": 0, "lost": 0, "first": a, "last": b, "known": known, "seasons": list(more[0]) if more else [(a, b, n)]}) for t, n, a, b, known, *more in reports]}
     try:
-        return managing({"managed": managed, "manager_record": [], "known_as": "Man"}, 1, "Man", None, c, Issues(), {})
+        return managing({"managed": managed, "manager_record": list(table), "known_as": "Man"}, 1, "Man", None, c, Issues(), {})
     finally:
         c.tm_managers = {}

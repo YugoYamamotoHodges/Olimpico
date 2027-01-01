@@ -378,6 +378,13 @@ def test_a_total_that_cannot_be_true():
     assert totals_of(*fine, ("Foo FC", "2004", "L1", "30", "5", "?", "?", "36", "6"))[-1] == (36, 6)
 
 
+def test_a_row_of_dashes_says_nothing():
+    """Bruno Silva at Ajax in 2010–11: no cell has a figure, so his total isn't nought but unknown."""
+    fine = [("Foo FC", str(y), "L1", "10", "1", "2", "0", "12", "1") for y in range(2000, 2004)]
+    assert totals_of(*fine, ("Foo FC", "2004", "L1", "–", "–", "–", "–", "–", "–"))[-1] == (None, None)
+    assert totals_of(*fine, ("Foo FC", "2004", "L1", "0", "0", "–", "–", "–", "–"))[-1] == (0, 0)
+
+
 def test_a_total_below_the_sum():
     """Matches: the sum. Goals: the total, unless the club's own total line fits the sum."""
     fine = [("Foo FC", str(y), "L1", "10", "1", "2", "0", "12", "1") for y in range(2000, 2004)]

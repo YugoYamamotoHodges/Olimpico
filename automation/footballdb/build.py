@@ -398,6 +398,7 @@ class Builder:
                 s[f] += r[g]
             s["first"], s["last"] = min(s["first"], r["first_date"]), max(s["last"], r["last_date"])
             s["known"] = s.get("known", False) or known
+            s.setdefault("seasons", []).append((r["first_date"], r["last_date"], r["games"]))
         for (pid, t, _), s in rows.items():
             ctx.tm_managers[pid].append((t, s))
         log(f"managers recognised in match reports: {len(ctx.tm_managers):,}")
@@ -2030,7 +2031,7 @@ class Places:
                 editions = {**v["places"].get(lg, {}), **{label: place for x, label, place in b.same_year.get((tid, y), ()) if x == lg}}
                 label = v["label"].most_common(1)[0][0]
                 label = label if not editions or label in editions else next(iter(editions))
-                place = editions.get(label) or (v["place"] if y < SEASON_NOW and len(editions) < 2 else None)
+                place = editions.get(label) or (v["place"] if y < SEASON_NOW and not editions else None)
                 self.out["team_seasons"].append((tid, label, y, lg, place, self.season_ground.get((tid, y)), "".join(x for x in "WSLT" if x in v["src"])))
                 for x, there in [(lg, editions), *((x, e) for x, e in v["places"].items() if x != lg and b.league_kind[x] == "league" and x not in b.systems)]:
                     self.more_seasons += [(tid, other, y, x, n, None, "L") for other, n in there.items() if other != label]       # 1992 and 1992–93 began in one year

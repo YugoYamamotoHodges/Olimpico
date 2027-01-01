@@ -653,8 +653,7 @@ def judge(pid, p, ev, ctx, issues, tm=None, born=None, footballer=True):
             tm_ast = add_up(r["assists"] for r in e.tm)
             all_apps, all_goals, cover = all_matches(e, w_apps, whole, tm_apps, tm_whole_spell(e, first, last, ctx))
             if all_apps is not None and apps is not None and all_apps < apps:
-                all_apps, all_goals = (None, None) if cover == "part of it" else (all_apps, all_goals)
-                cover = None if all_apps is None else "part of it"
+                all_apps = all_goals = cover = None    # fewer in all than in the league says nothing
             if tm_ast is not None:
                 assists, since = tm_ast, min(int(r["season"]) for r in e.tm)
             table_ast = add_up(r["assists"] for r in e.seasons)
