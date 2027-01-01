@@ -2,7 +2,9 @@
 
 usage: python list_ids.py pages FACTS PAGES STORE.sqlite OUT_FOLDER     everything that has a Wikipedia page
        python list_ids.py links FACTS PAGES STORE.sqlite OUT_FOLDER     after that: the teams, grounds, places and words those answers point to
-Writes team.txt, venue.txt, person.txt and other.txt for get_wikidata.py. Numbers already stored are left out.
+       python list_ids.py clubs FACTS PAGES STORE.sqlite OUT_FOLDER     the clubs and countries whose players without an English page are wanted
+       python list_ids.py players FACTS PAGES STORE.sqlite OUT_FOLDER   those players
+Writes team.txt, venue.txt, person.txt and other.txt (clubs: club.txt) for get_wikidata.py. Numbers already stored are left out.
 """
 import os
 import re
@@ -15,6 +17,10 @@ KIND = {"club": "team", "national": "team", "venue": "venue", "competition": "ot
 POINTS_TO = {                                         # property -> what kind of thing its answer is
     "P31": "other", "P413": "other", "P17": "other", "P131": "other", "P159": "other", "P276": "other", "P749": "team", "P1532": "other",
 }
+
+
+KNOWN = 6                                             # a club with pages in this many languages is one people ask about
+NOT_SENIOR = re.compile(r"(?i)\bunder-?\d\d|\bU-?\d\d\b|women|ladies|feminin|youth|academy|reserves?\b|futsal|beach| (?:II|III|B|C)$|\bolympic (?:football|soccer) team")
 
 
 def stored(path):
@@ -52,11 +58,31 @@ def from_links(store):
     return out
 
 
+def known_clubs(facts, pages, store):
+    """Clubs and national teams that people outside their own country know, the best known first."""
+    t = Titles()
+    for r in read_facts(facts, ".facts.zst"):
+        if KIND.get(r["k"]) == "team" and not NOT_SENIOR.search(r["title"]):
+            t.add(r["title"], r["page_id"], r["k"])
+    t.load_qids(pages)
+    con = db.read_only(store)
+    size = {i: int(float(v)) for i, v in con.execute("SELECT id, value FROM facts WHERE prop = 'sitelinks'")}
+    ids = {q for title in t.kind if (q := t.qid.get(t.page[title])) and size.get(q, 0) >= KNOWN}
+    asked = {i for (i,) in con.execute("SELECT id FROM done WHERE kind = 'players'")}
+    return sorted(ids - asked, key=lambda i: (-size[i], i))
+
+
 def main():
     stage, facts, pages, store, folder = sys.argv[1:6]
-    found = from_pages(facts, pages) if stage == "pages" else from_links(store)
-    done, taken = stored(store), set()
     os.makedirs(folder, exist_ok=True)
+    if stage == "clubs":
+        clubs = known_clubs(facts, pages, store)
+        with open(os.path.join(folder, "club.txt"), "w", encoding="utf8") as f:
+            f.writelines(f"Q{i}\n" for i in clubs)
+        print(f"clubs: {len(clubs):,} to ask about")
+        return
+    found = from_pages(facts, pages) if stage == "pages" else {"person": [i for (i,) in db.read_only(store).execute("SELECT DISTINCT id FROM facts WHERE prop = 'no page'")]} if stage == "players" else from_links(store)
+    done, taken = stored(store), set()
     for kind in ("team", "venue", "person", "other"):
         ids = [i for i in dict.fromkeys(found.get(kind, [])) if i not in done and i not in taken]
         taken.update(ids)

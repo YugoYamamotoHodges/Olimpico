@@ -19,11 +19,15 @@ import time
 import db
 
 # What --small leaves out. Every list of players, managers, teams and grounds stays complete; what goes is the detail behind it: each stay and each season on its own,
-# assistants, and the log of disagreements. A table that is left out isn't there at all, so a question that needs it fails instead of getting half an answer. Of the youth teams
-# the universities stay: "who played college soccer" is a question about them.
+# assistants, and the log of disagreements. A table that is left out isn't there at all, so a question that needs it fails instead of getting half an answer. Of the rest only these
+# rows stay: first teams, countries and universities ("who played college soccer" is a question about them), and the leagues of the first four levels.
 DETAIL = ("player_spells", "player_seasons", "staff_spells", "data_issues")
-PART = {"player_youth_spells": "is_college = 1"}
-SHORT = ("player_shirt_numbers", "player_leagues")         # long tables whose four-column key would take as much room as the facts: in the small edition they get a short index instead
+SENIOR = "team_id IN (SELECT team_id FROM teams WHERE team_type IN ('club', 'national', 'college'))"
+PART = {"player_teams": SENIOR, "player_shirt_numbers": SENIOR, "player_youth_spells": "is_college = 1", "player_leagues": "coalesce(level, 1) <= 4",
+        "team_seasons": "NOT EXISTS (SELECT 1 FROM competition_levels v WHERE v.competition_id = team_seasons.league_id AND v.level > 4 AND team_seasons.start_year BETWEEN coalesce(v.first_season, 0) AND coalesce(v.last_season, 9999))"}
+# Long tables whose key would take nearly as much room as the facts: in the small edition they get a short index instead (football.db has already made sure that each row occurs once).
+SHORT = {"player_shirt_numbers": "player_id", "player_leagues": "player_id", "player_positions": "player_id", "player_nationalities": "player_id", "team_seasons": "team_id",
+         "player_names": None}                              # has one already
 
 
 def packed(s, small=False):
@@ -44,7 +48,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("file")
     ap.add_argument("--schema", default="football")
-    ap.add_argument("--small", action="store_true", help="leave out " + ", ".join(DETAIL) + " and the youth clubs to save space")
+    ap.add_argument("--small", action="store_true", help="leave out " + ", ".join(DETAIL) + ", youth and second teams and leagues below the fourth level to save space")
     ap.add_argument("--drop-old", action="store_true", help="remove the old edition before loading the new one")
     a = ap.parse_args()
     if not os.environ.get("DATABASE_URL"):
@@ -58,7 +62,7 @@ def main():
     if skip:
         statements = [s for s in statements if not re.search(rf"\b(?:{'|'.join(skip)})\b", s)]
     if a.small:
-        statements += [f"CREATE INDEX ix_{t}_player ON {t} (player_id)" for t in SHORT]
+        statements += [f"CREATE INDEX ix_{t}_{c[:-3]} ON {t} ({c})" for t, c in SHORT.items() if c]
     statements = [packed(s, a.small) for s in statements]
     tables = [(t, cols) for t, cols in db.tables() if t not in skip]
     with psycopg.connect(os.environ["DATABASE_URL"], autocommit=False) as con:

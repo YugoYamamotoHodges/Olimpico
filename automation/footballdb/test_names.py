@@ -190,3 +190,38 @@ def test_one_name_in_two_spellings():
         assert spelt_alike(a, b), (a, b)
     for a, b in ("sergio rodriguez", "sergio fernandez"), ("eric bedouet", "paulo sousa"), ("marco silva", "marco rose"), ("", "x y"):
         assert not spelt_alike(a, b), (a, b)
+
+
+def test_korean_names_begin_with_the_surname():
+    from names import korean_name
+    assert korean_name("Lee Ki-hyung") == ("Ki-hyung", "Lee")
+    assert korean_name("Kim Do Hoon") == ("Do Hoon", "Kim")
+    assert korean_name("Ki-hyung Lee") is None and korean_name("Denis Laktionov") is None
+
+
+def test_a_name_in_a_list():
+    from names import person_name
+    assert [person_name(x) for x in ("Alexander Nisbet•", 'Marvin Benítez "La Perica"', "Domingo Ramos Moncada +", "Tony Brown (caretaker)", "Brian O'Neill", "N'Golo Kanté", "Cerezo")] \
+        == ["Alexander Nisbet", "Marvin Benítez", "Domingo Ramos Moncada", "Tony Brown", "Brian O'Neill", "N'Golo Kanté", "Cerezo"]
+    assert [person_name(x) for x in ("Graeme Elder ♦", "fr:Mohamed Bernou", "Aashir Vazhappill\u2063\u2063", "Bartels, Rainer", "Cardoso, Rodolfo Esteban", "Alex Williams, MBE", "Smith, Abe", "Dodgin, Snr")] \
+        == ["Graeme Elder", "Mohamed Bernou", "Aashir Vazhappill", "Rainer Bartels", "Rodolfo Esteban Cardoso", "Alex Williams", "Abe Smith", "Dodgin"]
+    assert not any(person_name(x) for x in ("}} }", "♦"))
+    assert not any(person_name(x) for x in ("Vacant", "Club committee", "Smith & Jones", "Ian Hall and Jim Poole", "Own goals", "1998", "–", None, "Board of directors", "A. N. Other"))
+
+
+def test_one_man_or_twins():
+    from names import fold, same_man
+    one = [("Nikos Peios", "Nikolaos Peios"), ("Kostas Kapetanos", "Konstantinos Kapetanos"), ("Hamza Masoudi", "Hamza Massoudi"), ("Tareq Abdullah", "Tariq Abdullah"), ("Shin Kwang-hoon", "Kwang-hoon Shin"), ("Sareth Krya", "Krya Saret"),
+           ("Zeyn Al-Abidyn S-Latef", "Zeyn S-Latef"), ("Pablo Baianinho", "Pablo"), ("Abubakar Adamu Mohamed", "Adamu Mohammed Abubakar"), ("Lim Kwan-sik", "Lim Kwan-Shik"), ("Mohamed Sohel Rana", "Md Sohel Rana"), ("Guilherme Ramos", "Gui Ramos"),
+           ("Ibrahim Al-Shoeil", "Ibrahim Al-Shuail"), ("Jilke Deconinck", "Jilke De Coninck"), ("Jon Zeberio", "Jon Ceberio"), ("Yoon Pyeong-gook", "Pyeong-guk Yun"), ("Andrew Bevin", "Andy Bevin"), ("Mohd Faizal Muhammad", "Faizal Muhamad"), ("Paul Roberts", "P. J. Roberts"), ("Imanuel Schwartz", "Manny Schwartz"), ("Gentian Gjondeda", "Genti Gjondedaj")]
+    two = [("Aleksandr Abdulkhalikov", "Aleksei Abdulkhalikov"), ("Marco Piga", "Mario Piga"), ("Kristian Zedi", "Rudolf Zedi"), ("Denis Rakhmanov", "Dmitri Rakhmanov"), ("Pak In-Chol", "Pak Yong-Chol"), ("Nam Ki-Hyung", "Nam Ki-young"), ("Park Ji-sung", "Park Jae-sung"),
+           ("Aslan Kalmanov", "Soslan Kalmanov"), ("Kacper Surowiec", "Paweł Surowiec"), ("Mehmet Oğuz", "Mehmet Özgül"), ("Federico Pistone", "Federico Gallego"), ("Ivan Lepinjica", "Igor Lepinjica"), ("Roland Wohlfarth", "Roland Grüner"), ("Marco Zampano", "Mirco Zampano"), ("Hassan Saleh", "Hussein Saleh"), ("Mohammed Ali", "Ahmed Ali"), ("Mohammed Soulah", "Mohammed Al-Shiteewi")]
+    assert [p for p in one if not same_man(fold(p[0]), fold(p[1]))] == []
+    assert [p for p in two if same_man(fold(p[0]), fold(p[1]))] == []
+
+
+def test_a_slip_in_a_birth_day():
+    from names import near_dates
+    assert near_dates("1986-05-21", "1986-05-20", 1) and near_dates("1952-05-03", "1952-03-05", 1) and near_dates("1994-07-17", "1995-07-17", 1) and near_dates("2003-07-14", "2004-01-03", 2)
+    assert near_dates("2007", "2007-03-08", 1) and near_dates("1993", "1994-01-20", 2) and not near_dates("1993", "1994-01-20", 1) and near_dates("", "1994-01-20", 2) and not near_dates("", "1994-01-20", 1)
+    assert not near_dates("1965-04-07", "1975-07-11", 5) and not near_dates("1970-12-06", "1969-11-14", 1)

@@ -1,6 +1,6 @@
 import lists
 from people import Issues
-from totals import from_caps, from_lists, from_records, from_scorers, what_it_counts
+from totals import below_the_league, from_caps, from_lists, from_records, from_scorers, what_it_counts
 
 
 def row(pid, league, every=None, cover=None, years=(1980, 1988), **more):
@@ -73,6 +73,15 @@ def test_a_page_of_records():
     assert few[3]["all_appearances"] is None           # three known men are not enough to tell
 
 
+def test_no_total_below_the_league():
+    """Karim Benyamina's box gives 26 league goals at Viktoria Berlin, his season table 25 in all."""
+    rows = [{"player_id": i, "team_id": 9, "league_appearances": la, "league_goals": lg, "all_appearances": a, "all_goals": g, "totals_cover": "whole spell"}
+            for i, (la, lg, a, g) in enumerate([(54, 26, 54, 25), (20, 3, 18, 3), (20, 3, 25, 3), (20, 3, None, None), (None, None, 18, 0)])]
+    issues = Issues()
+    assert below_the_league(rows, issues) == 2 == len(issues.rows)
+    assert [(r["all_appearances"], r["all_goals"], r["totals_cover"]) for r in rows[:3]] == [(54, None, "whole spell"), (None, None, None), (25, 3, "whole spell")]
+
+
 def test_men_with_100_caps():
     """Christopher Katongo's own page has 97 caps, FIFA's list 102. Ulf Kirsten won 49 of his 100 for East Germany."""
     men = [{"player_id": i, "wikipedia_title": f"P{i}", "national_team_id": 1, "caps": n} for i, n in ((1, 97), (2, 100), (3, 130))]
@@ -93,3 +102,35 @@ def test_scorers_of_a_league():
     empty, known = row(1, None), {**row(1, 50), "team_id": 2}
     from_scorers([("List of Eredivisie top scorers", "P1", [(1, 160, 468), (2, 14, 43), (3, 1, 1)])], [empty, known], {"P1": 1}, set(), Issues())
     assert (empty["league_appearances"], empty["league_goals"], empty["sources"]) == (468, 160, "WSL") and known["league_appearances"] == 50
+
+
+def test_players_known_only_from_the_clubs_list():
+    """ "List of Bury F.C. players (1–24 appearances)": most of them have no page. One of them links to the singer of the Beach Boys; he is the Brian Wilson we have."""
+    from collections import defaultdict
+    from types import SimpleNamespace
+    from build import Builder
+    row = lambda pid, a, b, team=9: {"player_id": pid, "team_id": team, "first_year": a, "last_year": b, "is_current": False, "has_played": None, "confirmed": False, "sources": "D", "n_sources": 1}
+    man = lambda pid, name: {"player_id": pid, "known_as": name, "full_name": None, "first_name": None, "last_name": name}
+    b, people = Builder.__new__(Builder), []
+    b.out = defaultdict(list, player_teams=[row(1, 2014, 2018), row(2, 1900, 1902), row(3, 1950, 1951), row(4, 1951, 1952), row(5, 1990, 1991, team=8)],
+                        players=[man(1, "Brian Wilson"), man(2, "Jack Smith"), man(3, "Tom Hall"), man(4, "Tom Hall"), man(5, "Jim Poole")], player_names=[(1, "Brian J. Wilson")])
+    listed = lambda name, a, b, title=None: {"title": title, "name": name, "start": a, "end": b, "apps": 12, "goals": 1}
+    b.ctx = SimpleNamespace(lineage={8: 9}, known_by={}, listed={}, strangers=[(people, 9, q) for q in (
+        listed("Brian Wilson", 2014, 2018, "Brian Wilson"), listed("Jack Smith", 1965, 1966), listed("Jack Smith", 1966, 1969), listed("Jack Smith", 1907, 1908), listed("Tom Hall", 1951, 1951), listed("J. Poole", 1990, 1991), listed("Jim Poole", 1990, 1991), listed("Cerezo", 1994, 1996, "Ivanir dos Santos"))])
+    made = []
+    b.person = lambda pid, p, wd, n: made.append((b.ctx.known_by[pid], b.ctx.listed[pid][0][1]["start"]))
+    ids = b.only_on_a_list()
+    assert made == [("Jack Smith", 1965), ("J. Poole", 1990), ("Cerezo", 1994)]                  # not the Jack Smith of 1907: our Jack Smith left in 1902, one of the two has his years wrong
+    assert [q["name"] for who, q in people if who in (1, 5)] == ["Brian Wilson", "Jim Poole"] and {1, 5} < ids and len(ids) == 5
+    assert b.out["player_teams"][0]["confirmed"] and b.out["player_teams"][0]["sources"] == "LD"
+    assert len({who for who, q in people if q["name"] == "Jack Smith"}) == 1                     # 1965–1966 and 1966–1969 are two stays of one man
+    assert [name for _, name in b.out["player_names"]] == ["Brian J. Wilson", "Ivanir dos Santos"]
+
+
+def test_twice_in_a_list_with_one_link():
+    """Only the first of his two spells carries the link; neither figure is his total."""
+    r = {"player_id": 1, "team_id": 9, "first_year": 1990, "last_year": 1996, "is_current": False, "league_appearances": None, "league_goals": None, "all_appearances": None, "all_goals": None, "totals_cover": None, "sources": "D", "n_sources": 1}
+    others = [({**r, "player_id": i, "league_appearances": 10 * i, "all_appearances": 12 * i, "totals_cover": "whole spell"}, (i, {"apps": 12 * i, "goals": None, "start": 1990, "end": 1996})) for i in range(2, 12)]
+    people = [("Jim Poole", {"apps": 50, "goals": 3, "start": 1990, "end": 1992}), (1, {"apps": 9, "goals": 0, "start": 1995, "end": 1996})] + [q for _, q in others]
+    from_lists([("List of Foo F.C. players", 2026, 9, people)], [r] + [o for o, _ in others], {"Jim Poole": 1, **{i: i for i in range(1, 12)}}, set(), Issues())
+    assert r["all_appearances"] is None

@@ -150,7 +150,7 @@ def managing(p, mid, title, wd, ctx, issues, around, nations=()):
         if w[0] is not None and s["wdl"] is None and (None in w or w[1] + w[2] + w[3] == w[0]):
             s["wdl"] = w
     # manager lists and navigation boxes of the clubs
-    for t, r in ctx.managed_lists.get(title, ()):
+    for t, r in ctx.managed_lists.get(title or mid, ()):
         t = ctx.in_time(t, r["start"], r["end"])
         s = _match(heads, t, r["start"], r["end"], src="L")
         if s:

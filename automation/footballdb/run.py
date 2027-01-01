@@ -25,7 +25,7 @@ STEPS = {
     "wikipedia": "download the Wikipedia copy and keep the football pages (26 GB to download: 1 to 4 hours)",
     "read": "read players, clubs, stadiums, seasons and squads from those pages (about 10 minutes)",
     "matches": "download and summarise the match records (since 2012) and the player register",
-    "wikidata": "ask Wikidata about the same people and teams (about 40 minutes)",
+    "wikidata": "ask Wikidata about the same people and teams, and for players without an English page (about an hour)",
     "build": "compare the sources and write the database (about 10 minutes)",
 }
 
@@ -37,7 +37,7 @@ def say(*words):
 def tool(name, *args, tries=1):
     """Run one of the other scripts in this folder; stop everything if it fails."""
     for i in range(tries):
-        code = subprocess.call([sys.executable, os.path.join(HERE, name), *map(str, args)])
+        code = subprocess.call([sys.executable, os.path.join(HERE, name), *map(str, args)], env={**os.environ, "PYTHONUTF8": "1"})      # Windows would write names in its own alphabet
         if code == 0:
             return
         if i + 1 < tries:
@@ -103,6 +103,11 @@ def main():
             tool("list_ids.py", stage, d("facts"), d("pages"), d("wikidata.sqlite"), d("ids"))
             for kind in ("team", "venue", "other", "person"):
                 tool("get_wikidata.py", d("ids", kind + ".txt"), d("wikidata.sqlite"), "--kind", kind, "--size", 400 if kind == "person" else 250, tries=5)
+        tool("list_ids.py", "clubs", d("facts"), d("pages"), d("wikidata.sqlite"), d("ids"))          # players of known clubs who have no English page
+        tool("get_wikidata.py", d("ids", "club.txt"), d("wikidata.sqlite"), "--kind", "players", "--size", 50, tries=5)
+        for stage, kind in (("players", "person"), ("links", "team"), ("links", "other")):
+            tool("list_ids.py", stage, d("facts"), d("pages"), d("wikidata.sqlite"), d("ids"))
+            tool("get_wikidata.py", d("ids", kind + ".txt"), d("wikidata.sqlite"), "--kind", kind, "--size", 400 if kind == "person" else 250, tries=5)
 
     def build():
         out, before = d("football.db"), d("football-previous.db")

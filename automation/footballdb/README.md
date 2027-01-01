@@ -95,7 +95,7 @@ SELECT player FROM team_players WHERE team = 'Chelsea' AND has_played IS NOT FAL
 | source | licence | used for |
 |---|---|---|
 | [English Wikipedia](https://dumps.wikimedia.org), the official full copy | CC BY-SA 4.0 | careers, appearances, caps, squads, shirt numbers, stadiums, managers |
-| [Wikidata](https://www.wikidata.org) | CC0 | ids, dates, a second record of every spell |
+| [Wikidata](https://www.wikidata.org) | CC0 | ids, dates, a second record of every spell, and players who have no English Wikipedia page |
 | [transfermarkt-datasets](https://github.com/dcaribou/transfermarkt-datasets) | CC0 | assists, minutes, cup matches and shirt numbers since 2012 |
 | [reep](https://github.com/withqwerty/reep) | CC0 | which Transfermarkt number is which Wikidata number |
 
@@ -105,6 +105,9 @@ Sites whose terms forbid copying (FBref, Transfermarkt itself, Sofascore, FotMob
 
 * A club goes in when Wikipedia's career box or statistics table lists it, or a match record has him playing for it. A club that only Wikidata or a category names needs a second record; otherwise it is written to `data_issues`. A club's own list of players ("List of Sydney FC players") counts when it gives him matches and the years fit the rest of his career.
 * Youth, reserve, guest, trial, wartime and indoor football never count as playing for the club.
+* About one player in six has no page in the English Wikipedia. They come from the match records (since 2012), from Wikidata (men with at least one match for a club or country that has pages in six languages or more) and from the clubs' own lists of players ("List of Bury F.C. players (1–24 appearances)"). Their `players.wikipedia_title` is empty and most of their rows are not `confirmed`: good enough to accept as an answer, not to choose as an Olímpico.
+* Two entries for one man become one when they were born on the same day, were at the same club and their names are only spelt differently ("Timur Nikolayev" and "Timur Nikolaev", "Nikos" and "Nikolaos", "Shin Kwang-hoon" and "Kwang-hoon Shin"), or when the full name and the club are the same and the birth dates differ by a slip. Twins stay two: their first names differ.
+* Managers without a page come from the match records and from the clubs' own lists of managers. Where a list gives only a surname and no link ("Viviani"), nobody can tell who it is, and he is left out.
 * A link that leads to the wrong club is put right when the years rule it out (a spell in 2005 can't be at a club founded in 2018), or when the page's own category and Wikidata agree on another club.
 * A link can also lead to a club of the same name in another country: "Liverpool" on the page of a Uruguayan, "Independiente" on that of a Panamanian. The club of the other country is taken when the match records or the league in his statistics table say so, or when the page's category or Wikidata names it and his passport and other clubs fit it better. Each of these moves is in `data_issues`.
 * A row of his statistics table that names a league his club wasn't in is about the second team: "Bayern Munich, Regionalliga" is Bayern Munich II. Which league a club was in comes from the tables on about 17,500 pages such as "1965–66 La Liga", from all its players' tables, its season pages and the match records together. A man on loan plays for the first team: there the league is the slip. Someone whose rows are all of that kind never played for the first team.

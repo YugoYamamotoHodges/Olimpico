@@ -7,7 +7,7 @@ import sys
 from collections import Counter, defaultdict
 
 from leagues import season_name
-from names import fold
+from names import fold, person_name
 from pages import base_title
 from teams import (BRITISH, ONCE_A_CLUB, OWN_CLUB, SECOND_TEAM, A_TEAM, FOOTBALL_KIN, OTHER_CODE, PARTS, STATES, UK, WOMEN, build_countries, country_of, iso_date, team_kind)
 from titles import NOW, SEASON_NOW, Majority, Titles, fact_files, name_id, read_facts, read_file, sports_words
@@ -77,6 +77,8 @@ class Context:
         self.caps_list = {}                            # person title -> caps, from "List of men's footballers with 100 or more international caps"
         self.club_tables = []                          # the same for the tables on "List of FC Porto records and statistics": [(page, year, team id, [[(person title, row)]])]
         self.club_lists = []                           # [(page, year of its last edit, team id, [(person title, row)])]
+        self.unnamed = []                              # [(team id, row)] of the managers in lists who have no page, or no link to it
+        self.strangers, self.known_by = [], {}           # [(that list of people, team id, row)] for the players in those lists who have no page; id -> what such a man is called
         self.numbers = defaultdict(list)               # person title -> [(team id, season, start year, number, source)]
         self.squads = defaultdict(list)                # person title -> [(team id, tournament, year, number, club title, caps)]
         self.tm_team, self.tm_league, self.tm_caps, self.tm_managers = {}, {}, {}, defaultdict(list)
@@ -1050,6 +1052,8 @@ class Context:
                 n["club lists"] += 1
             if self.teams[tid]["kind"] == "club":
                 self.club_lists.append((r["title"], int((r.get("ts") or "9999")[:4]), tid, people))
+            if self.teams[tid]["kind"] == "club" and not CAPS_ONLY.search(r["title"]) or self.teams[tid]["kind"] == "national" and re.search(r"(?i)international footballers|national (?:football|soccer) team players", r["title"]):
+                self.strangers += [(people, tid, {**q, "name": name}) for q in r["rows"] if (q["apps"] or 0) > 0 and not person(q["title"]) and (name := person_name(q["name"]))]
         for r in self.facts["caps list"]:
             self.caps_list.update((who, q["caps"]) for q in r["rows"] if (who := person(q["title"])))
         for r in self.facts["scorer list"]:
@@ -1074,6 +1078,8 @@ class Context:
                     cover["from"], cover["to"] = min(cover["from"], q["start"]), max(cover["to"], q["end"] or q["start"])
                 who = person(q["title"])
                 if not who:
+                    if q["start"] and (name := person_name(q.get("name")) or person_name(q["title"])):
+                        self.unnamed.append((tid, {**q, "name": name}))
                     continue
                 if q["start"]:
                     self.managed_lists[who].append((tid, q))

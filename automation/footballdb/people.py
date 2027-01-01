@@ -219,12 +219,12 @@ def career(p, pid, wd, tm, ctx, issues, around, born=None, nations=()):
             t = ctx.cat_team.get(c)
             if t:
                 get(t).src.add("C")
-        for t, row in ctx.listed.get(p["title"], ()):
-            y = row.get("end") or row.get("start")
-            if born and y and not 13 <= y - born <= 60:       # the list links to a namesake
-                continue
-            get(t).src.add("L")
-            get(t).lists.append(row)
+    for t, row in ctx.listed.get(p["title"] if p else pid, ()):
+        y = row.get("end") or row.get("start")
+        if born and y and not 13 <= y - born <= 60:           # the list links to a namesake
+            continue
+        get(t).src.add("L")
+        get(t).lists.append(row)
     boxed = {o["team"] for o in order}
     if wd:
         listed = {ctx.in_time(ctx.same.get(x[0], x[0]), as_year(x[1]), as_year(x[2])) for x in wd["P54"]}
@@ -626,6 +626,8 @@ def judge(pid, p, ev, ctx, issues, tm=None, born=None, footballer=True):
         if "T" in cand:
             gc["T"] = ctx.tm_caps[pid][2]
         goals, g_src, g_far = vote(gc, "WSTD" if national else "WSD")
+        if national and apps is None and e.src == {"L"}:      # "List of Guam international footballers" is all there is about him
+            apps, goals = next(((r["apps"], r["goals"]) for r in e.lists if r.get("apps")), (None, None))
         if apps is None and e.seasons and not national:   # partial table: a lower bound is no use as a total, except to show he played
             pass
         for s in a_far:

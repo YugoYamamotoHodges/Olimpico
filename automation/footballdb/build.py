@@ -6,6 +6,7 @@ usage: python build.py --facts FACTS --pages PAGES --wikidata wikidata.sqlite --
 import argparse
 import csv
 import datetime
+import functools
 import gc
 import glob
 import multiprocessing
@@ -23,7 +24,7 @@ import standings
 import totals
 from coaches import managing
 from context import SIDE, Context
-from names import fold, norm, spelt_alike
+from names import fold, korean_name, near_dates, norm, person_name, same_man, spelt_alike
 from pages import base_title, positions, split_name
 from people import (CAT_POSITION, NOW, TM_POSITION, WD_POSITION, Issues, add_up, career, judge, split_states, to_int, vote)
 from tables import SEASON, season_of
@@ -214,6 +215,7 @@ class Builder:
         self.league_kind, self.league_levels = {}, {}  # league -> "league", "cup", …; league -> [(level, first season, last season)]
         self.unnamed = {}                              # country -> its name, where the words for a division once meant another one than today's page (leagues.division)
         self.league_tables = defaultdict(dict)         # (team, year) -> {league in whose table it stands: (season, place)}
+        self.nameless = {}                             # managers without a page, known from match reports and the clubs' lists
         self.same_year = defaultdict(list)             # (team, year) -> [(league, season, place)]: the other season that began that year, "1929–30" after "1929"
         self.league_grounds = defaultdict(dict)        # (team, year) -> {league: pages of the grounds its list of teams names}
         self.in_league = defaultdict(set)              # (league, year) -> the teams in its table
@@ -275,12 +277,30 @@ class Builder:
             self.names[i].add(fold(v))
         for i, v in self.wcon.execute("SELECT id, value FROM facts WHERE prop = 'P569' AND value LIKE '%|11'"):
             self.born_on[v[:10]].add(i)
-        for title, *_ in ctx.people:
+        links = {}
+        for title, sen, *_ in ctx.people:
             i = ctx.titles.id_of(title)
+            links[i] = sen
             page.add(i)
             self.names[i].add(fold(base_title(title)))
             if title in ctx.born:
                 self.born_on[ctx.born[title]].add(i)
+
+        @functools.cache
+        def at(t):
+            """The clubs of a Transfermarkt player."""
+            return {ctx.tm_team.get(c) for (c,) in self.tm.execute("SELECT club_id FROM seasons WHERE player_id = ?1 UNION SELECT club_id FROM squads WHERE player_id = ?1 "
+                                                                   "UNION SELECT to_club_id FROM transfers WHERE player_id = ?1 UNION SELECT from_club_id FROM transfers WHERE player_id = ?1", (t,))} - {None}
+
+        @functools.cache
+        def clubs(i):
+            said = {ctx.same.get(t, t) for (t,) in self.wcon.execute("SELECT target FROM dated WHERE id = ? AND prop = 'P54'", (i,))}
+            return ({ctx.link_id(t, n) for t, n in links.get(i, ())} | said | (at(self.tm_of[i]) if i in self.tm_of else set())) - {None}
+
+        def him(names, theirs, i):
+            """Born on the same day and at a club of his: is i the man called this, only spelt in another way?"""
+            return bool(theirs & clubs(i)) and any(same_man(a, b) for a in names for b in self.names[i])
+
         claims = defaultdict(dict)
         for i, v in self.wcon.execute("SELECT id, value FROM facts WHERE prop = 'P2446'"):
             if v.isdigit():
@@ -319,9 +339,38 @@ class Builder:
             mains = [i for i in ids if i in page]
             for i in ids:
                 if i not in page:
-                    same = [m for m in mains if self.names[i] & self.names[m]]
+                    same = [m for m in mains if self.names[i] & self.names[m]] or [m for m in mains if not (i in self.tm_of and m in self.tm_of) and him(self.names[i], clubs(i), m)]
                     if len(same) == 1:
                         self.double[i] = same[0]
+            alone = sorted(i for i in ids if i not in page and i not in self.double)
+            for n, i in enumerate(alone):              # two entries for a man without a page: the older one stays
+                same = [m for m in alone[:n] if m not in self.double and not (i in self.tm_of and m in self.tm_of) and him(self.names[i], clubs(i), m)]
+                if len(same) == 1:
+                    self.double[i] = same[0]
+        spelt, days = defaultdict(set), defaultdict(set)
+        for i, names in self.names.items():
+            for x in names:
+                if " " in x:
+                    spelt[x].add(i)
+        for day, ids in self.born_on.items():
+            for i in ids if re.fullmatch(r"\d{4}-\d\d-\d\d", day) else ():
+                days[i].add(day)
+
+        for i, v in self.wcon.execute("SELECT id, value FROM facts WHERE prop = 'P569' AND value LIKE '%|9'"):
+            if i not in days:
+                days[i].add(v[:4])                     # only the year
+        for title, *_ in ctx.people:
+            if (i := ctx.titles.id_of(title)) not in days and title in ctx.born:
+                days[i].add(ctx.born[title][:4])
+
+        def slip(names, theirs, born):
+            """The men of exactly this name at a club of his, born a day, a month or a year earlier or later: one of the two dates is a slip."""
+            return [i for i in set().union(*(spelt.get(x, ()) for x in names if " " in x)) if i not in self.double and (n := len(theirs & clubs(i))) and any(near_dates(a, b, n) for a in born or {""} for b in days.get(i) or {""})]
+
+        for i in sorted(self.names.keys() - page - self.double.keys()):
+            same = [m for m in slip(self.names[i], clubs(i), days.get(i)) if m != i and not (i in self.tm_of and m in self.tm_of)]
+            if len(same) == 1 and (same[0] in page or same[0] < i):
+                self.double[i] = same[0]
         self.twins = defaultdict(list)
         for i, main in self.double.items():
             self.twins[main].append(i)
@@ -334,6 +383,8 @@ class Builder:
                 same = [i for i in pool if me in self.names[i]]
                 if not same and len(me.split()) >= 2:      # "Marcos Acuña" and "Marcos Javier Acuña"
                     same = [i for i in pool if any(len(x.split()) >= 2 and (set(x.split()) <= set(me.split()) or set(me.split()) <= set(x.split())) for x in self.names[i])]
+                if not same:                           # "Timur Nikolaev" and "Timur Nikolayev" of Orenburg
+                    same = [i for i in pool if him({me}, at(t), i)] or [i for i in slip({me}, at(t), {tp["dob"]}) if i not in self.tm_of]
                 q2 = same[0] if len(same) == 1 else None
                 if not same:                           # Transfermarkt itself lists some people twice: same full name, same birth date
                     twice = [i for i in self.born_on.get(tp["dob"], ()) if i in self.tm_of and i not in self.double and me in self.names[i]]
@@ -368,6 +419,22 @@ class Builder:
             for t in ids | {t for t, _ in ctx.managed_lists.get(title, ())}:
                 who[(t, nm)].add(pid)
                 at_club[t].add((nm, pid))
+
+        def find(nm, t, year):
+            """(who can it be, may this name speak for a job we don't know of yet)"""
+            line = ctx.line.get(t) or (t,)
+            if ids := set().union(*(who.get((x, nm), ()) for x in line)):
+                return ids, True
+            if ids := {p for x in line for n, p in at_club.get(x, ()) if spelt_alike(nm, n)}:
+                return ids, False                      # another spelling can only speak for a job we already know of
+            if ids := names_of.get(nm):
+                return ids, True
+            if len(everybody.get(nm, ())) == 1 and " " in nm:
+                (pid, title, last), = everybody[nm]
+                if last <= year and 27 <= year - int(ctx.born.get(title, "0")[:4]) <= 80:
+                    return {pid}, True
+            return None, True
+
         rows = defaultdict(lambda: {"games": 0, "won": 0, "drawn": 0, "lost": 0, "first": "9999", "last": ""})
         spell_no = Counter()
         prev = {}
@@ -375,17 +442,10 @@ class Builder:
             t = ctx.tm_club(int(r["club_id"]), int(r["season"]))
             if not t or not r["manager"]:
                 continue
-            nm, year = fold(r["manager"]), int(r["first_date"][:4])
-            ids, known = who.get((t, nm)), True
-            if not ids:
-                ids = {p for n, p in at_club.get(t, ()) if spelt_alike(nm, n)}
-                known = not ids                        # another spelling can only speak for a job we already know of
-            if not ids:
-                ids = names_of.get(nm)
-            if not ids and len(everybody.get(nm, ())) == 1 and " " in nm:
-                (pid, title, last), = everybody[nm]
-                if last <= year and 27 <= year - int(ctx.born.get(title, "0")[:4]) <= 80:
-                    ids = {pid}
+            nm = fold(r["manager"])
+            ids, known = find(nm, t, int(r["first_date"][:4]))
+            if not ids and (pid := self.nameless_manager(r["manager"], t, at_club)):
+                ids = {pid}
             if not ids or len(ids) != 1:
                 continue
             pid = next(iter(ids))
@@ -402,6 +462,37 @@ class Builder:
         for (pid, t, _), s in rows.items():
             ctx.tm_managers[pid].append((t, s))
         log(f"managers recognised in match reports: {len(ctx.tm_managers):,}")
+        n, title_of, lands, asked = Counter(), {}, defaultdict(set), {fold(q["name"]) for _, q in ctx.unnamed}
+        for title, sen, _, man, _ in ctx.people:
+            if fold(base_title(title)) not in asked:
+                continue
+            pid = ctx.titles.id_of(title)
+            title_of[pid] = title
+            lands[pid] = {ctx.teams[x]["country"] for t, nm in sen + man if (x := ctx.link_id(t, nm)) in ctx.teams}
+        for t, q in ctx.unnamed:                       # the names without a page in the clubs' lists of managers
+            ids, known = find(fold(q["name"]), t, q["start"])
+            if ids and (not known or any(who.get((x, fold(q["name"]))) for x in ctx.line.get(t) or (t,))):
+                n["known there"] += 1
+            elif ids and len(ids) == 1 and next(iter(ids)) in title_of and ctx.teams[t]["country"] in lands[next(iter(ids))]:
+                ctx.managed_lists[title_of[next(iter(ids))]].append((t, q))
+                n["somebody with a page"] += 1
+            elif pid := self.nameless_manager(q["name"], t, at_club):
+                ctx.managed_lists[pid].append((t, q))
+                n["no page"] += 1
+            else:
+                n["nobody can tell who"] += 1
+        log(f"managers named without a page: {len(self.nameless):,}; names in the clubs' lists: " + ", ".join(f"{v:,} {k}" for k, v in n.most_common()))
+
+    def nameless_manager(self, name, t, at_club):
+        """A number for a manager who has no page: one man for each full name and country. None when somebody with the same surname is known at the club: it may be him, spelt in another way."""
+        ctx, name = self.ctx, person_name(name)
+        words = fold(name or "").split()
+        if not words or len(words) < 2 and ctx.countries.row.get(ctx.teams[t]["country"], {}).get("name") not in ("Brazil", "Portugal", "Indonesia") or any(len(words[-1]) > 2 and words[-1] in nm.split() for x in ctx.line.get(t) or (t,) for nm, _ in at_club.get(x, ())):
+            return None
+        pid = name_id(f"manager|{ctx.teams[t]['country']}|{' '.join(words)}")
+        ctx.known_by.setdefault(pid, name)
+        self.nameless[pid] = True
+        return pid
 
     # ---------------------------------------------------------------- people
     def tm_rows(self, t, more=()):
@@ -458,6 +549,74 @@ class Builder:
         self.out, self.issues = everything, problems
         log("people: " + ", ".join(f"{v:,} {k}" for k, v in n.most_common()))
 
+    def only_on_a_list(self):
+        """Players whom a club's own list names with their matches, but who have no page: most of "List of Bury F.C. players (1–24 appearances)". Somebody of that name who was at the club in those years
+        is the man himself: the list links to another Brian Wilson, or he came to us from Wikidata or the match records. Everybody else becomes a player with a name, a club and his figures there.
+        Returns the ids of both, which now stand in the lists in place of a page."""
+        ctx, n, line = self.ctx, Counter(), lambda t: self.ctx.lineage.get(t, t)
+        wanted = {line(t) for _, t, _ in ctx.strangers}
+        at, names, called, new, ids, fresh = defaultdict(list), defaultdict(set), defaultdict(set), defaultdict(list), set(), []
+        for r in self.out["player_teams"]:             # (club and its predecessors, player) -> his rows there
+            if line(r["team_id"]) in wanted:
+                at[line(r["team_id"]), r["player_id"]].append(r)
+        here = {pid for _, pid in at}
+        for r in self.out["players"]:
+            if r["player_id"] in here:
+                names[r["player_id"]] |= {norm(x) for x in (r["known_as"], r["full_name"], f"{r['first_name'] or ''} {r['last_name'] or ''}") if x}
+        for pid, name in self.out["player_names"]:
+            if pid in here:
+                names[pid].add(norm(name))
+        for t, pid in at:
+            for x in names[pid]:
+                called[t, x].add(pid)
+        for people, t, q in ctx.strangers:
+            keys = {norm(x) for x in (q["name"], base_title(q["title"] or "")) if x} - {""}
+            same = {pid: min(at[line(t), pid], key=lambda r: years_apart(r, q)) for k in keys for pid in called.get((line(t), k), ())}
+            found = [pid for pid, r in same.items() if years_apart(r, q) <= 2]
+            if len(found) == 1:
+                r = same[found[0]]
+                r["has_played"], r["confirmed"] = True, True
+                totals.seen(r)
+                people.append((found[0], q))
+                ids.add(found[0])
+                n["had already"] += 1
+            elif not keys or found or any(years_apart(r, q) <= 8 for r in same.values()):       # two men of that name, or one of the two has his years wrong
+                n["nobody can tell who"] += 1
+            else:
+                fresh.append((people, t, q))
+        stays, same_as = defaultdict(list), {}         # a man can stand in a list twice, once for each stay: same name, and the years touch
+        root = lambda k: root(same_as[k]) if k in same_as else k
+        for people, t, q in fresh:
+            name, first, last = norm(q["name"]), q["start"] or 0, q["end"] or q["start"] or 9999
+            key = root(fold(q["title"] or "") or (t, name, q["start"]))             # "Ivo De Jesus" and "Ivo de Jesus" are one link
+            for a, b, other in stays[line(t), name] if len(name.split()[0]) > 1 else ():
+                if a <= last + 1 and first <= b + 1 and root(other) != key:
+                    same_as[key], key = root(other), root(other)
+            stays[line(t), name].append((first, last, key))
+            new[key].append((people, t, q))
+        for key in [k for k in new if k in same_as]:
+            new[root(key)] += new.pop(key)
+        for key, rows in new.items():
+            pid, q = name_id("player|" + "|".join(map(str, key if isinstance(key, tuple) else (key,)))), rows[0][2]
+            ctx.known_by[pid], ctx.listed[pid] = q["name"], [(t, q) for _, t, q in rows]
+            self.person(pid, None, None, n)
+            if (full := base_title(q["title"] or "")) and norm(full) != norm(q["name"]):
+                self.out["player_names"].append((pid, full))
+            for people, _, q in rows:
+                people.append((pid, q))
+            ids.add(pid)
+        log("players without a page in the clubs' own lists: " + ", ".join(f"{v:,} {k}" for k, v in n.most_common()))
+        return ids
+
+    def wikidata_of(self, ids):
+        """What Wikidata says about these people, their second entries included."""
+        twins = [i for i in ids if i in self.twins]
+        wdp, more = load_wikidata_people(self.wcon, ids), load_wikidata_people(self.wcon, [x for i in twins for x in self.twins[i]]) if twins else {}
+        for i in twins:
+            for x in self.twins[i]:
+                wdp[i] = both(wdp.get(i), more.get(x))
+        return wdp
+
     def share(self, kind, job):
         """One process's part of the work."""
         ctx, n = self.ctx, Counter()
@@ -465,17 +624,12 @@ class Builder:
         if kind == "pages":
             for batch in chunks((p for p in read_file(job) if ctx.copy_in.get(p["title"], job) == job), 1500):
                 ids = {p["title"]: ctx.titles.id_of(p["title"]) for p in batch}
-                wdp = load_wikidata_people(self.wcon, [i for i in ids.values() if i < NO_WIKIDATA])
-                twins = [i for i in ids.values() if i in self.twins]
-                more = load_wikidata_people(self.wcon, [x for i in twins for x in self.twins[i]]) if twins else {}
-                for i in twins:
-                    for x in self.twins[i]:
-                        wdp[i] = both(wdp.get(i), more.get(x))
+                wdp = self.wikidata_of([i for i in ids.values() if i < NO_WIKIDATA])
                 for p in batch:
                     self.person(ids[p["title"]], p, wdp.get(ids[p["title"]]), n)
         elif kind == "wikidata":
             for batch in chunks(job, 1500):
-                wdp = load_wikidata_people(self.wcon, batch)
+                wdp = self.wikidata_of(batch)
                 for q in batch:
                     if q in wdp or q in self.tm_of:
                         self.person(q, None, wdp.get(q), n)
@@ -529,11 +683,12 @@ class Builder:
             n["neither player nor manager"] += 1
             return
         # ------------ who he is
-        shown = p["known_as"] if p else ((tp["name"] if tp else None) or one(wd, "label") or one(wd, "label_mul"))
+        shown = p["known_as"] if p else ((tp["name"] if tp else None) or one(wd, "label") or one(wd, "label_mul") or one(wd, "label_other") or ctx.known_by.get(pid))
         if not shown or re.fullmatch(r"Q\d+", shown):
             n["no name"] += 1
             return
-        first, last = (p["first"], p["last"]) if p else split_name(shown, "")
+        shown = shown if p else base_title(shown)      # Wikidata: "Juan Muñoz (footballer, born 1985)"
+        first, last = (p["first"], p["last"]) if p else {884, 423} & set(nations) and korean_name(shown) or split_name(shown, "")
         if tp and tp["last_name"] and (not p or not p.get("sort")):
             f2, l2 = tp["first_name"] or "", tp["last_name"]
             if fold(f"{f2} {l2}") == fold(shown):
@@ -586,7 +741,7 @@ class Builder:
         # today's country where he has one: Oleg Blokhin played for the Soviet Union (that is national_team_id) and is Ukrainian
         nationality = next((c for c in ranked if c and not ctx.countries.row[c]["is_former"]), None) or next((c for c in ranked if c), None)
         langs = to_int(one(wd, "sitelinks")) or (1 if p else 0)
-        src = ("W" if p else "") + ("D" if wd else "") + ("T" if tp else "")
+        src = ("W" if p else "") + ("D" if wd else "") + ("T" if tp else "") or "L"
         ids = {"wikidata_id": f"Q{pid}" if pid < NO_WIKIDATA else None, "wikipedia_title": p["title"] if p else None}
         base = {"first_name": first or None, "last_name": last, "known_as": shown, "full_name": (p.get("full_name") if p else None) or one(wd, "P1477"), "search_name": norm(shown), "date_of_birth": dob, "dob_precision": prec, "date_of_death": dod,
                 "birth_place": birth_place[:120] if birth_place else None, "birth_country_id": birth_country, "nationality_id": nationality, "languages": langs, "sources": src, "n_sources": len(src), **ids}
@@ -945,6 +1100,9 @@ class Builder:
                     if x[6] and (x[4] or g["league"] is None):                          # Amiens stands under "Ligue 2" for all of Chadrac Akolo's seasons; the first one was in Ligue 1
                         g["league"] = self.tm_comp.get(x[6]) or g["league"]
             for (y, label), g in got.items():
+                for part, every in (("la", ("a", "g")), ("lg", ("g",))):                    # a total below the league figure can't be true
+                    if g[part] is not None and g[every[0]] is not None and g[every[0]] < g[part]:
+                        g.update(dict.fromkeys(every))
                 self.out["player_seasons"].append((pid, t, label, y, g["league"], g["la"], g["lg"], g["a"], g["g"], g["as"], g["min"], "".join(s for s in "ST" if s in g["src"])))
 
     def league_page(self, page, year=None):
@@ -2230,7 +2388,27 @@ def insert(con, table, cols, rows, short):
     texts = {i: people and "name" in c for i, c in enumerate(cols) if kinds[c] == "TEXT" and c not in ("sources", "season", "search_name", "wikipedia_title", "website")} if table not in ("player_seasons", "data_issues") else {}
     if texts:
         rows = [tuple(neat(v, texts[i]) if i in texts and v else v for i, v in enumerate(r)) for r in rows]
-    con.executemany(f"INSERT OR IGNORE INTO {table} ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})", rows)
+        if table in ("player_names", "team_names"):    # a nickname of symbols only
+            rows = [r for r in rows if r[cols.index("name")]]
+    sql = f"INSERT INTO {table} ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))}) ON CONFLICT DO NOTHING"          # a repeat is skipped, a row that breaks another rule is not passed over in silence
+    con.execute("SAVEPOINT rows")
+    try:
+        con.executemany(sql, rows)
+    except sqlite3.IntegrityError:
+        con.execute("ROLLBACK TO rows")
+        for r in rows:
+            try:
+                con.execute(sql, r)
+            except sqlite3.IntegrityError as e:
+                log(f"  refused: {e}: {r[:6]}")
+    con.execute("RELEASE rows")
+
+
+def years_apart(r, q):
+    """How many years lie between a player's time at a club and the years a list gives. 0 when they touch, or when one of the two says nothing."""
+    if not r["first_year"] or not q["start"]:
+        return 0
+    return max(0, r["first_year"] - (q["end"] or q["start"]), q["start"] - (r["last_year"] or (NOW if r["is_current"] else r["first_year"])))
 
 
 def unique(rows, key):
@@ -2292,10 +2470,16 @@ def main():
     log(f"competitions: {len(b.out['competitions']):,}")
     b.ctx.placed, b.ctx.league_land, b.ctx.homonym = b.placed, b.league_land, b.homonym
     b.people()
-    known = b.out["player_teams"], {r["wikipedia_title"]: r["player_id"] for r in b.out["players"] if r["wikipedia_title"]}, {r["player_id"] for r in b.out["players"] if r["position"] == "Goalkeeper"}, b.issues
+    nameless = b.only_on_a_list()
+    n = Counter()
+    for pid in b.nameless:                             # managers whom only a club's list or a match report names
+        b.person(pid, None, None, n)
+    log("managers without a page: " + ", ".join(f"{v:,} {k}" for k, v in n.most_common()))
+    known = b.out["player_teams"], {**{r["wikipedia_title"]: r["player_id"] for r in b.out["players"] if r["wikipedia_title"]}, **{i: i for i in nameless}}, {r["player_id"] for r in b.out["players"] if r["position"] == "Goalkeeper"}, b.issues
     for what, done in (("the clubs' own lists", totals.from_lists(b.ctx.club_lists, *known)), ("the clubs' pages of records", totals.from_records(b.ctx.club_tables, *known)), ("the leagues' all-time scorers", totals.from_scorers(b.ctx.scorer_lists, *known))):
         log(f"figures from {what}: " + ", ".join(f"{k} {v:,}" for k, v in done.most_common()))
     log(f"caps raised to the figure in the list of men with 100 caps: {totals.from_caps(b.ctx.caps_list, b.out['players'], b.out['player_teams'], b.issues):,}")
+    log(f"totals below the league figure left out: {totals.below_the_league(b.out['player_teams'], b.issues):,}")
     b.settle_births()
     b.settle_managers()
     places.lives()
@@ -2329,6 +2513,10 @@ def main():
     for t, cols in db.tables():
         insert(con, t, cols, b.out.get(t, []), short)
     con.commit()
+    for t, key in (("players", "player_id"), ("managers", "manager_id")):
+        for i, v in Counter(r[key] for r in b.out[t]).most_common(20):
+            if v > 1:
+                log(f"  {v} times in {t}: {short(i)} " + ", ".join(str(r["known_as"]) for r in b.out[t] if r[key] == i))
     loaded = {t: con.execute(f"SELECT count(*) FROM {t}").fetchone()[0] for t, _ in db.tables()}
     if a.previous:
         log("numbers kept from the previous build: " + ", ".join(f"{k} {v:,}" for k, v in adjust.keep_ids(con, a.previous).items()))

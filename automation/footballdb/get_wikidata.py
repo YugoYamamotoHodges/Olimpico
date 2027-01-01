@@ -1,6 +1,7 @@
 """Step 4: ask Wikidata (CC0) about the same people, teams and grounds. It is the second opinion on every club, date and number.
 
 usage: python get_wikidata.py IDS.txt STORE.sqlite --kind person|team|venue|other [--threads 2]
+       python get_wikidata.py CLUBS.txt STORE.sqlite --kind players        who played for these clubs and has no English Wikipedia page
 IDS.txt holds one Wikidata number per line (Q615 or 615). Answers are kept in STORE.sqlite, so a stopped run carries on where it was.
 """
 import argparse
@@ -94,16 +95,25 @@ def births(vals):
     return list(dict.fromkeys(x for a, v, c in rows for x in [(q(a), "birth_place", v), *([(q(a), "birth_country", q(c))] if c else [])]))
 
 
+def players_of(vals):
+    """Men with a match for one of these clubs and no page in the English Wikipedia, so that nobody else would tell us about them (Sedat Balkanlı, 24 games for Galatasaray)."""
+    rows = ask(f"""SELECT DISTINCT ?p WHERE {{ {IN_ORDER} VALUES ?club {{ {vals} }} ?st ps:P54 ?club . ?st pq:P1350 ?m . FILTER(?m > 0) ?p p:P54 ?st . ?p wdt:P21 wd:Q6581097 .
+        FILTER NOT EXISTS {{ ?a schema:about ?p ; schema:isPartOf <https://en.wikipedia.org/> }} }}""")
+    return [(q(p), "no page", "1") for p, in rows]
+
+
 def batch(kind, ids):
     """All facts for a group of ids, halving the group if Wikidata finds it too much."""
     vals = " ".join(f"wd:Q{i}" for i in ids)
     try:
+        if kind == "players":
+            return [(list(ids), players_of(vals), [])]
         props = " ".join(f"wdt:{p}" for p in SIMPLE[kind].split())
         facts = [(q(a), "sitelinks" if b.endswith("sitelinks") else q(b), q(c)) for a, b, c in ask(f"SELECT ?s ?p ?v WHERE {{ {IN_ORDER} VALUES ?s {{ {vals} }} VALUES ?p {{ {props} wikibase:sitelinks }} ?s ?p ?v }}")]
         for a, b, v, lang in ask(f'SELECT ?s ?p ?v (LANG(?v) AS ?l) WHERE {{ {IN_ORDER} VALUES ?s {{ {vals} }} VALUES ?p {{ rdfs:label skos:altLabel }} ?s ?p ?v FILTER(LANG(?v) IN ("en", "mul")) }}'):
             facts.append((q(a), "alias" if b.endswith("altLabel") else "label" if lang == "en" else "label_mul", v))
         bare = set(ids) - {int(a[1:]) for a, b, _ in facts if b in ("label", "label_mul")}
-        if bare and kind == "team":                    # no English name: take the first of these languages that has one
+        if bare and kind in ("team", "person"):        # no English name: take the first of these languages that has one
             best = {}
             for a, v, lang in ask(f"SELECT ?s ?v (LANG(?v) AS ?l) WHERE {{ {IN_ORDER} VALUES ?s {{ {' '.join(f'wd:Q{i}' for i in bare)} }} ?s rdfs:label ?v FILTER(LANG(?v) IN ({', '.join(chr(34) + x + chr(34) for x in LATIN)})) }}"):
                 if a not in best or LATIN.index(lang) < best[a][0]:
@@ -127,7 +137,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("ids")
     ap.add_argument("store")
-    ap.add_argument("--kind", required=True, choices=list(SIMPLE))
+    ap.add_argument("--kind", required=True, choices=[*SIMPLE, "players"])
     ap.add_argument("--threads", type=int, default=2)
     ap.add_argument("--size", type=int, default=250)
     ap.add_argument("--max-minutes", type=float, default=1e9)

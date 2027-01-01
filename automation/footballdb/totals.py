@@ -64,10 +64,10 @@ def _matches(r, n, goals, kind, keepers, issues, done):
         if abs(mine - n) > max(3, 0.05 * mine):
             issues.add("player_teams", r["player_id"], r["team_id"], field, mine, n, "S" if kind == "all" else "W", "L", 1)
         return
-    _seen(r)
+    seen(r)
 
 
-def _seen(r):
+def seen(r):
     if "L" not in r["sources"]:
         r["sources"] = "".join(x for x in "WSCLDTH" if x in r["sources"] + "L")
         r["n_sources"] = len(r["sources"])
@@ -80,8 +80,8 @@ def from_lists(lists, rows, ids, keepers, issues):
     for page, year, team, people in lists:
         if CAPS_ONLY.search(page):
             continue
-        times = Counter(who for who, _ in people)
-        use = [(r, q) for who, q in people if times[who] == 1 and q["apps"] is not None and (r := by.get((ids.get(who), team))) and not r["is_current"]]
+        times = Counter(ids.get(who) for who, _ in people)
+        use = [(r, q) for who, q in people if times[ids.get(who)] == 1 and q["apps"] is not None and (r := by.get((ids.get(who), team))) and not r["is_current"]]
         known = [(q["apps"], r["league_appearances"], r["all_appearances"]) for r, q in use if r["totals_cover"] == "whole spell" and None not in (r["league_appearances"], r["all_appearances"])]
         read.append((year, use, known, team))
         pooled[team] += known                          # the list of one club is often cut up by number of matches: "(1–24 appearances)"
@@ -119,7 +119,7 @@ def from_records(pages, rows, ids, keepers, issues):
                 if r["all_goals"] is None and n >= (r["league_goals"] or 0) and r["totals_cover"] in (None, "whole spell"):
                     r.update(all_goals=n, totals_cover="whole spell")
                     done["goals filled"] += 1
-                    _seen(r)
+                    seen(r)
                 elif r["totals_cover"] == "whole spell" and r["all_goals"] is not None:
                     done["goals the same" if r["all_goals"] == n else "goals within 3" if abs(r["all_goals"] - n) <= 3 else "goals different"] += 1
                     if abs(r["all_goals"] - n) > max(3, 0.05 * n):
@@ -141,16 +141,29 @@ def from_scorers(lists, rows, ids, keepers, issues):
             if league is None and (r["all_appearances"] is None or matches <= r["all_appearances"]):
                 r.update(league_appearances=matches, league_goals=goals, has_played=True)
                 done["filled"] += 1
-                _seen(r)
+                seen(r)
             elif league is not None and scored is None and matches <= league + 3:
                 r["league_goals"] = goals
                 done["goals filled"] += 1
-                _seen(r)
+                seen(r)
             elif scored is not None:
                 done["goals the same" if scored == goals else "goals more here, other leagues" if scored > goals else "goals fewer here"] += 1
                 if goals > scored + 3:
                     issues.add("player_teams", pid, team, "league_goals", scored, goals, "W", "L", 2)
     return done
+
+
+def below_the_league(rows, issues):
+    """Nobody has fewer matches or goals in all competitions than in the league alone. Where two sources say so, the total goes. Returns how many went."""
+    n = 0
+    for r in rows:
+        for k in ("appearances", "goals"):
+            part, every = r["league_" + k], r["all_" + k]
+            if part is not None and every is not None and every < part:
+                issues.add("player_teams", r["player_id"], r["team_id"], "all_" + k, None, every, "W", "S", 1)
+                r.update({"all_goals": None} if k == "goals" else {"all_appearances": None, "all_goals": None, "totals_cover": None})
+                n += 1
+    return n
 
 
 def from_caps(listed, players, rows, issues):
@@ -166,7 +179,7 @@ def from_caps(listed, players, rows, issues):
             r["league_appearances"] = caps
             if r["all_appearances"] is not None:
                 r["all_appearances"] = max(caps, r["all_appearances"])
-            _seen(r)
+            seen(r)
         p["caps"] = caps
         n += 1
     return n
