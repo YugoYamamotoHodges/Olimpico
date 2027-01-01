@@ -33,7 +33,7 @@ It takes a few hours, most of it downloading. Stop it whenever you like and run 
 
 ```
 countries ─┬─ teams ──┬── team_stadiums ── stadiums ── stadium_names
-           │          ├── team_seasons (league per season) ── competitions
+           │          ├── team_seasons (league per season) ── competitions ── competition_levels
            │          └── team_names
            ├─ players ─┬─ player_teams    one row per player and team: THE table for "played for"
            │           ├─ player_spells   his career in order, loans included
@@ -54,12 +54,20 @@ corrections   what was put right by hand
 
 **Countries** are football nations: England and Scotland are two, and a country that is gone (Yugoslavia, the Soviet Union) has its own row with `is_former` and a `successor_id`. A player's `nationality_id`, `birth_country_id` and a club's country are today's wherever a source names one: Oleg Blokhin won 112 caps for the Soviet Union (`national_team_id`) and is Ukrainian. `player_nationalities` lists every country he can be linked to.
 
+**Leagues**: `competitions.kind` keeps men's leagues apart from Brazil's state championships, cups, youth and reserve leagues (women's, futsal and indoor leagues are left out). A league can change level: England's First Division was the top one until 1991–92 and the second one from 1992–93. `competition_levels` has the years and `player_leagues.level` the level at the time he played, so "played in the English top flight" is `country_id` of England, `kind = 'league'` and `level = 1`.
+
+**Towns**: `teams.city` is the town a club is known by; `teams.metro_city` is the big city around it when that is another one (Anderlecht in Brussels). "Clubs from Brussels" are those where either is Brussels.
+
 **Ready-made views**: `player_cards` (a career on one line), `team_players`, `team_managers`, `stadium_teams`, `season_squads`.
 
 ```sql
 -- everyone who played for Cesena, before and after the restart
 SELECT DISTINCT p.known_as FROM players p JOIN player_teams x USING (player_id) JOIN teams t USING (team_id)
 WHERE t.lineage_id = (SELECT lineage_id FROM teams WHERE wikipedia_title = 'Cesena FC') AND x.has_played IS NOT FALSE;
+
+-- everyone who surely played in the Scottish top flight in the 1990s, whatever the league was called
+SELECT DISTINCT p.known_as FROM players p JOIN player_leagues x USING (player_id) JOIN competitions c ON c.competition_id = x.league_id JOIN countries n ON n.country_id = c.country_id
+WHERE n.name = 'Scotland' AND c.kind = 'league' AND x.level = 1 AND x.certain AND x.first_season < 2000 AND x.last_season >= 1990;
 
 -- everyone who played for both Arsenal and Chelsea
 SELECT player FROM team_players WHERE team = 'Arsenal' AND has_played IS NOT FALSE
@@ -93,12 +101,19 @@ Sites whose terms forbid copying (FBref, Transfermarkt itself, Sofascore, FotMob
 * A club goes in when Wikipedia's career box or statistics table lists it, or a match record has him playing for it. A club that only Wikidata or a category names needs a second record; otherwise it is written to `data_issues`.
 * Youth, reserve, guest, trial, wartime and indoor football never count as playing for the club.
 * A link that leads to the wrong club is put right when the years rule it out (a spell in 2005 can't be at a club founded in 2018), or when the page's own category and Wikidata agree on another club.
+* A link can also lead to a club of the same name in another country: "Liverpool" on the page of a Uruguayan, "Independiente" on that of a Panamanian. The club of the other country is taken when the match records or the league in his statistics table say so, or when the page's category or Wikidata names it and his passport and other clubs fit it better. Each of these moves is in `data_issues`.
+* A row of his statistics table that names a league his club wasn't in is about the second team: "Bayern Munich, Regionalliga" is Bayern Munich II. Which league a club was in comes from all its players' tables, its season pages and the match records together. Someone whose rows are all of that kind never played for the first team.
+* A category such as "FC St. Pauli II players" or "Celtic F.C. wartime guest players" says nothing about the first team.
 * The Transfermarkt copy sometimes files a player under the opponent of the day. Where its list of appearances and its line-up of the same match differ, the line-up decides.
 * Many pages add up caps for Yugoslavia, Serbia and Montenegro and Serbia in one line. They are three teams here, told apart by the table of caps by year; `players.caps` keeps the total, as FIFA counts it.
 * A nationality comes from the national team, Wikidata, Transfermarkt or a category such as "English men's footballers", never from a club's category.
 * The birth date is the one most sources give: the career box, Wikidata, Transfermarkt, the page title and the page's own "1972 births" category each have a vote.
 * Numbers come from the career box. When others disagree, the figure two sources share wins, and the clash is logged.
-* A manager counts as head coach only if the club's own list of managers doesn't say otherwise.
+* A manager counts as head coach only if the club's own list of managers doesn't say otherwise. The same years at two clubs that share a name or a history are one job, at the club his own page names. He is either still there or has a last day, never both.
+* A season is never put in a league before that league was founded or after it ended: a link to the Scottish Premier League (1998–2013) on a season of 1985 means the Premier Division. Words without a link ("First Division") mean what they meant on other pages of that country in those years. When neither helps, it is the league his club was in that year, if the level fits.
+* A league of the same name abroad ("Ligue 1" of an Algerian club, linked to the French one) gives way to the league at home.
+* Whether a side is a club, a second team, a youth team or a selection comes from its page, its categories and Wikidata together. A real club can be called an academy (Puskás Akadémia) and a second team can have a name of its own (Castilla), so the name alone never decides.
+* Career dates run from the first to the last club. Beach soccer and university football don't count.
 * Assists and minutes only exist from 2012–13 on, for the leagues in the Transfermarkt copy. Where nobody says, the field is empty: empty never means nought.
 * A bare club name without a link ("Everton" on a Chilean's page) is only taken for the famous club when it fits the rest of his career.
 
@@ -114,4 +129,4 @@ Add a line to `corrections.csv` (the top of `adjust.py` shows the format) and ru
 | 2 read the pages | `read_pages.py`, `pages.py` (career boxes, clubs, grounds), `tables.py` (season tables), `squads.py`, `lists.py`, `wikitext.py`, `templates.py`, `names.py` |
 | 3 match records | `read_transfermarkt.py` |
 | 4 Wikidata | `list_ids.py`, `get_wikidata.py` |
-| 5 compare and write | `build.py`, `context.py` (who is who), `teams.py`, `titles.py`, `people.py` (the rules for players), `coaches.py` (the rules for managers), `adjust.py`, `db.py`, `schema.sql` |
+| 5 compare and write | `build.py`, `context.py` (who is who), `teams.py`, `titles.py`, `people.py` (the rules for players), `coaches.py` (the rules for managers), `leagues.py` (the rules for leagues), `adjust.py`, `db.py`, `schema.sql` |

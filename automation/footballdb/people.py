@@ -12,7 +12,7 @@ from datetime import date as today_date
 
 from names import fold, norm
 from pages import positions
-from teams import as_year, iso_date
+from teams import BRITISH, as_year, iso_date
 from titles import NOW, sports_words
 
 LOAN = "Q2914547"
@@ -87,7 +87,7 @@ def century(start, end, born=None):
     return start, end if not end or end <= NOW + 1 else None
 
 
-def career(p, pid, wd, tm, ctx, issues, around, born=None):
+def career(p, pid, wd, tm, ctx, issues, around, born=None, nations=()):
     """Returns {team_id: Evidence}, [ordered spells], [youth spells]"""
     ev = {}
     get = lambda t: ev.setdefault(t, Evidence(t))
@@ -114,8 +114,10 @@ def career(p, pid, wd, tm, ctx, issues, around, born=None):
         table = []                                     # [row of the season table, its club]
         for s in p["senior"] + [dict(x, national=True) for x in p["national"]]:
             t, how = ctx.resolve(s["team"], s["name"], local, around, s.get("note"), s["start"], bool(s.get("national")), NOW if s["open"] else s["end"])
-            if how == "name only" and (x := same_spell(s, wd, local, ctx, around[1])):
+            if how in ("name only", "same name") and (x := same_spell(s, wd, local, ctx, around[1])):
                 t, how = local.setdefault(fold(s["name"]), x), "Wikidata's list"
+            elif how == "same name":
+                local.setdefault(fold(s["name"]), t)
             info = ctx.teams.get(t)
             if not info or info["kind"] is None:      # a women's team or something that isn't a team
                 continue
@@ -142,7 +144,10 @@ def career(p, pid, wd, tm, ctx, issues, around, born=None):
                 table.append([r, t])
         by_category(order, table, p, ctx)
         two_to_one(order, table, p, wd, ctx)
+        for a, b, marks in namesake_abroad(order, table, p, wd, tm, ctx, nations):
+            issues.add("player_teams", pid, b, "team", ctx.teams[b]["title"] or ctx.name_of(b), ctx.teams[a]["title"] or ctx.name_of(a), marks, "W", 1)
         moved = one_club(order, table, tm, ctx)
+        second_team(order, table, ctx)
         for row in order:
             e = get(row["team"])
             e.src.add("W")
@@ -243,7 +248,7 @@ def by_category(order, table, p, ctx):
     filed = {ctx.cat_team.get(c) for c in p.get("cats", [])} - {None}
     boxed = {o["team"] for o in order}
     for o in order:
-        b = ctx.filed_as(o["team"], o["start"], NOW if o["open"] else o["end"], filed, boxed)
+        b = ctx.filed_as(o["team"], o["start"], NOW if o["open"] else o["end"], filed, boxed, o["shown"])
         if b:
             for x in table:
                 if x[1] == o["team"] and x[0]["start"] and o["start"] - 1 <= x[0]["start"] <= (NOW if o["open"] else o["end"] or o["start"]):
@@ -261,7 +266,8 @@ def two_to_one(order, table, p, wd, ctx):
         a = o["team"]
         if not o["start"] or a in listed or a in filed or ctx.teams[a]["kind"] != "club":
             continue
-        found = {t for t, y in said if y == o["start"] and t in filed and t not in boxed and t in ctx.teams and ctx.teams[t]["kind"] == "club"}
+        found = {t for t, y in said if y == o["start"] and t in filed and t not in boxed and t in ctx.teams and ctx.teams[t]["kind"] == "club"
+                 and ctx.teams[t]["country"] in (ctx.teams[a]["country"], None)}                       # namesake_abroad() settles the others
         if len(found) != 1:
             continue
         b = found.pop()
@@ -273,6 +279,88 @@ def two_to_one(order, table, p, wd, ctx):
             for x in table:
                 if x[1] == a:
                     x[1] = b
+
+
+_FRENCH = {"French Guiana", "Guadeloupe", "Martinique", "Réunion", "Mayotte", "New Caledonia", "Tahiti", "Saint Martin"}
+_ENDINGS = {"city", "united", "town", "rovers", "wanderers", "county", "athletic", "albion", "borough", "utd"}         # no club's name on their own
+
+
+def unknown(name, t, ctx):
+    """The words of a written name that nothing known about this club contains."""
+    info = ctx.teams[t]
+    known = set(fold(" ".join([*info["match_names"], info["title"] or "", str((info["page"] or {}).get("ground") or "")])).split())
+    return {w for w in sports_words(name or "") if w not in known and w not in ("al", "el")}
+
+
+def fits(name, b, a, ctx):
+    """Can the name written on a page mean club b as well as club a, where its link leads? "Al-Ansar" can; "Nacional de Madrid" can't mean Nacional of Madeira, nor "Hougang United" Leeds."""
+    mine = set(sports_words(name or ""))
+    names = [set(sports_words(n)) for n in ctx.teams[b]["match_names"]]
+    if not mine or not any(n and not n <= _ENDINGS and (mine <= n or n <= mine) for n in names):
+        return ctx.near(a, b)                          # Al-Oruba and Al-Orouba
+    return not unknown(name, b, ctx) or bool(unknown(name, a, ctx))
+
+
+def namesake_abroad(order, table, p, wd, tm, ctx, nations):
+    """A link that leads to a club of the same name in another country: [[Liverpool F.C.|Liverpool]] for a season in Montevideo, [[Club Atlético Independiente|Independiente]] for a
+    Panamanian of Independiente in La Chorrera. Who knows better: the match records (T), the league in the row of his table (S), the page's own categories (C), Wikidata's list (D).
+    C and D count when nothing but the link speaks for the first club, and when his passport and his other clubs fit the other one."""
+    club = lambda t: t in ctx.teams and ctx.teams[t]["kind"] == "club"
+    land = lambda t: 142 if ctx.countries.row.get(c := ctx.teams[t]["country"], {}).get("name") in _FRENCH else c       # La Tamponnaise of Réunion has a second entry under France (Q142)
+    filed = {t for c in p.get("cats", []) if club(t := ctx.cat_team.get(c))}
+    said, played = defaultdict(set), defaultdict(set)
+    for x in wd["P54"] if wd else ():
+        if club(t := ctx.same.get(x[0], x[0])):
+            said[t].add(as_year(x[1]))
+    for r in tm["seasons"] if tm else ():
+        if r["apps"] and club(t := ctx.tm_club(r["club_id"], int(r["season"]))):
+            played[t].add(int(r["season"]))
+    boxed, out = {o["team"] for o in order}, []
+    for a in [t for t in dict.fromkeys([*(o["team"] for o in order), *(t for _, t in table)]) if club(t) and land(t) and t not in played]:
+        rows = [x for x in table if x[1] == a and x[0]["start"]]
+        items = [(o, o["start"], NOW if o["open"] else o["end"] or o["start"], o["shown"]) for o in order if o["team"] == a]
+        items += [(None, min(ys), max(ys), name) for name in {x[0]["name"] for x in rows} if (ys := [x[0]["start"] for x in rows if x[0]["name"] == name and not any(covers(o, x[0]["start"]) for o, *_ in items)])]
+        for o, start, end, name in items:
+            here = [x for x in rows if not start or start - 1 <= x[0]["start"] <= end]
+            lands = {ctx.league_land(x[0]["division_page"], x[0]["start"], a) for x in here} - {None} if ctx.league_land else set()
+            can = defaultdict(set)
+            for mark, teams in (("T", played), ("S", ctx.labels.seen.get(fold(name or ""), ()) if lands and land(a) not in lands else ()), ("C", filed), ("D", said)):
+                for b in teams:
+                    if b in boxed or not club(b) or not land(b) or land(b) == land(a) or start and not ctx.alive(b, start, end) or not fits(name, b, a, ctx):
+                        continue
+                    if mark == "T" and not any(not start or start - 1 <= y <= end for y in played[b]) or mark == "S" and land(b) not in lands \
+                            or mark == "D" and start and any(said[b]) and not any(y and start - 1 <= y <= end + 1 for y in said[b]):
+                        continue
+                    can[b].add(mark)
+            if not can:
+                continue
+            near = {*nations, *(land(x["team"]) for x in order if x["team"] != a and (not start or not x["start"] or x["start"] <= end + 4 and (NOW if x["open"] else x["end"] or x["start"]) >= start - 4))}
+            near |= BRITISH if near & BRITISH else set()
+            def sure(b, marks):
+                if marks & {"T", "S"}:
+                    return True
+                if a in filed or a in said:
+                    return False
+                one, other = land(a) in near, land(b) in near
+                if one and other and land(a) in nations and land(b) not in nations:
+                    return False                       # a Uruguayan at Fénix: the one at home, whatever he is filed under
+                if other and (start and ctx.cannot_be(a, start, end) or unknown(name, a, ctx) and not unknown(name, b, ctx)):
+                    return True                        # Western United of Melbourne was founded in 2018; "River Plate Montevideo"
+                return {"C", "D"} <= marks if one and other else other or not one and "C" in marks
+            good = [b for b, marks in can.items() if sure(b, marks)]
+            for strong in "TS":
+                if len(good) > 1:
+                    good = [b for b in good if strong in can[b]] or good
+            if len(good) != 1:
+                continue
+            b = good[0]
+            out.append((a, b, "".join(sorted(can[b]))))
+            ctx.abroad.append((p["title"], name, start, end, *out[-1], a in filed, a in said))
+            if o:
+                o["team"], o["how"] = b, "abroad"
+            for x in here:
+                x[1] = b
+    return out
 
 
 def one_club(order, table, tm, ctx):
@@ -318,6 +406,26 @@ def one_club(order, table, tm, ctx):
     return moved
 
 
+def second_team(order, table, ctx):
+    """Rows that name the club while the division says it was the second team: [[Club Brugge KV|Club Brugge]] in the second division, where Club NXT
+    played. Those matches count for the second team. When the box gives the club exactly these matches, it means the second team as well."""
+    there = {}
+    for x in table:
+        r, t = x
+        side = ctx.placed(t, r["division_page"], r["division"], r["start"])[0] if ctx.placed and r["start"] else t
+        if side != t:
+            x[1] = side
+            there.setdefault((t, side), []).append(r)
+    for (t, side), rows in there.items():
+        if any(o["team"] == side for o in order):
+            continue                                   # the box tells the two apart
+        apps, goals = add_up(r["league_apps"] for r in rows), add_up(r["league_goals"] for r in rows)
+        first = {r["start"] for r, x in table if x == t and (r["league_apps"] or r["apps"])}
+        for o in order:
+            if o["team"] == t and o["apps"] and o["apps"] == apps and (o["goals"] or 0) == (goals or 0) and not any(covers(o, y) for y in first):
+                o["team"], o["how"] = side, "his division"
+
+
 def same_spell(s, wd, local, ctx, known):
     """A club that is only a name on his page: the one team in Wikidata's list for him that began in the same year and shares a word, or has the very same number of matches."""
     found = set()
@@ -349,7 +457,7 @@ def judge(pid, p, ev, ctx, issues, tm=None, born=None, footballer=True):
     has_box = bool(p and p.get("senior"))
     has_nat = bool(p and p.get("national"))
     moves = len(tm["moves"]) if tm else 0
-    second = {ctx.teams[t].get("parent") for t, e in ev.items() if e.spells and ctx.teams[t]["kind"] in ("reserve", "youth")}
+    second = {ctx.teams[t].get("parent") for t, e in ev.items() if (e.spells or e.seasons) and ctx.teams[t]["kind"] in ("reserve", "youth")}
     for t, e in ev.items():
         info = ctx.teams[t]
         kind = info["kind"]

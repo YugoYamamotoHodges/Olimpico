@@ -65,7 +65,7 @@ def test_integer(text, want):
     ("June 24, 1987", ("1987-06-24", "day")), ("{{birth year and age|1987}}", ("1987-01-01", "year")),
     ("{{birth year and age|1987|6}}", ("1987-06-01", "month")), ("{{circa}} 1900", ("1900-01-01", "year")), ("", (None, None)),
     ("{{birth-date|24 June 1987}}", ("1987-06-24", "day")), ("1987", ("1987-01-01", "year")), ("{{Birth date|1900|2|30}}", ("1900-01-01", "year")),
-    ("{{start date and age|1886}}", ("1886-01-01", "year")), ("{{Start date and age|1899|11|29|df=y}}", ("1899-11-29", "day")),
+    ("{{start date and age|1886}}", ("1886-01-01", "year")), ("{{Sda|2004}}", ("2004-01-01", "year")), ("{{bya|1956}}", ("1956-01-01", "year")), ("{{Start date and age|1899|11|29|df=y}}", ("1899-11-29", "day")),
 ])
 def test_date(text, want):
     assert date(text) == want

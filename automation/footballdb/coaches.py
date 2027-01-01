@@ -3,8 +3,9 @@ import datetime
 import re
 
 from pages import role_of
-from people import INDOOR, NOW, exact, to_int
+from people import INDOOR, NOW, exact, fits, to_int
 from teams import as_year
+from titles import ONLY_A_NAME
 
 TODAY = datetime.date.today().isoformat()
 
@@ -33,6 +34,16 @@ def _match(spells, team, start, end, slack=1, src=None):
     return same[0] if len(same) == 1 else None
 
 
+def only_spelt_differently(ctx, a, b):
+    """a is only a name, b a club we know: 'Bangu AC' without a link is Bangu Atlético Clube, but 'São Bento-SC' is not the São Bento of São Paulo."""
+    if a < ONLY_A_NAME or b >= ONLY_A_NAME:
+        return False
+    name, known = ctx.name_of(a), ctx.teams[b]
+    small = {"fc", "afc", "cf", "sc", "ac", "ca", "cd", "sv", "fk", "nk", "sk", "ec", "aa", "club", "clube", "de", "do", "da", "of", "the"}
+    words = lambda *names: {w for n in names if n for w in ctx.fold(n).split()}
+    return not re.search(r"-[A-Z]{2}$", name) and words(name) - small <= words(known["title"], ctx.name_of(b), (known["page"] or {}).get("full_name"), known.get("label"))
+
+
 def one_job(heads, ctx, mid, issues):
     """A club's list of managers starts before the club does (Cesena FC names the men of AC Cesena), and his statistics table may link the whole sports club or a namesake. The same years at two clubs
     that share a name or a history are one job: at the club his career box names, unless only the other existed then."""
@@ -49,7 +60,7 @@ def one_job(heads, ctx, mid, issues):
             continue
         x, other = same[0], s["team"]
         years = x["start"], NOW if x["open"] else x["end"] or x["start"]
-        if ctx.cannot_be(x["team"], *years) and not ctx.cannot_be(other, *years):
+        if ctx.cannot_be(x["team"], *years) and not ctx.cannot_be(other, *years) or only_spelt_differently(ctx, x["team"], other):
             x["team"], other = other, x["team"]
         issues.add("manager_spells", mid, x["team"], "team_id", ctx.name_of(x["team"]), ctx.name_of(other), "".join(sorted(x["src"])), "".join(sorted(s["src"])), 1)
         x["src"] |= s["src"]
@@ -60,7 +71,23 @@ def one_job(heads, ctx, mid, issues):
         heads.remove(s)
 
 
-def managing(p, mid, title, wd, ctx, issues, around):
+def namesake(s, a, p, title, ctx, nations):
+    """The club of the same name in another country that a link in his career box means: [[Alianza F.C. (Colombia)|Alianza]] for a year in El Salvador. Nothing else may speak for the linked
+    club. The right one's own list of managers has him, or he is filed under its managers and it is in a country he has to do with."""
+    club = lambda t: t in ctx.teams and ctx.teams[t]["kind"] == "club"
+    land = lambda t: ctx.teams[t]["country"]
+    listed = {t for t, _ in ctx.managed_lists.get(title, ()) if club(t)}
+    filed = {t for c in p.get("cats", []) if club(t := ctx.cat_managed.get(c))}
+    if not club(a) or not land(a) or a in listed | filed or any(ctx.cat_team.get(c) == a for c in p.get("cats", [])):
+        return None
+    boxed = {ctx.link_id(x["team"], x["name"]) for part in ("senior", "national", "managed") for x in p.get(part, [])}
+    lands = {land(t) for t in boxed - {a} if t in ctx.teams} | set(nations)
+    start, end = s["start"], NOW if s["open"] else s["end"] or s["start"]
+    can = [b for b in (listed | filed) - boxed if land(b) and land(b) != land(a) and (b in listed or land(b) in lands) and fits(s["name"], b, a, ctx) and (not start or ctx.alive(b, start, end))]
+    return can[0] if len(can) == 1 else None
+
+
+def managing(p, mid, title, wd, ctx, issues, around, nations=()):
     """Returns (head-coach spells, staff spells) as dicts, in order."""
     heads, staff = [], []
     local = {}
@@ -74,6 +101,9 @@ def managing(p, mid, title, wd, ctx, issues, around):
         t, how = ctx.resolve(s["team"], s["name"], local, around, year=s["start"], national="maybe", until=NOW if s["open"] else s["end"])
         if not t or ctx.teams[t]["kind"] is None or role in ("women", "other sport") or INDOOR.search(note):
             continue
+        if how == "link" and (b := namesake(s, t, p, title, ctx, nations)):
+            issues.add("manager_spells", mid, b, "team_id", ctx.teams[b]["title"] or ctx.name_of(b), ctx.teams[t]["title"] or ctx.name_of(t), "L" if any(x[0] == b for x in ctx.managed_lists.get(title, ())) else "C", "W", 1)
+            t = b
         if role == "manager" and ctx.not_on_list(t, title, p.get("known_as"), s["start"], s["end"]):
             role = "not on the club's list of managers"
             issues.add("manager_spells", mid, t, "managed", "left out", f"{s['start']} to {s['end'] or ''}", "L", "W", 2)

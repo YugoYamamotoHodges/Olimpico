@@ -16,6 +16,7 @@ FOOTBALL_CLUB = re.compile(r"(?i)(?<!futsal )(?<!beach )(?<!indoor )(?<!rules )(
 RESERVE = re.compile(r"(?:\b(?:reserves?|atl[eè]tic b|b team|second team|amateure|next gen|milan futuro|promesas|b-team)\b|\bjuvenil a$|^(?:real madrid |r\. madrid |rm )?castilla(?: cf)?$|\s(?:II|III|B|C|2|3)$|-(?:[23]|M)(?!\w)|^jong |\s\(?(?:II|B)\)?(?: \(.*\))?$|\bU-?\s?2[0-3]s?$|\bunder-?\s?2[0-3]s?$|\bvilla?real b\b)", re.I)
 SECOND_TEAM = re.compile(r"(?i)(?<!what )\b(?:is|are|was|were) (?:also )?the (?:official |current |former |men's )*(?:reserve|second|B)[ -](?:team|side|squad)s? (?:of|for) (?!(?:the )?(?:city|town|village|region))")     # a page's first lines
 # now a second team or an academy, but a first-division club of its own for most of its life
+BRITISH = {21, 22, 25, 26, 27}                         # England, Scotland, Wales, Northern Ireland, Ireland: one transfer market
 ONCE_A_CLUB = {"Selangor F.C. Under-23": "PKNS", "Minerva Academy FC": "Minerva Punjab", "Perak F.C. II": "PKNP"}
 # clubs with a history of their own that a name or a category takes for a second or youth team: some were a farm team for a few years
 OWN_CLUB = {
@@ -24,7 +25,7 @@ OWN_CLUB = {
     "Jong Ambon F.C.", "Juvenil Reyes", "Loudoun United FC", "PS PTPN III", "PVF Football Academy", "Pago Youth FC", "Southern Soccer Academy", "Pumas Morelos", "Rio Grande Valley FC Toros", "SC Berliner Amateure", "SD Juvenil de Ponteareas", "Sorkhpooshan Delvar Afzar F.C.",
     "Sporting Villanueva Promesas", "Tokyo United FC", "Twin City Toucans FC", "UD Somozas", "UE Vilassar de Mar", "Virginia Beach Piranhas"}
 SELECTIONS = {"London XI", "Riyadh XI", "Tehran XI", "Alliancen", "Bizcaya (football team)", "Helsinki-Alliance", "Stævnet"}      # no clubs, though they entered cups
-RESERVE_NAMES = {"SJK Akatemia", "Barcelona Atlètic", "FC Barcelona Atlètic", "Sevilla Atlético", "Atlético Madrileño", "Atlético Madrid B", "Bilbao Athletic", "Real Madrid Castilla", "Real Sociedad B", "Valencia CF Mestalla", "Atlético Malagueño", "Sporting de Gijón B", "RCD Mallorca B", "Deportivo Fabril", "Celta Fortuna", "Celta de Vigo B", "Betis Deportivo Balompié", "Milan Futuro", "Juventus Next Gen", "Atalanta U23", "Inter Milan U23", "Recreativo Granada", "CA Osasuna B", "Athletic Bilbao B", "Real Valladolid Promesas"}
+RESERVE_NAMES = {"FC Kazanka Moscow", "SJK Akatemia", "Barcelona Atlètic", "FC Barcelona Atlètic", "Sevilla Atlético", "Atlético Madrileño", "Atlético Madrid B", "Bilbao Athletic", "Real Madrid Castilla", "Real Sociedad B", "Valencia CF Mestalla", "Atlético Malagueño", "Sporting de Gijón B", "RCD Mallorca B", "Deportivo Fabril", "Celta Fortuna", "Celta de Vigo B", "Betis Deportivo Balompié", "Milan Futuro", "Juventus Next Gen", "Atalanta U23", "Inter Milan U23", "Recreativo Granada", "CA Osasuna B", "Athletic Bilbao B", "Real Valladolid Promesas"}
 YOUTH = re.compile(r"\b(?:academy|youth|juniors? academy|u-?1\d|under-?1\d|cadets?|juvenil(?:es)?|primavera|la masia|la f[aá]brica|jugend|nachwuchs|schoolboys?|development squad|under-?\d\ds? and academy|formation|cantera)\b", re.I)
 JUNIOR_LEAGUE = re.compile(r"(?i)youth|juniors?\b|júnior|juvenil|juniores|jugend|nachwuchs|primavera|reserve|academ|development|elitelor|under-?\s?\d|\bu-?\d\d|\bsub-?\s?\d|mls next$|central league|premier league 2|piala presiden|women|w[- ]league")
 IS_ACADEMY = re.compile(r"(?i)\b(?:youth|reserves?|academy|under-?\s?\d\ds?|u-?\d\ds?) (?:teams?|sides?|squads?|systems?|set-?ups?|sectors?|academy|and development)\b|\b(?:is|was|are|were) (?:the|an?) (?:\w+ )?academy\b|\bacademy of\b|\bwomen's\b")     # a page's first lines
@@ -36,11 +37,11 @@ ELSEWHERE = re.compile(r"(?i)\((?:[^()]*\b)?(?:billiards|table tennis|tennis|ath
 FOOTBALL_KIN = {2736, 28954, 171401, 210778, 262090, 606060, 1081491, 1711289, 1958078, 2250158, 4493605, 16534667, 18129124, 31930761, 96393290}      # football itself and its small forms: futsal, beach, indoor, five-a-side
 CONFEDERATION = {"Bangladesh": "AFC"}                  # FIFA members whose page doesn't name it
 
-FORMER = {"Soviet Union", "Yugoslavia", "Czechoslovakia", "East Germany", "Serbia and Montenegro", "Saarland", "Netherlands Antilles", "South Vietnam", "South Yemen", "North Yemen", "North Vietnam", "Bohemia", "CIS", "Zaire", "United Arab Republic", "West Germany", "Mandatory Palestine", "Unified Team",
+FORMER = {"Malaya", "Soviet Union", "Yugoslavia", "Czechoslovakia", "East Germany", "Serbia and Montenegro", "Saarland", "Netherlands Antilles", "South Vietnam", "South Yemen", "North Yemen", "North Vietnam", "Bohemia", "CIS", "Zaire", "United Arab Republic", "West Germany", "Mandatory Palestine", "Unified Team",
           "Russian Empire", "Ireland (1882–1950)", "Curaçao (1921–1958)"}
 CODES = {"Serbia and Montenegro": "SCG"}               # missing on the page
 # the team that took its place
-SUCCESSOR = {"Soviet Union": "Russia", "CIS": "Russia", "Russian Empire": "Russia", "Yugoslavia": "Serbia", "Serbia and Montenegro": "Serbia", "Czechoslovakia": "Czech Republic", "East Germany": "Germany", "Saarland": "Germany", "Netherlands Antilles": "Curaçao", "Curaçao (1921–1958)": "Curaçao",
+SUCCESSOR = {"Malaya": "Malaysia", "Soviet Union": "Russia", "CIS": "Russia", "Russian Empire": "Russia", "Yugoslavia": "Serbia", "Serbia and Montenegro": "Serbia", "Czechoslovakia": "Czech Republic", "East Germany": "Germany", "Saarland": "Germany", "Netherlands Antilles": "Curaçao", "Curaçao (1921–1958)": "Curaçao",
              "South Vietnam": "Vietnam", "North Vietnam": "Vietnam", "South Yemen": "Yemen", "North Yemen": "Yemen", "Mandatory Palestine": "Israel", "Ireland (1882–1950)": "Northern Ireland", "Bohemia": "Czech Republic", "Zaire": "DR Congo", "United Arab Republic": "Egypt", "West Germany": "Germany"}
 # teams that existed one after the other, which many pages add up in one line ("Serbia, 1994–2008, 102 caps"): first and last year of each
 STATES = {"Yugoslavia": (1920, 1992), "Serbia and Montenegro": (1993, 2006), "Serbia": (2006, 9999), "Montenegro": (2007, 9999)}
@@ -115,6 +116,8 @@ def team_kind(title, name, box, cats, classes, about="", league="", lead=""):
     t = base_title(title or name or "")
     if ELSEWHERE.search(title or ""):                 # S.L. Benfica (billiards)
         return None
+    if t.endswith(" squads"):                         # "2025 AFC U-20 Asian Cup squads", a team according to Wikidata
+        return "other"
     if WOMEN.search(title or "") or WOMEN.search(cls) or re.search(r"(?i)women's (?:association )?(?:football|soccer)(?: clubs)? (?:clubs|teams)|\bwomen's national", cat) and not re.search(r"(?i)\bmen's", cat):
         return None
     club = box != "national" and FOOTBALL_CLUB.search(cat)
@@ -129,8 +132,8 @@ def team_kind(title, name, box, cats, classes, about="", league="", lead=""):
         return "college"                              # "Georgetown University" in Wikidata's list means its student team
     if t in ONCE_A_CLUB or t in OWN_CLUB:
         return "club"
-    if re.search(r"(?i)\((?:[^()]* )?youth(?: academy| team)?\)$", title or ""):
-        return "youth"
+    if re.search(r"(?i)\((?:[^()]* )?youth(?: academy| team)?\)$|\byouth (?:sector|team)$|\bU-?\s?(?:1\d|20)\b(?!.*\bsquads$)", title or ""):
+        return "youth"                                # "SS Lazio Youth Sector", "Persib Bandung U-19", though they are "football clubs in Rome"
     if re.search(r"(?i)\b(?:reserves?|under-2\ds?|b team|II) (?:and|&) academy\b", t):       # one page for the second team and the boys: whoever is listed there as a senior played for the second team
         return "reserve"
     if YOUTH.search(t) and not re.search(r"(?i)football clubs in", cat) or re.search(r"(?i)\byouth team|football academy|academies", cls + cat) and not re.search(r"(?i)football clubs in|soccer clubs in", cat) and not RESERVE.search(t):
@@ -238,7 +241,8 @@ def build_countries(nationals, titles, wd):
     for name, later in SUCCESSOR.items():
         if fold(name) in c.by_name and fold(later) in c.by_name and c.row[c.by_name[fold(name)]]["is_former"]:
             c.row[c.by_name[fold(name)]]["successor_id"] = c.by_name[fold(later)]
-    c.by_name.pop(fold("Russian Empire"), None)        # as a place it means today's Russia; only the team was another
+    for name in ("Russian Empire", "Malaya"):          # as places they mean today's Russia and Malaysia; only the teams were others
+        c.by_name.pop(fold(name), None)
     for name, others in COUNTRY_ALIASES.items():
         cid = c.by_name.get(fold(name))
         if cid:
@@ -247,20 +251,26 @@ def build_countries(nationals, titles, wd):
     return c, team_country
 
 
-_CAT_COUNTRY = re.compile(r"^(?:Defunct |Former |Professional |Amateur |Multi-sport )?(?:association )?(?:football|soccer|sports?) (?:clubs|teams|venues|stadiums) in (?:the )?(.+)$|^\d{4}s? (?:dis)?establishments in (?:the )?(.+)$|^(?:Football|Soccer|Sport|Sports venues|Stadiums|Multi-purpose stadiums|Indoor arenas|Association football) in (?:the )?(.+)$", re.I)
+_CAT_COUNTRY = re.compile(r"^(?:Defunct |Former |Professional |Amateur |Multi-sport |Military |Diaspora |Men's )?(?:association )?(?:football|soccer|sports?) (?:clubs|teams|venues|stadiums) in (?:the )?(.+)$|^\d{4}s? (?:dis)?establishments in (?:the )?(.+)$|^(?:Football|Soccer|Sport|Sports venues|Stadiums|Multi-purpose stadiums|Indoor arenas|Association football) in (?:the )?(.+)$|^.+ diaspora in (?:the )?(.+)$|^(?:.*, |Liga Nacional de F[uú]tbol de )?(Puerto Rico)(?: Soccer League.*| teams)?$", re.I)
 
 
-def country_from_cats(cats, countries, sure=False):
-    """Today's country before one that is gone, "Football clubs in Greece" before "1891 establishments in the Ottoman Empire". sure: only what the first kind says about today."""
-    here, founded = Counter(), Counter()
+# places that name their country in a category
+_PLACES = {**dict.fromkeys(("british columbia", "ontario", "quebec", "alberta", "manitoba", "nova scotia", "saskatchewan", "new brunswick"), "canada"), "north nicosia": "northern cyprus", "galicia spain": "spain"}
+_EMPIRES = {"austria hungary", "ottoman empire", "russian empire"}
+
+
+def country_from_cats(cats, countries, sure=False, since=0):
+    """Today's country before one that is gone, "Football clubs in Greece" before "1891 establishments in the Ottoman Empire". sure: only what the first kind says about today.
+    since: only what "1979 establishments in Spain" says, from that year on."""
+    here, plays, founded = Counter(), Counter(), Counter()
     for c in cats:
         if m := _CAT_COUNTRY.match(c):
-            place = next(g for g in m.groups() if g)
-            cid = countries.by_name.get(fold(place))
-            if cid:
-                (founded if "establishments in" in c else here)[cid] += 1
+            place = "puerto rico" if "Puerto Rico" in c else fold(next(g for g in m.groups() if g))      # "Sports venues in San Juan, Puerto Rico"
+            cid = countries.by_name.get(_PLACES.get(place, place))
+            if cid and not (since and (not re.match(r"\d{4} est", c) or int(c[:4]) < since)):
+                (founded if "establishments in" in c or place in _EMPIRES else plays if c.startswith("Men's") else here)[cid] += 1       # Jersey Bulls are among the "men's football clubs in England"
     today = lambda votes: Counter({c: n for c, n in votes.items() if not countries.row[c]["is_former"]})
-    return next((v.most_common(1)[0][0] for v in ([today(here)] if sure else [today(here), today(founded), here, founded]) if v), None)
+    return next((v.most_common(1)[0][0] for v in ([today(here), today(plays)] if sure else [today(here), today(plays), today(founded), here, founded]) if v), None)
 
 
 UK = 145
@@ -284,6 +294,8 @@ def country_of(cats, lead, qid, countries, wd):
     says = wd.items(qid, "P17") if qid else []
     if len(says) > 1 and (cid := country_from_cats(cats, countries)) in says:   # Wikidata names two (Crimea): the one the page was founded in
         return cid
+    if (cid := country_from_cats(cats, countries, since=1946)) and cid not in says and UK not in says and not countries.row[cid]["is_former"] and not {"Cyprus", "Denmark"} & {countries.row[cid]["name"]}:
+        return cid                                     # Wikidata has Arosa SC of Galicia in Peru
     for c in says:
         if c == UK:
             return uk_nation((lead or "") + " " + (wd.one(qid, "description") or ""), countries)

@@ -91,7 +91,7 @@ class Titles:
             with open(path, encoding="utf8") as f:
                 for line in f:
                     a, _, b = line.rstrip("\n").partition("\t")
-                    if not b or a.startswith("Template:"):
+                    if not b or (a.startswith("Template:") and a not in wanted):
                         continue
                     b = b.split("#")[0].strip()
                     b = b[:1].upper() + b[1:]

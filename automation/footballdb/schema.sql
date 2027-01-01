@@ -28,11 +28,21 @@ CREATE TABLE countries (
 CREATE TABLE competitions (
   competition_id   INTEGER PRIMARY KEY,
   name             TEXT NOT NULL,
-  kind             TEXT NOT NULL CHECK (kind IN ('league','cup','super cup','continental','international','other')),
-  country_id       INTEGER REFERENCES countries(country_id),   -- empty for continental and international competitions
-  tier             SMALLINT CHECK (tier BETWEEN 1 AND 12),     -- 1 = top division
+  kind             TEXT NOT NULL CHECK (kind IN ('league','state league','cup','youth','reserve','other')),   -- 'league': a men's senior league. 'state league': Brazil's state championships.
+  country_id       INTEGER REFERENCES countries(country_id),   -- the country whose league it is (East Germany for the DDR-Oberliga); empty for international competitions
+  tier             SMALLINT CHECK (tier BETWEEN 1 AND 12),     -- 1 = top division. The level it has today, or had last; earlier ones are in competition_levels.
   wikipedia_title  TEXT UNIQUE,
   transfermarkt_id TEXT UNIQUE
+);
+
+-- the level a league had over the years: England's First Division was the first until 1991-92 and the second from 1992-93 to 2003-04
+CREATE TABLE competition_levels (
+  competition_id  INTEGER NOT NULL REFERENCES competitions(competition_id),
+  period          SMALLINT NOT NULL,                    -- 1, 2, 3 in order of time
+  level           SMALLINT NOT NULL CHECK (level BETWEEN 1 AND 12),
+  first_season    SMALLINT,                             -- the years in which its first and last season at this level began; both empty: no years known, always this level
+  last_season     SMALLINT,
+  PRIMARY KEY (competition_id, period)
 );
 
 -- ---------------------------------------------------------------- stadiums
@@ -260,9 +270,10 @@ CREATE TABLE player_leagues (
   league_id     INTEGER NOT NULL REFERENCES competitions(competition_id),
   first_season  SMALLINT NOT NULL,                      -- start year of the first and last season he was at a club in this league
   last_season   SMALLINT NOT NULL,
+  level         SMALLINT,                               -- the level of the league in those years, 1 = top flight. A league that changed level in his time gives two rows.
   appearances   SMALLINT,                               -- matches that a season table or match record shows (can be fewer than he really played)
   certain       BOOLEAN NOT NULL,                       -- TRUE: he surely played in it. FALSE: his club was in it for part of his time there, and no season table shows when he played.
-  PRIMARY KEY (player_id, league_id)
+  PRIMARY KEY (player_id, league_id, first_season)
 );
 
 CREATE TABLE player_shirt_numbers (

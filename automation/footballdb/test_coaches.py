@@ -85,3 +85,36 @@ def test_a_manager_who_left_after_the_copy_of_wikipedia_was_made():
 
 def test_a_page_nobody_has_looked_after():
     assert current([box(OTHER, 2012, None)], [("2012-08-21T00:00:00Z", "2012-09-22T00:00:00Z")]) == [("2012-09-22", False)]
+
+
+def test_a_club_that_is_only_spelt_differently():
+    """'Bangu AC' without a link is Bangu Atlético Clube, whose list of managers has him in the same years."""
+    from coaches import only_spelt_differently
+    from titles import ONLY_A_NAME
+    c = ctx()
+    for i, title in (31, "Bangu Atlético Clube"), (32, "Esporte Clube São Bento"), (ONLY_A_NAME + 1, "Bangu AC"), (ONLY_A_NAME + 2, "São Bento-SC"), (ONLY_A_NAME + 3, "Yeni Bangu"):
+        c.teams[i] = {**c.teams[OTHER], "id": i, "title": title, "page": None}
+    c.name_of = lambda i: c.teams[i]["title"]
+    assert [only_spelt_differently(c, ONLY_A_NAME + a, b) for a, b in ((1, 31), (2, 32), (3, 31))] == [True, False, False]
+    assert not only_spelt_differently(c, 31, ONLY_A_NAME + 1)
+
+
+def test_a_club_of_the_same_name_abroad():
+    """Eduardo Lara at Alianza: his page links the Colombian club, its own category and his time with El Salvador's national team speak for the other one."""
+    EL_SALVADOR, COLOMBIA = 792, 739
+    def who(lists=(), cats=("Alianza (El Salvador) managers",), more=(), players=()):
+        c = ctx()
+        for i, title, land in (5, "Alianza F.C. (Colombia)", COLOMBIA), (6, "Alianza FC (El Salvador)", EL_SALVADOR), (7, "San Salvador FC", EL_SALVADOR):
+            c.teams[i] = {**c.teams[OTHER], "id": i, "title": title, "country": land, "page": {**c.teams[OTHER]["page"], "name": title.split(" (")[0], "founded": None}, "match_names": {"alianza"} if i < 7 else {"san salvador"}}
+        c.cat_managed = {"Alianza (El Salvador) managers": 6, "Alianza (Colombia) managers": 5}
+        c.cat_team = {"Alianza (Colombia) players": 5}
+        c.managed_lists = {"Man": list(lists)}
+        job = {**box(5, 2022, 2023), "name": "Alianza"}
+        heads, _ = managing({"managed": [job, *more], "manager_record": [], "known_as": "Man", "cats": [*cats, *players]}, 1, "Man", None, c, Issues(), {})
+        return {s["team"] for s in heads}
+    there = [box(7, 2016, 2017)]
+    assert who(more=there) == {6, 7}
+    assert who() == {5}                                     # nothing else ties him to El Salvador
+    assert who(cats=(), more=there) == {5, 7}
+    assert who(cats=("Alianza (El Salvador) managers", "Alianza (Colombia) managers"), more=there) == {5, 7} == who(players=["Alianza (Colombia) players"], more=there)
+    assert who([(6, listed(2022, 2023))], cats=()) == {6}   # the club's own list names him

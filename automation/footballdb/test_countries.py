@@ -117,6 +117,25 @@ def test_a_category_that_only_says_player_makes_no_footballer():
     assert not _FOOTBALLER.search("Association football players not categorized by nationality") and _FOOTBALLER.search("Association football players from Leeds") and _FOOTBALLER.search("English men's footballers")
 
 
+def test_where_a_club_is():
+    (c, _), _ = nations()
+    for i, n in ((29, "Spain"), (419, "Peru"), (16, "Canada"), (30, "United States"), (1183, "Puerto Rico"), (229, "Cyprus"), (23681, "Northern Cyprus"), (1028, "Morocco"), (668, "India"), (8646, "Hong Kong"), (837, "Nepal"), (212, "Ukraine"), (159, "Russia")):
+        c.add(i, n)
+    says = lambda *countries: NoWikidata(P17={9: list(countries)})
+    assert country_of(["Football clubs in Galicia (Spain)", "1945 establishments in Spain"], "", 9, c, says(419)) == 29                 # Arosa SC, in Peru according to Wikidata
+    assert country_of(["1947 establishments in Spain"], "", 9, c, says(419)) == 29
+    assert country_of(["1910 establishments in Spain"], "", 9, c, says(419)) == 419                                                     # borders moved since then
+    assert country_of(["1956 disestablishments in Morocco"], "", 9, c, says(29)) == 29                                                   # UD España of Tangier
+    assert country_of(["2016 disestablishments in Russia", "Defunct football clubs in Crimea"], "", 9, c, says(212)) == 212
+    assert country_of(["1951 establishments in Cyprus", "Football clubs in North Nicosia"], "", 9, c, says(43)) == 23681
+    assert country_of(["Soccer clubs in British Columbia", "USL League Two teams"], "", 9, c, says(30)) == 16
+    assert country_of(["Liga Nacional de Fútbol de Puerto Rico teams"], "", 9, c, says(30)) == 1183
+    assert country_of(["Military football clubs in India"], "", 9, c, says()) == 668
+    assert country_of(["2008 establishments in Nepal", "Nepalese diaspora in Hong Kong"], "", 9, c, says(148)) == 8646
+    assert country_of(["Men's football clubs in Spain", "Football clubs in India"], "", 9, c, says()) == 668                            # it plays in Spain, like FC Andorra
+    assert country_of(["Soccer clubs in Houston", "Puerto Rico Islanders"], "", 9, c, says(30)) == 30
+
+
 def test_a_clubs_country_is_todays():
     (c, _), _ = nations()
     for i, n in ((41, "Greece"), (43, "Turkey"), (1246, "Kosovo")):

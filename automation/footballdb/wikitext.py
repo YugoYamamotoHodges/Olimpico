@@ -134,9 +134,9 @@ def _one(name, params):
         return "="
     if n in ("'", "'s", "’"):
         return "'s" if n == "'s" else "'"
-    if n in ("start date", "start date and age", "start-date", "start-date and age", "start date and years ago", "end date", "end date and age", "film date", "date", "start and end dates", "founded date and age", "foundation date and age"):
+    if n in ("start date", "start date and age", "start-date", "start-date and age", "start date and years ago", "end date", "end date and age", "film date", "date", "start and end dates", "founded date and age", "foundation date and age", "sda", "eda", "start year", "start year and age", "start and end date", "startdate", "startdate and age", "enddate"):
         return "/".join(p for p in pos[:3] if p)
-    if n in ("birth date", "birth date and age", "death date", "death date and age", "birth year and age", "birth-date", "birth-date and age", "dob", "bda", "dda"):
+    if n in ("birth date", "birth date and age", "death date", "death date and age", "birth year and age", "birth-date", "birth-date and age", "dob", "bda", "dda", "bya", "dya", "birthdate and age", "birth year", "death year", "death year and age"):
         return "/".join(p for p in pos[:3] if p)
     if n in ("url", "official url", "official website") and pos:
         return pos[0]
@@ -320,7 +320,7 @@ def _iso(y, m=None, d=None):
     return f"{y:04d}-01-01", "year"
 
 
-DATE_BOX = r"(?:birth|death|b-da|bda|dob|dda|start|end|d-da|foundation|founded|date)"
+DATE_BOX = r"(?:birth|death|b-da|bda|bya|dob|dda|dya|sda|eda|start|end|d-da|foundation|founded|date)"
 
 
 def dates(text):

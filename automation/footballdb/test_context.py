@@ -40,6 +40,26 @@ def test_the_year_tells_two_clubs_with_one_name_apart():
     assert c.usual("dover", {ICELAND}, set(), year=1999) is None
 
 
+def test_a_name_that_hardly_anybody_links_means_the_only_club_called_so_in_his_countries():
+    c = context()
+    c.countries = Countries()
+    here = ({ENGLAND, ICELAND}, set())
+    what = lambda name, around=here, year=None, **more: c.resolve(more.get("title"), name, {}, around, None, year, more.get("national", False))
+    assert what("Haukar") == (4, "same name") and what("Dover Athletic FC", year=1990) == (2, "same name")
+    assert what("Dover FC", year=1960) == (1, "same name")
+    assert what("Dover FC", year=2001)[1] == what("Haukar", ({ENGLAND}, set()))[1] == what("Haukar II")[1] == "name only"       # closed by then; no club of his countries; its second team
+    assert what("Haukar", title="Haukar (Norway)")[1] == what("Haukar", national=True)[1] == "name only"
+    c.teams[3]["match_names"] = {"fh", "haukar fh"}
+    c.teams[4]["match_names"] = {"fc haukar"}
+    c.called = None
+    assert what("Haukar") == (4, "same name") and what("SC Haukar")[1] == "name only"            # "SC" and "FC" speak of two clubs
+    c.own[4] = (400, 1950)                                  # everybody links a big club: the bare name is likely somebody else
+    assert what("Haukar")[1] == "name only" and what("FC Haukar") == (4, "same name")
+    for _ in range(3):
+        c.labels.add("fc haukar", [99])                     # others say what it means
+    assert what("FC Haukar")[1] == "name only"
+
+
 def test_a_link_to_a_whole_sports_club_means_its_football_team():
     c = context()
     sports_club = "Fimleikafélag Hafnarfjarðar"
@@ -52,6 +72,50 @@ def test_a_link_to_a_whole_sports_club_means_its_football_team():
     assert c.team_id(sports_club) is None
     c.align()
     assert c.team_id(sports_club) == 3
+
+
+def test_a_link_to_a_league_or_to_a_namesake_abroad_means_no_club():
+    """[[Premier Soccer League|Real Rovers]] says nothing about the league's page; the Serbians of FK Sopot are listed at KP Sopot of Poland in Wikidata."""
+    for page, shown, other, want in (("Fimleikafélag Hafnarfjarðar", "FH", "league", None), ("FH II", "FH", None, None), ("Fimleikafélag Hafnarfjarðar", "FH", "abroad", None), ("Fimleikafélag Hafnarfjarðar", "FH", None, 3)):
+        c = context()
+        c.people = [(f"Player {i}", [(page, shown), ("Haukar (men's football)", "Haukar")], [], [], []) for i in range(3)]
+        c.first_years = [[(2001, 100), (2006, 50)]] * 3
+        for i in range(3):
+            c.titles.add(f"Player {i}", 100 + i, "person")
+            c.titles.qid[100 + i] = 100 + i
+        c.player_spells = lambda: [(100 + i, t, y) for i in range(3) for t, y in ((3, 2001), (4, 2006))]
+        c.contests = {page} if other == "league" else set()
+        c.teams[4]["country"] = 99 if other == "abroad" else c.teams[3]["country"]
+        c.align()
+        assert c.team_id(page) == want
+
+
+def test_a_club_once_called_like_a_second_team():
+    """FC Kazanka Moscow was Lokomotiv-2 before; a link with the old name means the same team, not the second team of Kazanka."""
+    c = context()
+    c.facts, c.people = {"competition": []}, []
+    c.align = c.eras = lambda: None
+    c.teams[3]["title"] = "FC Kazanka Moscow"
+    for t in ("FC Kazanka Moscow", "FC Lokomotiv-2 Moscow"):
+        c.titles.add(t, 3, "club")
+    c.side_of = lambda t, words: 9
+    assert c.link_id("FC Lokomotiv-2 Moscow", "FC Lokomotiv-2 Moscow") == 9
+    c.learn()
+    assert c.link_id("FC Lokomotiv-2 Moscow", "FC Lokomotiv-2 Moscow") == c.link_id("FC Kazanka Moscow", "FC Lokomotiv-2 Moscow") == 3
+    assert c.link_id("FC Kazanka Moscow", "FC Kazanka-2 Moscow") == 9
+
+
+def test_what_a_category_is_about():
+    c = context()
+    c.facts = {"competition": []}
+    c.align = c.eras = lambda: None
+    fh, haukar = c.teams[3]["title"], c.teams[4]["title"]
+    c.teams[9] = {**c.teams[4], "title": None, "kind": "reserve", "parent": 3, "match_names": {"fh ii"}}
+    c.side_of = lambda t, words: 9 if t == 3 else None
+    cats = [f"{fh} players", f"{fh} II players", f"{fh} wartime guest players", "Stella Maris players"]
+    c.people = [(f"Player {i}", [(fh, "FH"), (haukar, "Haukar")], cats, [], []) for i in range(6)]
+    c.learn()
+    assert c.cat_team == {cats[0]: 3, cats[1]: 9}
 
 
 @pytest.mark.parametrize("name, want", [
@@ -98,6 +162,25 @@ def test_clubs_of_one_name_one_after_the_other():
     assert c.lineage[501] == c.lineage[502] and c.lineage[511] == c.lineage[512]
     assert 531 not in c.line and not (c.lineage.get(522) == c.lineage.get(523) != None)
     assert c.in_time(531, 1950) == 531 and c.in_time(None, 1950) is None
+
+
+def test_the_category_knows_which_club_of_one_name_is_meant_but_not_against_the_written_name():
+    c = context()
+    def club(tid, title, founded, dissolved=None, own=(0, None), names=()):
+        c.teams[tid] = {"id": tid, "title": title, "kind": "club", "country": 26, "page": {"name": title, "founded": f"{founded}-01-01", "dissolved": f"{dissolved}-01-01" if dissolved else None},
+                        "box": "club", "match_names": {c.fold(x) for x in (title, *names)}}
+        c.own[tid] = own
+    c.own, c.heirs = {}, {}
+    club(601, "Real Ávila CF", 1923, own=(19, 2002)); club(602, "Real Madrid CF", 1902, own=(677, 1916), names=["Real Madrid"])
+    club(611, "F.C. United of Manchester", 2005, own=(164, 2008)); club(612, "Manchester United F.C.", 1878, own=(1101, 1903))
+    club(621, "RWDM Brussels FC", 1932, 2014, own=(127, 2003)); club(622, "RWD Molenbeek (1909)", 1909, 2002, own=(117, 1969), names=["RWDM"])
+    club(631, "Royal Excelsior Mouscron", 1922, 2009, own=(43, 1994)); club(632, "Royal Excel Mouscron", 1922, 2022, own=(191, 2013))
+    assert c.filed_as(601, 1987, 1992, {602}, {601}, "Ávila") is None                            # filed under Real Madrid for other years
+    assert c.filed_as(611, 2005, 2005, {612}, {611}, "FC United of Manchester") is None
+    assert c.filed_as(621, 2000, 2002, {622}, {621}, "RWDM Brussels") == 622                     # the page of today's club has taken over the links of the old one
+    assert c.filed_as(631, 2005, 2006, {632}, {631}, "Mouscron") is None                         # nobody is filed under the new one before 2013
+    c.heirs[621] = (622, 1932, 2002)
+    assert c.filed_as(621, 2000, 2002, {622}, {621}, "RWDM Brussels FC") == 622
 
 
 @pytest.mark.parametrize("name, kind", [

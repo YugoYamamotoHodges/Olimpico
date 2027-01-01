@@ -3,7 +3,7 @@ import types
 from collections import defaultdict
 
 from context import Context
-from people import Evidence, Issues, by_category, covers, one_club, split_states, two_to_one
+from people import Evidence, Issues, by_category, covers, namesake_abroad, one_club, second_team, split_states, two_to_one
 
 CHARLTON, PLYMOUTH, OLD, NEW, U21, UVA, SC, BELENENSES, BSAD = 1, 2, 3, 4, 5, 6, 7, 8, 9
 
@@ -58,6 +58,22 @@ def test_two_clubs_stay_two():
     assert table[2][1] == UVA                         # the box forgot the loan
 
 
+def test_the_division_says_second_team():
+    """Thibo Baeten's page: Club Brugge, 15 matches in the second division. That was Club NXT; he never played for Club Brugge."""
+    c = context()
+    c.placed = lambda t, page, words, year: (U21, 9) if t == CHARLTON and words == "League Two" else (t, 1)
+    rows = lambda *years: [[{"name": "Charlton", "start": y, "league_apps": n, "league_goals": g, "apps": n, "division_page": None, "division": d}, CHARLTON] for y, n, g, d in years]
+    order, table = [spell(CHARLTON, "Charlton Athletic", 2020, 2021, 15, 2)], rows((2020, 15, 2, "League Two"))
+    second_team(order, table, c)
+    assert table[0][1] == U21 and order[0]["team"] == U21                    # the box means the same fifteen matches
+    order, table = [spell(CHARLTON, "Charlton Athletic", 2020, 2022, 4, 0)], rows((2020, 15, 2, "League Two"), (2021, 4, 0, "Premier League"))
+    second_team(order, table, c)
+    assert [t for _, t in table] == [U21, CHARLTON] and order[0]["team"] == CHARLTON
+    order, table = [spell(U21, "Charlton U21", 2020, 2021, 15, 2), spell(CHARLTON, "Charlton Athletic", 2020, 2021, 0, 0)], rows((2020, 15, 2, "League Two"))
+    second_team(order, table, c)
+    assert [o["team"] for o in order] == [U21, CHARLTON]                     # the box tells the two apart
+
+
 def test_one_number_two_clubs():
     c = context()
     c.tm_team, c.tm_year = {2423: BELENENSES}, {2423: {2016: BELENENSES, 2018: BSAD, 2019: BSAD}}
@@ -72,22 +88,65 @@ def test_one_number_two_clubs():
 
 
 def test_two_sources_against_a_link():
+    """[[Bristol Rovers F.C.|Bristol]] on the page of someone whom category and Wikidata know at Bristol City."""
     c = context()
-    QATAR, OMAN = 21, 22
-    for tid, title, founded in ((QATAR, "Al-Oruba SC", 1959), (OMAN, "Al-Orouba SC", 1970)):
-        c.teams[tid] = {"id": tid, "title": title, "kind": "club", "country": tid, "page": {"name": title, "founded": f"{founded}-01-01", "dissolved": None}, "box": "club", "match_names": {c.fold(title)}}
-    c.cat_team = {"Al-Orouba SC players": OMAN, "Charlton Athletic F.C. players": CHARLTON}
+    ROVERS, CITY = 21, 22
+    for tid, title, founded in ((ROVERS, "Al-Oruba SC", 1959), (CITY, "Al-Orouba SC", 1970)):
+        c.teams[tid] = {"id": tid, "title": title, "kind": "club", "country": 21, "page": {"name": title, "founded": f"{founded}-01-01", "dissolved": None}, "box": "club", "match_names": {c.fold(title)}}
+    c.cat_team = {"Al-Orouba SC players": CITY, "Charlton Athletic F.C. players": CHARLTON}
     page = {"cats": ["Al-Orouba SC players"]}
-    wd = {"P54": [(OMAN, "2006-01-01", "2010-01-01")]}
-    order = [spell(QATAR, "Al-Oruba", 2006, 2010)]
+    wd = {"P54": [(CITY, "2006-01-01", "2010-01-01")]}
+    order = [spell(ROVERS, "Al-Oruba", 2006, 2010)]
     two_to_one(order, [], page, wd, c)
-    assert order[0]["team"] == OMAN
-    order = [spell(QATAR, "Al-Oruba", 2006, 2010)]
+    assert order[0]["team"] == CITY
+    order = [spell(ROVERS, "Al-Oruba", 2006, 2010)]
     two_to_one(order, [], {"cats": []}, wd, c)                       # one against one: the page stands
-    assert order[0]["team"] == QATAR
+    assert order[0]["team"] == ROVERS
     order = [spell(PLYMOUTH, "Plymouth Argyle", 2006, 2010)]         # another club altogether, which existed: the page stands
     two_to_one(order, [], page, wd, c)
     assert order[0]["team"] == PLYMOUTH
+    c.teams[CITY]["country"] = 30                                    # a club of that name abroad is for namesake_abroad() to decide
+    order = [spell(ROVERS, "Al-Oruba", 2006, 2010)]
+    two_to_one(order, [], page, wd, c)
+    assert order[0]["team"] == ROVERS
+
+
+def test_a_club_of_the_same_name_in_another_country():
+    """Francisco Silva's page links "Liverpool" to the club in England; he is a Uruguayan whose other clubs are in Montevideo."""
+    c = context()
+    ENGLAND, URUGUAY, PANAMA, ARGENTINA, SPAIN, PORTUGAL, ANDORRA = 21, 77, 804, 414, 29, 45, 228
+    c.countries = types.SimpleNamespace(row={n: {"name": str(n)} for n in (ENGLAND, URUGUAY, PANAMA, ARGENTINA, SPAIN, PORTUGAL, ANDORRA)})
+    clubs = {"Liverpool F.C.": (41, ENGLAND, 1892), "Liverpool F.C. (Montevideo)": (42, URUGUAY, 1915), "Danubio F.C.": (43, URUGUAY, 1932), "Club Atlético Independiente": (44, ARGENTINA, 1905), "C.A. Independiente (Panama)": (45, PANAMA, 1982),
+             "C.D. Nacional": (46, PORTUGAL, 1910), "Everton F.C.": (47, ENGLAND, 1878), "FC Andorra": (48, ANDORRA, 1942), "Andorra CF": (49, SPAIN, 1957), "Nacional de Madrid": (50, SPAIN, 1924)}
+    for title, (tid, land, founded) in clubs.items():
+        c.teams[tid] = {"id": tid, "title": title, "kind": "club", "country": land, "page": {"name": title.split(" (")[0], "founded": f"{founded}-01-01", "dissolved": None}, "box": "club", "match_names": {c.fold(title.split(" (")[0])}}
+    c.teams[46]["match_names"].add("nacional")
+    c.cat_team = {"Liverpool F.C. (Montevideo) players": 42, "Liverpool F.C. players": 41, "C.A. Independiente (Panama) players": 45, "C.D. Nacional players": 46, "Andorra CF players": 49}
+
+    def moved(team, shown, cats, nations, others=(), wd=None, tm=None):
+        order = [spell(t, c.teams[t]["title"], 2003, 2005) for t in others] + [spell(team, shown, 2006, 2008)]
+        namesake_abroad(order, [], {"title": "X", "cats": cats}, wd, tm, c, nations)
+        return order[-1]["team"]
+    assert moved(41, "Liverpool", ["Liverpool F.C. (Montevideo) players"], {URUGUAY}, [43]) == 42
+    assert moved(41, "Liverpool", ["Liverpool F.C. players", "Liverpool F.C. (Montevideo) players"], {URUGUAY}, [43]) == 41          # he may have played for both
+    assert moved(41, "Liverpool", ["Liverpool F.C. (Montevideo) players"], {ENGLAND}, [47]) == 41                                # an Englishman of Everton: the category is the slip
+    assert moved(44, "Independiente", ["C.A. Independiente (Panama) players"], {PANAMA}) == 45
+    assert moved(50, "Nacional de Madrid", ["C.D. Nacional players"], {PORTUGAL}) == 50                                          # the words don't fit the other club
+    assert moved(41, "Liverpool", [], {URUGUAY}, [43]) == 41                                                                     # nothing names the other one
+    assert moved(41, "Liverpool", [], {URUGUAY}, [43], wd={"P54": [(42, "2006-01-01", None)]}) == 42
+
+
+def test_the_league_in_the_table_tells_the_country():
+    c = context()
+    c.countries = types.SimpleNamespace(row={21: {"name": "England"}, 77: {"name": "Uruguay"}})
+    for tid, title, land in ((41, "Liverpool F.C.", 21), (42, "Liverpool F.C. (Montevideo)", 77)):
+        c.teams[tid] = {"id": tid, "title": title, "kind": "club", "country": land, "page": {"name": "Liverpool", "founded": "1900-01-01", "dissolved": None}, "box": "club", "match_names": {"liverpool"}}
+        c.labels.add("liverpool", [tid])
+    c.league_land = lambda page, year, team: {"Uruguayan Primera División": 77}.get(page)
+    for league, want in (("Uruguayan Primera División", 42), ("Premier League", 41), (None, 41)):
+        order, table = [spell(41, "Liverpool", 2006, 2008)], [[{"name": "Liverpool", "start": 2007, "division_page": league}, 41]]
+        namesake_abroad(order, table, {"title": "X", "cats": []}, None, None, c, {21})
+        assert order[0]["team"] == table[0][1] == want
 
 
 def test_the_page_category_names_the_older_club():

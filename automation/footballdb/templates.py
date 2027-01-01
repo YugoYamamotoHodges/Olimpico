@@ -13,7 +13,7 @@ NATIONAL_BOX = (r"infobox" + _S + r"(?:women's" + _S + r")?national" + _S + r"(?
                 r"|infobox" + _S + r"official" + _S + r"football" + _S + r"team|(?:european" + _S + r"national" + _S + r"under-\d\d|national)" + _S + r"football" + _S + r"team\s*(?=[|\n<}])")
 VENUE_BOX = r"infobox" + _S + r"(?:stadium|venue|(?:football|soccer)" + _S + r"stadium|sports?" + _S + r"(?:cent(?:re|er)|complex))\s*(?=[|\n<}])"
 SEASON_BOX = r"infobox" + _S + r"(?:football|soccer)" + _S + r"club" + _S + r"season|brazil" + _S + r"football" + _S + r"club" + _S + r"season2?"
-CUP_BOX = (r"infobox" + _S + r"(?:international" + _S + r"football" + _S + r"(?:competition|tournament)|(?:football|soccer)" + _S + r"tournament(?:" + _S + r"season)?|(?:football|soccer)" + _S + r"league(?:" + _S + r"season)?"
+CUP_BOX = (r"infobox" + _S + r"(?:international" + _S + r"football" + _S + r"(?:competition|tournament)|(?:football|soccer)" + _S + r"tournament(?:" + _S + r"season)?|(?:football|soccer|sports)" + _S + r"league(?:" + _S + r"season)?"
            r"|football" + _S + r"(?:competition|match|country" + _S + r"season)|soccer" + _S + r"match|sports" + _S + r"award|a" + _S + r"league|major" + _S + r"league" + _S + r"soccer)\s*(?=[|\n<}])")
 
 KIND = re.compile(r"\{\{\s*(?:template\s*:\s*)?(?:" + "|".join(f"(?P<{k}>{rx})" for k, rx in (
