@@ -21,8 +21,8 @@ It takes a few hours, most of it downloading. Stop it whenever you like and run 
 | `python run.py --fresh` | a new edition with the newest data (Wikipedia publishes a copy on the 1st and 20th of each month) |
 | `python run.py --from build` | rebuild after editing `corrections.csv` (about 10 minutes) |
 | `python check_prompts.py football-data/football.db prompts.json` | compare the database with prompts already played |
-| `python load_postgres.py football-data/football.db` | copy it into Supabase, in a schema the public site can't read (about 900 MB) |
-| `python load_postgres.py football-data/football.db --small` | the same without the detail tables: every list of players, managers, teams and stadiums stays complete, and so do the university teams, but not each season, each separate stay, youth clubs, assistants or the log of disagreements |
+| `python load_postgres.py football-data/football.db` | copy it into Supabase, in a schema the public site can't read (about 830 MB) |
+| `python load_postgres.py football-data/football.db --small` | the same in about 450 MB, for a free Supabase project: every list of players, managers, first teams, countries and stadiums stays complete, and so do the university teams. Left out: each season and each stay on its own, youth and second teams, leagues below the fourth level, assistants and the log of disagreements |
 | `python -m pytest -q` | the tests for the reading and comparing rules |
 
 **The database, `prompts.json` and anything `check_prompts.py` prints contain answers. Never put them in this repository.** `football-data/` is in `.gitignore`.
