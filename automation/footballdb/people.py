@@ -184,7 +184,7 @@ def career(p, pid, wd, tm, ctx, issues, around, born=None, nations=()):
         for part in ("senior", "national", "youth", "college"):
             for s in p.get(part, []):
                 t = ctx.link_id(s["team"], s["name"])
-                if t:
+                if t and not (part == "senior" and ctx.teams[t]["kind"] == "national" and not ctx.alike(s["name"], t)):
                     local.setdefault(fold(s["name"]), t)
         for r in p.get("seasons", []):
             t = ctx.link_id(r["team"], r["name"])
