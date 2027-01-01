@@ -1026,6 +1026,9 @@ class Builder:
                 return side, lg
         if lg in (self.club_league(team, year - 1), self.club_league(team, year + 1)):
             return team, lg                            # they went up or down: the year may be the slip
+        for side in self.ctx.sides.get(team, ()):      # nobody says where the second team was that year, but it was in this league just before or after
+            if self.ctx.teams[side]["kind"] == "reserve" and not self.club_leagues.get((side, year)) and any(self.club_leagues.get((side, year + d), {}).get(lg) for d in (-1, 1, -2, 2)):
+                return side, lg
         low, high = self.level_in(lg, year), self.level_in(own, year)
         if low and high and low - high >= 2:
             return self.ctx.side_of(team, "B"), lg     # no club falls two levels for one season
@@ -1263,6 +1266,8 @@ def everyday_name(ctx, t):
     if t["title"] in ONCE_A_CLUB:
         return ONCE_A_CLUB[t["title"]]
     own = base_title(t["title"]) if t["title"] else t.get("label")
+    if t.get("on_page_of"):
+        return page["name"]
     if t["kind"] in ("national", "national youth", "representative") and (page or t["kind"] == "national youth" and re.search(r"(?i)\bnational\b.*\bteam\b", own or "")):
         words = t["title"] or own
         base = re.split(r"(?i)\s+(?:(?:men's|olympic|youth|amateur|under-\d\d|b)\s+)*(?:national\b|(?:association\s+)?(?:football|soccer)\s+team\b)", base_title(words))[0]
@@ -1620,12 +1625,15 @@ class Places:
             league = self.b.league_page(p["league"][0], int(g[:4]) if g else NOW) if p.get("league") and p["league"][0] else None
             if league is None:
                 league = self.updater_league(p, tid)
+            if not league and not gone and t["kind"] == "club":       # its page doesn't say: where its players are now, or were last season
+                league = self.b.club_league(tid, NOW) or not self.b.club_leagues.get((tid, NOW)) and self.b.club_league(tid, NOW - 1) or None
             name = display_name(ctx, t) or t["title"] or str(tid)
             areas = [wd.label(c) for prop in ("P159", "P131") for c in wd.items(tid, prop) if wd.label(c)]
             city, metro = self.towns.of_club([t["title"], p.get("name"), p.get("full_name"), t.get("label"), name], p.get("cats") or (), p.get("lead"), areas, ground_in.get(self.main_ground.get(tid)), self.names_of[t["country"]]) if t["kind"] in ("club", "reserve", "youth", "college") else (None, None)
             rows[tid] = {"team_id": tid, "name": name[:120], "full_name": p.get("full_name"), "short_name": p.get("short_name"), "search_name": norm(name), "team_type": t["kind"], "parent_team_id": None, "country_id": t["country"], "city": city, "metro_city": metro,
                          "founded": f, "founded_precision": fp if f else None, "dissolved": g, "is_active": int(not gone), "league_id": league or None, "stadium_id": self.main_ground.get(tid), "shirt_colour": p.get("home_shirt"), "shorts_colour": p.get("home_shorts"), "socks_colour": p.get("home_socks"),
-                         "owner": p.get("owner"), "chairman": p.get("chairman"), "website": p.get("website"), "wikidata_id": f"Q{tid}" if tid < NO_WIKIDATA else None, "wikipedia_title": t["title"], "transfermarkt_id": tm_of.get(tid), "languages": to_int(wd.one(tid, "sitelinks")) or (1 if p else 0),
+                         "owner": p.get("owner"), "chairman": p.get("chairman"), "website": p.get("website"), "wikidata_id": f"Q{tid}" if tid < NO_WIKIDATA and not t.get("on_page_of") else None, "wikipedia_title": t["title"], "transfermarkt_id": tm_of.get(tid),
+                         "languages": to_int(wd.one(tid, "sitelinks")) or (1 if p else 0) if not t.get("on_page_of") else 1,
                          "sources": ("W" if p else "") + ("D" if tid in wd.f else "") + ("T" if tid in tm_of else "") or "W"}
         for tid, r in rows.items():
             parent = ctx.teams[tid].get("parent") or (ctx.country_team.get(r["country_id"]) if r["team_type"] == "national youth" else None)
@@ -1752,7 +1760,7 @@ class Places:
         """The season pages behind {{English football updater|Arsenal2}}: last season's league."""
         name, key = updater_of(p)
         table = self.b.updaters.get(fold(name)) if name else None
-        return [table.get(fold(key) + "2")] if table else []
+        return [table.get(fold(key) + "2") or table.get(re.sub("1$", "2", fold(key)))] if table else []
 
     def updater_league(self, p, tid):
         """{{English football updater|Arsenal}}: the template holds each club's league in one place."""
@@ -1760,17 +1768,25 @@ class Places:
         if not name:
             return next((c for c, *_ in self.ctx.wd.d.get(tid, {}).get("P118", [])[::-1] if c in {r["competition_id"] for r in self.out["competitions"]}), None) if tid in self.ctx.wd.d else None
         table = self.b.updaters.get(fold(name))
-        t = table.get(fold(key)) if table else None
+        t = table.get(fold(key)) or table.get(re.sub("1$", "", fold(key))) if table else None       # Maccabi Haifa's page asks for "MHaifa1"
         return self.b.league_page(t, NOW) or None if t else None
 
 
 # ==================================================================== writing
 def switch_cases(text):
-    """{{#switch: x | Arsenal = [[Premier League]] | Leeds | LeedsU = … }} -> {"Arsenal": "[[Premier League]]", "Leeds": …}. Bars inside links and templates don't count."""
-    parts, depth, start, i = [], 0, 0, 0
+    """{{#switch: x | Arsenal = [[Premier League]] | Leeds | LeedsU = … }} -> {"Arsenal": "[[Premier League]]", "Leeds": …}. Bars inside links and templates don't count.
+    A template can hold one switch after the other (Thailand has one for each league)."""
     body = re.sub(r"<!--.*?-->|<noinclude>.*?</noinclude>", "", text, flags=re.S)
-    m = re.search(r"\{\{\s*#switch:", body)
-    body = body[m.end():] if m else body
+    starts = [m.end() for m in re.finditer(r"\{\{\s*#switch:", body)] or [0]
+    out = {}
+    for start in starts:
+        for k, v in _cases(body[start:]).items():
+            out.setdefault(k, v)
+    return out
+
+
+def _cases(body):
+    parts, depth, start, i = [], 0, 0, 0
     while i < len(body):
         two = body[i:i + 2]
         if two in ("{{", "[["):

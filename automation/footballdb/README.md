@@ -115,7 +115,7 @@ Sites whose terms forbid copying (FBref, Transfermarkt itself, Sofascore, FotMob
 * Whether a side is a club, a second team, a youth team or a selection comes from its page, its categories and Wikidata together. A real club can be called an academy (Puskás Akadémia) and a second team can have a name of its own (Castilla), so the name alone never decides.
 * Career dates run from the first to the last club. Beach soccer and university football don't count.
 * Assists and minutes only exist from 2012–13 on, for the leagues in the Transfermarkt copy. Where nobody says, the field is empty: empty never means nought.
-* A bare club name without a link ("Everton" on a Chilean's page) is only taken for the famous club when it fits the rest of his career.
+* A bare club name without a link ("Everton" on a Chilean's page) is only taken for the famous club when it fits the rest of his career. A name hardly anybody links ("Büki TK") means the one club of his countries that is called just that, if it existed that year. Otherwise the club stays a name of its own: a team without a `wikipedia_title` and with an id above 1,000,000,000.
 
 ## Correct something by hand
 

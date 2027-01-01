@@ -38,6 +38,9 @@ def test_the_year_tells_two_clubs_with_one_name_apart():
     assert c.usual("dover", *here, year=1975) == 1 and c.usual("dover", *here, year=1983) == 2 and c.usual("dover", *here, year=1999) == 2
     assert c.usual("dover", *here) is None                  # no year: nobody can tell
     assert c.usual("dover", {ICELAND}, set(), year=1999) is None
+    c.labels.add("armadale", [1]); c.labels.add("armadale", [1]); c.labels.add("armadale", [1])
+    assert c.usual("armadale", *here, year=1960) == 1 and c.usual("armadale", *here, year=2026) is None       # that club was long gone
+    assert c.usual("armadale", {ENGLAND}, {1}, year=2026) == 1                                                 # but another source names it
 
 
 def test_a_name_that_hardly_anybody_links_means_the_only_club_called_so_in_his_countries():
@@ -201,3 +204,10 @@ def test_pages_about_clubs(title, about, club):
     assert bool(_ABOUT_TEAMS.search(title)) == about
     if club:
         assert _ABOUT_ONE.sub("", title) == club
+
+
+def test_a_club_whose_box_is_on_the_page_of_its_town():
+    """FC Brugg has its box on the page of Brugg, Real Terme on the page of Galzignano Terme. A page about the club itself may leave out "FC"."""
+    apart = Context.named_apart
+    assert apart("FC Brugg", "Brugg") and apart("Real Terme", "Galzignano Terme") and apart("Hokuto Bank SC", "Hokuto Bank")
+    assert not apart("Al-Hilal United", "Al-Hilal United FC") and not apart("UNAM FC", "UNAM F.C.") and not apart("Brugg", "Brugg") and not apart("", "Brugg")

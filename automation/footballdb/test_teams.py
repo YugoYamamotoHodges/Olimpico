@@ -112,4 +112,7 @@ def test_leagues_from_the_updater_templates():
     table = updater_tables(facts)["brazilian football updater"]
     assert table == {"santos": "Campeonato Brasileiro Série A", "santos2": "2025 Campeonato Brasileiro Série A", "guarani": "Campeonato Paulista", "guaranisp": "Campeonato Paulista"}
     assert updater_of({"league_raw": "{{Brazilian football_updater|Santos}}"}) == ("Brazilian football updater", "Santos")
+    # Thailand has one list for each league, one after the other
+    thai = {"title": "Template:Thailand football updater", "text": "{{#switch: {{{1}}}\n| Port = [[Thai League 1|Thai League]]\n| Port2 = [[2025–26 Thai League 1|2025–26]]\n}}\n\n{{#switch: {{{1}}}\n<!--Thai League 2-->\n| Muangthong = [[Thai League 2]]\n}}<noinclude>{{documentation}}</noinclude>"}
+    assert updater_tables([thai])["thailand football updater"] == {"port": "Thai League 1", "port2": "2025–26 Thai League 1", "muangthong": "Thai League 2"}
     assert updater_of({"league_raw": "[[La Liga]]"}) == (None, None)

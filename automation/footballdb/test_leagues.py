@@ -238,6 +238,13 @@ def test_the_second_team_shows_in_the_division():
     b.club_leagues[(9, 2006)] = Counter({4: 1})
     assert b.placed(7, "Championnat National 1", "National 1", 2006) == (9, 4)          # a row of the second team itself names that league in that year
     assert b.club_league(7, 2006) == 2 and b.club_league(7, 1950) is None
+
+    b.club_leagues = {(7, y): Counter({1: 9}) for y in range(2004, 2010)}
+    assert b.placed(7, "EFL Championship", "Championship", 2006) == (7, 1)              # one level lower and nothing else known: a slip
+    b.club_leagues[(9, 2008)] = Counter({2: 1})
+    assert b.placed(7, "EFL Championship", "Championship", 2006) == (9, 2)              # the second team was there two years later
+    b.club_leagues[(9, 2006)] = Counter({4: 1})
+    assert b.placed(7, "EFL Championship", "Championship", 2006) == (7, 1)              # but that year it was somewhere else
     assert life({}) == (None, None)
 
 

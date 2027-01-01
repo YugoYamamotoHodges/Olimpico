@@ -23,6 +23,16 @@ import db
 DETAIL = ("player_spells", "player_seasons", "player_youth_spells", "staff_spells", "data_issues")
 
 
+def packed(s, small=False):
+    """The same statement with index pages filled to the brim: nothing is added between two loads. In the small edition page titles and Transfermarkt numbers go without
+    an index of their own (football.db has already made sure that each occurs once)."""
+    if s.startswith("CREATE TABLE"):
+        if small:
+            s = re.sub(r"(?m)^(\s*(?:wikipedia_title|transfermarkt_id)\s+(?:TEXT|INTEGER)) UNIQUE\b", r"\1", s)
+        return re.sub(r"\b((?:PRIMARY KEY|UNIQUE)(?: \([^()]*\))?)", r"\1 WITH (fillfactor = 100)", s)
+    return s + " WITH (fillfactor = 100)" if s.startswith("CREATE INDEX") else s
+
+
 def main():
     import psycopg
     from psycopg import sql
@@ -42,6 +52,7 @@ def main():
     statements = [s.strip() for s in re.sub(r"--[^\n]*", "", db.schema_text()).split(";") if s.strip()]
     if skip:
         statements = [s for s in statements if not re.search(rf"\b(?:{'|'.join(skip)})\b", s)]
+    statements = [packed(s, a.small) for s in statements]
     tables = [(t, cols) for t, cols in db.tables() if t not in skip]
     with psycopg.connect(os.environ["DATABASE_URL"], autocommit=False) as con:
         cur = con.cursor()

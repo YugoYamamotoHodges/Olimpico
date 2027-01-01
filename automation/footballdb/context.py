@@ -34,6 +34,7 @@ ITSELF = ("FC Lokomotiv-2 Moscow", "RC Celta de Vigo C", "Qingdao Youth Island F
 # "Metz B", "Bayern Munich II", "Lille reserves": a link that leads to the club's own page but means its second team or its academy
 SIDE = re.compile(r"(?:[\s-](?:B|C|II|III|2|3)|\s\((?:A|B|C|R|res\.?|II)\))$|-[23]\b|\breserves?\b|\bU-?\s?(?:1\d|2[0-3])s?\b|\bunder-?\s?\d\d|\bacademy\b|\byouth\b|\bamateur(?:s|e)\b|\bprimavera\b|\bB[- ]team\b|^jong\b|\bsecond team\b|\bcastilla\b|\bjuvenil\b|\bnext gen\b|\bfuturo\b|^SL ?16\b", re.I)
 _THIRD = re.compile(r"(?:[\s-](?:C|III|3)|\(C\))$|-3\b", re.I)
+_A_CLUB = re.compile(r"(?i)club|team|franchise|squad|sports organi[sz]ation|\bside\b")
 _NOT_PLAYED = re.compile(r"(?i)\bguest$|\bbandy$|\btrialists?$")         # "Celtic F.C. wartime guest players"
 _YOUNG = re.compile(r"\bU-?\s?1\d|\bunder-?\s?1\d|\byouth\b|\bacademy\b|\bprimavera\b|\bjuvenil\b", re.I)
 _ABOUT_TEAMS = re.compile(r"^\w+ reserve (?:football|soccer) teams$|league record by opponent$|^Football club \(East Germany\)$| proposal$|^(?:Histor(?:y|ies) of|[Ll]ists? of|(?:Football|Soccer) in|Oldest|World Team of|Foreign footballers in) | at the (?:FIFA|UEFA|AFC|CAF|\d{4}|Summer|Olympic|Africa|Copa) ?| in (?:European|African|Asian|South American|international|continental) football$|\b(?:clubs|teams) in | (?:derby|rivalry|bid|Bid|season|Stadium|Recreation Ground|representative matches)(?: \([^()]*\))?$| Derby \(| Player of the Year$|^[A-Z]\w+ football clubs$| F\.C\. in Asia$| in the (?:First|Second|Premier) League$")
@@ -163,6 +164,13 @@ class Context:
         self.log(f"redirects kept: {len(self.titles.redirect):,}; pages with a Wikidata number: {sum(1 for p in self.titles.page.values() if p in self.titles.qid):,} of {len(self.titles.page):,}")
 
     # ---------------------------------------------------------------- teams
+    @staticmethod
+    def named_apart(name, title):
+        """The box of a club bears another name than its page: "FC Brugg" on the page Brugg, "Real Terme" on
+        the page Galzignano Terme. "Al-Hilal United" on the page Al-Hilal United FC is the same name."""
+        a, b = sports_words(name), sports_words(title)
+        return bool(a) and (a != b or fold(title) == " ".join(b) and fold(name) != fold(title))
+
     def build_teams(self, wd):
         self.wd = wd
         ti = self.titles
@@ -184,6 +192,9 @@ class Context:
                         continue                       # "History of Valle d'Aosta Calcio" is the only page that club has
                 classes = [wd.label(c) or "" for c in wd.items(tid, "P31")]
                 k = team_kind(r["title"], r["name"], kind, r["cats"], classes, league=(r.get("league") or [None])[0] or "", lead=r.get("lead") or "")
+                other = k == "club" and bool(classes) and not any(_A_CLUB.search(c) for c in classes) and self.named_apart(r["name"] or "", r["title"])
+                if k == "club" and any(re.search(r"(?i)\bfilm\b|\bderby\b|\bdance\b", c) for c in classes):
+                    continue                           # a page that borrows the box of a club
                 if k == "club" and SECOND_TEAM.search((r.get("lead") or "")[:300]) and r["title"] not in ONCE_A_CLUB and r["title"] not in OWN_CLUB:
                     k = "reserve"
                 if k == "national" and tid not in self.nation_team:
@@ -194,6 +205,8 @@ class Context:
                 if cid is None:
                     cid = country_of(r["cats"], r["lead"], tid, self.countries, wd)
                 self.teams[tid] = {"id": tid, "title": r["title"], "kind": k, "country": cid, "page": r, "box": kind, "match_names": self.match_names(r["title"], r["name"], wd, tid)}
+                if other:                              # FC Brugg has its box on the page of the town of Brugg
+                    self.teams[tid]["on_page_of"] = classes[0]
         for tid, r in about:                           # a link to "History of Dundalk F.C. (1903–1965)" means Dundalk
             x = ti.id_of(_ABOUT_ONE.sub("", r["title"]))
             if tid not in self.teams and x in self.teams:
@@ -600,10 +613,12 @@ class Context:
         best, live = self.labels.best(key, 0.85, 3), [(n, t) for n, t in here if alive(t)]
         if best not in (t for _, t in here):
             best = None
+        gone = lambda t: bool(year and t not in known and not self.alive(t, year, year))      # "Armadale" in 2026 isn't the club that closed in 1935
         if best and (alive(best) or not live):
-            return best
+            return None if gone(best) else best
         n, top = max(live or here)
-        return top if n >= max(2, 0.85 * sum(n for n, _ in live or here)) else best
+        top = top if n >= max(2, 0.85 * sum(n for n, _ in live or here)) else best
+        return None if top and gone(top) else top
 
     def at_home(self, words, near, year):
         """The only club in his countries that is called just this: "Büki TK", or "Jošanica" for FK Jošanica. Only for names that hardly anybody links:

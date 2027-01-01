@@ -1,3 +1,4 @@
+import re
 import sqlite3
 
 import pytest
@@ -46,3 +47,16 @@ def test_wrong_types_are_refused(con):
 def test_views_answer(con):
     con.execute("INSERT INTO player_spells (player_id, spell_no, team_id, start_year, end_year, appearances, goals, sources) VALUES (100, 1, 10, 1994, 2010, 550, 228, 'W')")
     assert con.execute("SELECT career FROM player_cards").fetchone()[0] == "Real Madrid 1994–2010 550 (228)"
+
+
+def test_the_smaller_edition_keeps_every_key():
+    from load_postgres import DETAIL, packed
+    for s in (x.strip() for x in re.sub(r"--[^\n]*", "", db.schema_text()).split(";") if x.strip()):
+        full, small = packed(s), packed(s, True)
+        plain = lambda t: t.replace(" WITH (fillfactor = 100)", "")
+        assert plain(full) == s and full.count("PRIMARY KEY") == small.count("PRIMARY KEY") == s.count("PRIMARY KEY")
+        assert small.count("REFERENCES") == s.count("REFERENCES")
+        if s.startswith("CREATE TABLE"):
+            assert full.count("fillfactor") == s.count("PRIMARY KEY") + s.count("UNIQUE")
+            assert all("wikipedia_title" in line or "transfermarkt_id" in line for line in set(s.split("\n")) - set(plain(small).split("\n")))
+    assert set(DETAIL) <= {t for t, _ in db.tables()}
