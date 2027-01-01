@@ -319,6 +319,11 @@ def test_a_league_that_only_sounds_like_a_part():
     assert row() == (9, 12)
     b.league_tables = {(7, 2010): {11: ("2010–11", 3), 12: ("2010", 1)}}
     assert row() == (7, 12)                                                             # its own list has the club too
+    fits = lambda words, year=2010, team=7: b.fits(team, words, words, year)
+    assert fits("Segunda División B") == fits("Segunda División") == 2 and fits("EFL Championship") == 0
+    b.league_tables = {}
+    assert fits("Segunda División") == 1 and fits("Segunda División B") == 0
+    assert fits("Segunda División", 1990) is None and fits("Liga F") is None            # nobody knows where they were; no league of ours
 
 
 def test_the_league_of_the_match_records():

@@ -9,6 +9,7 @@ The rules, in one place:
 import re
 from collections import Counter, defaultdict
 
+from context import tidy
 from names import fold, norm, same_man
 from teams import BRITISH, as_year, iso_date
 from titles import NOW, sports_words
@@ -254,10 +255,11 @@ def career(p, pid, wd, tm, ctx, issues, around, born=None, nations=()):
         for a, b, marks in namesake_abroad(order, table, p, wd, tm, ctx, nations):
             issues.add("player_teams", pid, b, "team", ctx.teams[b]["title"] or ctx.name_of(b), ctx.teams[a]["title"] or ctx.name_of(a), marks, "W", 1)
         by_league(order, table, p, wd, tm, ctx)
-        named = {ctx.cat_team.get(c) for c in p.get("cats", [])} | {ctx.in_time(ctx.same.get(x[0], x[0]), as_year(x[1]), as_year(x[2])) for x in (wd["P54"] if wd else ())}
+        listed = {ctx.cat_team.get(c) for c in p.get("cats", [])} - {None}
+        named = listed | {ctx.in_time(ctx.same.get(x[0], x[0]), as_year(x[1]), as_year(x[2])) for x in (wd["P54"] if wd else ())}
         if tm:
             named |= {ctx.tm_club(r["club_id"], int(r["season"])) for r in tm["seasons"]} | {ctx.tm_club(r[k], int(r["date"][:4])) for r in tm["moves"] for k in ("to_club_id", "from_club_id")}
-        moved = one_club(order, table, tm, ctx, named - {None})
+        moved = one_club(order, table, tm, ctx, listed, named)
         second_team(order, table, ctx, tm)
         for row in order:
             e = get(row["team"])
@@ -499,57 +501,129 @@ def namesake_abroad(order, table, p, wd, tm, ctx, nations):
     return out
 
 
-def one_club(order, table, tm, ctx, named=()):
+def one_club(order, table, tm, ctx, listed=(), named=()):
     """The career box and the season table of a page speak of the same clubs. When a row of the table leads to a club that the box doesn't have that year, while the box has a club of
-    that name which the table lacks, one club is meant: the link goes astray ([[Plymouth Argyle|Charlton Athletic]]) or leads to the club that folded instead of its successor.
-    The one that existed that year stands; then the one that his categories, Wikidata or Transfermarkt name (named) while they don't know the other; otherwise the box's.
-    Once the box proves wrong, the table also stands where nobody else knows: somebody had typed Evian and RC Paris into Jonathan Clauss's box for his years at Raon-l'Étape
-    and in Linx. Changes order and table in place; returns {club: the club it became}."""
+    that name or with the same matches which the table lacks, one club is meant: the link goes astray ([[Plymouth Argyle|Charlton Athletic]]), leads to the club that folded
+    instead of its successor, or somebody has typed a wrong club into the box (Evian and RC Paris for Jonathan Clauss's years at Raon-l'Étape and in Linx). by_table() tells which one
+    stands. listed, named: the clubs of his categories, and those with Wikidata's and Transfermarkt's. Changes order and table in place; returns {club: the club it became}."""
     club = lambda t: ctx.teams[t]["kind"] == "club"
-    def alive(t, y):
+    def alive(t, y, early=0):
         first, last = ctx.lifetime(t)
-        return (first or 0) <= y <= (last or 9999)
+        return (first or 0) - early <= y <= (last or 9999)
+    def alike(name, t):
+        """"Maccabi Kabilio Jaffa" isn't Maccabi Tel Aviv, although many pages call that club just "Maccabi"."""
+        return ctx.alike(name or "", t) and not unknown(name, t, ctx)
     # a number that stands for two clubs on Transfermarkt: the players of that season have settled which one it was
     for c in {r["club_id"] for r in tm["seasons"]} & ctx.tm_year.keys() if tm else ():
         both = {ctx.tm_team[c], *ctx.tm_year[c].values()}
-        for o in order:
-            meant = {ctx.tm_club(c, int(r["season"])) for r in tm["seasons"] if r["club_id"] == c and r["apps"] and covers(o, int(r["season"]), 0)} if o["team"] in both else ()
-            if len(meant) == 1 and o["team"] not in meant:
-                o["team"] = meant.pop()
-    moved, years = {}, {}
+        his = [o for o in order if o["team"] in both]
+        for o in his:
+            there = [y for r in tm["seasons"] if r["club_id"] == c and r["apps"] and covers(o, y := int(r["season"])) and (covers(o, y, 0) or not any(covers(x, y, 0) for x in his if x is not o))]
+            meant = {ctx.tm_club(c, y) for y in there}
+            if len(meant) == 1 and o["team"] not in meant and alive(t := meant.pop(), o["start"]):       # 2015-2018 at Belenenses isn't B-SAD, which began that summer
+                o["team"] = t
+    moved, years, boxed = {}, {}, {o["team"] for o in order}
     for r, t in table:
         years.setdefault(t, set()).add(r["start"])
     strays = {}
     for x in table:
         r, t = x
-        if r["start"] and club(t) and not any(o["team"] == t and covers(o, r["start"]) for o in order):
+        if r["start"] and club(t) and not any(o["team"] == t and (covers(o, r["start"]) or not o["start"] and r["start"] <= (o["end"] or 0)) for o in order):
             strays.setdefault(t, []).append(x)
 
-    def partners(t, rows):
-        """The spells of the box that these rows of the table speak of, under another club: the same name, or else the same matches and goals."""
-        free = [o for o in order if o["team"] != t and club(o["team"]) and all(covers(o, x[0]["start"]) and x[0]["start"] not in years.get(o["team"], ()) for x in rows)]
-        name = rows[0][0]["name"]
-        same = [o for o in free if ctx.alike(name, o["team"]) or sports_words(name) and sports_words(name) == sports_words(o["shown"])]
-        if not same and all(x[0]["league_apps"] is not None for x in rows):
-            apps, goals = sum(x[0]["league_apps"] for x in rows), sum(x[0]["league_goals"] or 0 for x in rows)
-            same = [o for o in free if apps >= 5 and o["apps"] == apps and o["goals"] == goals]
-        return same if len({o["team"] for o in same}) == 1 else []
+    def own(o):
+        """The rows of the table that stand under the club of this spell already."""
+        return [x for x in table if x[1] == o["team"] and x[0]["start"] and covers(o, x[0]["start"])]
 
-    def sure(t, u, rows):
-        return t in named and u not in named and alive(t, rows[0][0]["start"]) and ctx.alike(rows[0][0]["name"], t)
-    wrong = any(same and sure(t, same[0]["team"], rows) for t, rows in strays.items() for same in [partners(t, rows)])
-    for t, rows in strays.items():
-        same = partners(t, rows)
-        if not same:
-            continue
-        u, y, name = same[0]["team"], rows[0][0]["start"], rows[0][0]["name"]
-        if alive(t, y) and not alive(u, y) or sure(t, u, rows) or wrong and u not in named and alive(t, y) and ctx.alike(name, t) and not ctx.alike(name, u):
+    def games(rows):
+        return None if any(x[0]["league_apps"] is None for x in rows) else (sum(x[0]["league_apps"] for x in rows), sum(x[0]["league_goals"] or 0 for x in rows))
+
+    def partners(t, rows):
+        """The spells of the box that these rows of the table speak of, under another club: the same name, or else the same matches and goals, or else a name that says more than the
+        club's. A club that has a row of its own for the same season is another one. Returns them, which of the three has told, and whether the matches are the same."""
+        ys, name = {x[0]["start"] for x in rows}, tidy(rows[0][0]["name"])
+        free = [o for o in order if o["team"] != t and club(o["team"]) and all(covers(o, y) for y in ys) and not ys & years.get(o["team"], set())]
+        age, only = lambda nm: re.findall(r"\bU-?\s?(\d\d)\b", nm or "", re.I), lambda x: ctx.teams[x]["box"] == "name"
+        says = lambda o: ctx.alike(name, o["team"]) and ctx.is_side(name, t) == ctx.is_side(o["shown"], o["team"]) and age(name) == age(o["shown"])      # "Seattle Sounders FC U-23" aren't the Seattle Sounders
+        named = [o for o in free if says(o) and (not unknown(name, o["team"], ctx) or only(t) and only(o["team"]))
+                 or sports_words(name) and sports_words(name) == sports_words(o["shown"]) and ctx.is_side(name, t) == ctx.is_side(o["shown"], o["team"])
+                 or only(t) and ctx.near(t, o["team"])]                                                          # "Waterside Kaori"
+        mine, equal = games(rows), []
+        for o in free if mine and mine[0] >= 5 else ():
+            more = games(own(o))
+            if more == (0, 0):
+                equal += [o] * ((o["apps"], o["goals"]) == mine)
+            elif more and o["apps"] and (says(o) or only(t)):       # Lee Wilkie: 40 matches for Dundee and 68 for "Dundee United" are the 111 for Dundee in his box
+                off = abs(o["apps"] - mine[0] - more[0]), abs((o["goals"] or 0) - mine[1] - more[1])
+                equal += [o] * (off == (0, 0) or says(o) and off[0] <= 0.03 * o["apps"] and off[1] <= (o["apps"] >= 50))
+        for how, found in (("name", named), ("matches", equal), ("more words", [o for o in free if says(o)])):
+            if len({o["team"] for o in found}) == 1:
+                return found, "name" if how == "matches" and any(says(o) for o in found) else how, all(o in equal for o in found)
+            if found:
+                break
+        return [], None, False
+
+    def in_their_league(t, u, rows):
+        """Were these two clubs in the league that the rows give? None when nobody knows. A club that isn't in the league's own list, while the other one is, wasn't there."""
+        said = [set(), set()]
+        for r, _ in rows if ctx.fits else ():
+            a, b = (ctx.fits(x, r["division_page"], r["division"], r["start"]) for x in (t, u))
+            if (a == 2) != (b == 2):
+                a, b = (2 if x == 2 else 0 for x in (a, b))
+            for x, where in zip((a, b), said):
+                where |= {x > 0} if x is not None else set()
+        return [x.pop() if len(x) == 1 else None for x in said]
+
+    def by_table(t, same, rows, how, equal, wrong=False):
+        """Does the table's club stand, and not the box's? The one that existed that year does, then the one that was in the league of these rows. Where the league doesn't tell, the
+        table needs a witness: a category of his for its club and nobody for the other, or a box without a link. wrong: the box of this page has named a club he never saw.
+        how, equal: see partners(). None: two clubs, and each of them has forgotten the other one."""
+        u, shown, y, name = same[0]["team"], tidy(same[0]["shown"]), rows[0][0]["start"], tidy(rows[0][0]["name"])
+        here, there = in_their_league(t, u, rows)
+        if how == "more words":                        # "MFK Košice" can be FC Košice, and "Hapoel Katamon Jerusalem" isn't Hapoel Jerusalem: only when the other one is out of the question
+            return False if alive(u, y, 1) and not alive(t, y, 1) or here is False and there else None
+        if all(ctx.team_id(x[0].get("team")) == u for x in rows):
+            return bool(here) and there is False and alike(name, t)          # both link the same page: only the league can tell that another club of the name is meant
+        if alive(t, y, 1) != alive(u, y, 1):
+            return alive(t, y, 1)
+        mine = alike(name, t) or any(ctx.team_id(x[0].get("team")) == t and set(sports_words(name)) <= set(sports_words(x[0]["team"])) for x in rows)
+        his, strange = alike(name, u), ctx.alike(shown, t) and {w for w in unknown(shown, t, ctx) if not w.isdigit()}
+        if here is not False and mine and not his and t in listed and u in listed and t not in boxed and not (equal and here and there is False):
+            return None
+        if ctx.teams[u]["box"] == "name" and t not in listed and strange:
+            return False                               # "Tiro Federal BB" isn't Tiro Federal
+        if here is not False and ctx.teams[u]["box"] == "name" and (mine and (here or t in listed) or here and t in named):
+            return True
+        if here == there:
+            return mine and u not in named and t not in boxed and (t in listed or wrong and not his)
+        if here is False or there:
+            return False
+        if here and there is False:
+            if t in boxed and u in listed:
+                return None                            # both clubs are his, and the box tells them apart
+            return (mine or not his) and not (how == "matches" and t not in named and u in named)      # [[Plymouth Argyle|Charlton Athletic]]: the name that the reader sees goes first
+        return mine and u not in named and t in (named if here else listed)
+
+    def verdict(t, same, rows, *told):
+        """by_table(), but a spell that has rows of its own keeps its club, unless the club didn't exist yet or any more. The third season of Emilio Butragueño's three in Celaya
+        links another club of that town: nobody else knows him there, so it was the same one."""
+        u, stands = same[0]["team"], by_table(t, same, rows, *told)
+        if stands and any(own(o) for o in same) and alive(u, rows[0][0]["start"], 1):
+            away = ctx.fits and any(ctx.fits(u, r["division_page"], r["division"], r["start"]) == 0 for r, _ in rows)      # Yokohama FC played in the second league, and the Marinos in the first
+            return False if alike(tidy(rows[0][0]["name"]), u) and u in listed and t not in listed and t not in boxed and not away else None
+        return stands
+
+    pairs = [(t, rows, *found) for t, rows in strays.items() if (found := partners(t, rows))[0]]
+    wrong = any(t in listed and not alike(rows[0][0]["name"], same[0]["team"]) and verdict(t, same, rows, *told) for t, rows, same, *told in pairs)
+    for t, rows, same, *told in pairs:
+        stands = verdict(t, same, rows, *told, wrong)
+        if stands:
             for o in same:
                 o["team"] = t
-        else:
-            moved[t] = u
+        elif stands is False:
+            moved[t] = same[0]["team"]
             for x in rows:
-                x[1] = u
+                x[1] = moved[t]
     return moved
 
 

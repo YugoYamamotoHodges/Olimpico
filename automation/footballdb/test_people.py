@@ -53,16 +53,112 @@ def test_the_club_that_existed_that_year():
 
 def test_a_box_that_names_the_wrong_clubs():
     """Somebody typed Evian and RC Paris into Jonathan Clauss's box for his years at Raon-l'Étape and in Linx. His categories know Raon-l'Étape, and nobody knows the other two."""
-    def both(named):
-        order = [spell(PLYMOUTH, "RC Paris", 2013, 2015, 62, 9), spell(CHARLTON, "Evian", 2015, 2016, 24, 1)]
+    def both(listed, named=(), more=()):
+        order = [spell(PLYMOUTH, "RC Paris", 2013, 2015, 62, 9), spell(CHARLTON, "Evian", 2015, 2016, 24, 1), *more]
         table = [season(UVA, "Tochigi City FC", 2013, 30, 4), season(UVA, "Tochigi City FC", 2014, 32, 5), season(BELENENSES, "C.F. Os Belenenses", 2015, 24, 1)]
-        one_club(order, table, None, context(), named)
-        return [o["team"] for o in order], [x[1] for x in table]
+        one_club(order, table, None, context(), listed, {*listed, *named})
+        return [o["team"] for o in order[:2]], [x[1] for x in table]
     assert both({BELENENSES}) == ([UVA, BELENENSES], [UVA, UVA, BELENENSES])
-    assert both({BELENENSES, PLYMOUTH}) == ([PLYMOUTH, BELENENSES], [PLYMOUTH, PLYMOUTH, BELENENSES])           # somebody knows this one: it stands
-    assert both(()) == ([PLYMOUTH, CHARLTON], [PLYMOUTH, PLYMOUTH, CHARLTON])
+    assert both({BELENENSES}, {PLYMOUTH}) == ([PLYMOUTH, BELENENSES], [PLYMOUTH, PLYMOUTH, BELENENSES])           # somebody knows this one: it stands
+    assert both((), {BELENENSES}) == both(()) == ([PLYMOUTH, CHARLTON], [PLYMOUTH, PLYMOUTH, CHARLTON])
+    assert both({BELENENSES}, more=[spell(BELENENSES, "Os Belenenses", 2018, 2019)])[0] == [PLYMOUTH, CHARLTON]   # the category speaks of his other years there
     order, table = [spell(CHARLTON, "Charlton Athletic", 2005, 2006, 18, 2)], [season(PLYMOUTH, "Charlton Athletic", 2005, 18, 2)]
-    assert one_club(order, table, None, context(), {PLYMOUTH}) == {PLYMOUTH: CHARLTON}   # he played for Plymouth later; what the reader sees here is Charlton
+    assert one_club(order, table, None, context(), {PLYMOUTH}, {PLYMOUTH}) == {PLYMOUTH: CHARLTON}                # what the reader sees here is Charlton
+
+
+def test_the_club_that_was_in_that_league():
+    """Fernando Aristeguieta's table has América de Cali in the Liga MX of 2021, and they play in Colombia: Puebla, as the box says. Ezequiel's box links the Cruzeiro of
+    Porto Alegre, and the one of Belo Horizonte was in the Série A of 2019. PAS Hamedan are in the list of the Iranian league of 2007, PAS Tehran aren't any more."""
+    def one(here, there, box="club", listed=(), name="Tochigi City FC"):
+        c = context()
+        c.fits, c.teams[PLYMOUTH]["box"] = lambda t, page, words, year: {UVA: here, PLYMOUTH: there}[t], box
+        order, table = [spell(PLYMOUTH, "Puebla", 2021, 2022, 32, 9)], [season(UVA, name, 2021, 32, 9)]
+        table[0][0].update(division_page=None, division="Liga MX")
+        one_club(order, table, None, c, listed, listed)
+        return {UVA: "table", PLYMOUTH: "box"}[order[0]["team"]] if order[0]["team"] == table[0][1] else "two clubs"
+    assert one(0, 1) == one(0, None) == one(None, 1) == one(None, None) == one(1, 1) == one(1, None) == one(1, 2) == one(0, 0) == "box"
+    assert one(1, 0) == one(2, None) == one(2, 1) == "table"
+    assert one(1, None, box="name") == one(None, None, "name", {UVA}) == one(0, 0, listed={UVA}) == one(1, None, listed={UVA}) == "table" and one(None, None, "name") == "box"
+    assert one(1, 1, listed={UVA, PLYMOUTH}) == "two clubs" and one(1, 1, listed={UVA, PLYMOUTH}, name="Plymouth Argyle") == "box"
+    assert one(2, 0, name="Plymouth Argyle") == "box"                     # what the reader sees
+    assert one(2, 0, listed={UVA, PLYMOUTH}) == "table"                   # Teemu Pukki: the same 29 matches for KTP in the box and for KooTeePee, who were in that league, in the table
+
+
+def test_a_spell_that_has_rows_of_its_own():
+    """Lee Wilkie's table calls Dundee "Dundee United" for the last four of his eight years there. Chris Doyle's table writes "F.C. United" once. Neither changes what the other rows say."""
+    def one(name, *years, apps=111, goals=4):
+        c = context()
+        c.teams[CHARLTON]["match_names"].add("charlton")
+        order = [spell(CHARLTON, "Charlton Athletic", 1998, 2006, apps, goals)]
+        table = [season(CHARLTON, "Charlton Athletic", 1999, 23, 0), season(CHARLTON, "Charlton Athletic", 2000, 17, 0), *(season(PLYMOUTH, name, y, 35, 2) for y in years)]
+        one_club(order, table, None, c, {CHARLTON}, {CHARLTON})
+        assert order[0]["team"] == CHARLTON
+        return {t for _, t in table[2:]}
+    assert one("Charlton United", 2002, 2003) == {CHARLTON}                                    # 40 + 70 matches are the 111 of the box
+    assert one("Charlton United", 2002) == one("Charlton United", 2002, 2003, apps=75) == {PLYMOUTH}
+    assert one("Plymouth Argyle", 2002, 2003) == {PLYMOUTH}                                    # Subrata Paul's 18 for Jamshedpur aren't for NorthEast United
+    assert one("Charlton", 2002) == {CHARLTON}
+    assert one("Charlton", 2000, 2003) == {PLYMOUTH}                                           # a season at both: two clubs
+    order, table = [spell(NEW, "Cesena", 2012, 2020, 50, 3)], [season(OLD, "Cesena", 2012, 30, 2), season(NEW, "Cesena", 2018, 20, 1)]
+    one_club(order, table, None, context())
+    assert order[0]["team"] == OLD and [t for _, t in table] == [OLD, NEW]                     # the spell began before the new club did
+
+
+def test_the_rest_of_a_name_counts():
+    """"Maccabi Kabilio Jaffa" isn't Maccabi Tel Aviv, whom many call "Maccabi", and "Tiro Federal BB" of the box isn't the Tiro Federal that its table links."""
+    c = context()
+    c.teams[CHARLTON]["match_names"].add("athletic")
+    order, table = [spell(CHARLTON, "Charlton Athletic", 2013, 2016, 20, 2)], [season(PLYMOUTH, "Plymouth Athletic", 2014, 9, 1)]
+    one_club(order, table, None, c, {CHARLTON}, {CHARLTON})
+    assert table[0][1] == PLYMOUTH and order[0]["team"] == CHARLTON
+    c = context()
+    c.teams[UVA]["box"], c.fits = "name", lambda t, *_: 1 if t == PLYMOUTH else None
+    c.teams[PLYMOUTH]["match_names"].add("plymouth")
+    for shown, club in (("Plymouth BB", UVA), ("Plymouth", PLYMOUTH)):
+        order, table = [spell(UVA, shown, 2013, 2014, 20, 2)], [season(PLYMOUTH, "Plymouth", 2013, 20, 2)]
+        table[0][0].update(division_page=None, division="Torneo Argentino A")
+        one_club(order, table, None, c)
+        assert order[0]["team"] == table[0][1] == club
+    order, table = [spell(PLYMOUTH, "Plymouth Argyle", None, 2018, 20, 0), spell(CHARLTON, "Plymouth", 2018, 2023, 20, 0)], [season(PLYMOUTH, "Plymouth Argyle", 2017, 20, 0)]
+    one_club(order, table, None, context())
+    assert [o["team"] for o in order] == [PLYMOUTH, CHARLTON] and table[0][1] == PLYMOUTH      # a spell without a first year
+
+
+def test_a_row_of_the_season_table_stays_with_its_spell():
+    """Jaume Doménech's table has Huracán Valencia in 2012-13 and Valencia in 2013-14, and his box Huracán in 2013 and Valencia from 2015 on: nobody meant one club. And two
+    matches of the Seattle Sounders' under-23s aren't the club's."""
+    c = context()
+    c.fits = lambda t, page, words, year: 2 if t == PLYMOUTH else 0
+    order, table = [spell(CHARLTON, "Plymouth Town", 2013, 2013, 2, 0), spell(PLYMOUTH, "Plymouth", 2015, 2025, 78, 0)], [season(CHARLTON, "Plymouth Town", 2012, 2, 0), season(PLYMOUTH, "Plymouth", 2013, 0, 0)]
+    for r, _ in table:
+        r.update(division_page=None, division="La Liga")
+    one_club(order, table, None, c)
+    assert [o["team"] for o in order] == [CHARLTON, PLYMOUTH] and table[1][1] == PLYMOUTH
+    from teams import Countries
+    c.countries = Countries()
+    order, table = [spell(CHARLTON, "Plymouth", 2013, 2014, 0, 0)], [season(PLYMOUTH, "Plymouth U-23", 2013, 2, 0)]
+    one_club(order, table, None, c)
+    assert order[0]["team"] == CHARLTON and table[0][1] == PLYMOUTH
+
+
+def test_more_words_than_the_club_has():
+    """"MFK Košice" in 2018 is FC Košice, because FC VSS Košice had folded. "Hapoel Katamon Jerusalem" stays what it is. Butragueño's third season in Celaya links another club of that
+    town, where nobody else knows him; Yokohama FC were in the second league that year, and the Marinos in the first."""
+    c = context()
+    c.teams[NEW]["match_names"].add("cesena")
+    order, table = [spell(NEW, "FC Cesena", 2018, 2020, 30, 3)], [season(OLD, "MFK Cesena", 2019, 11, 3)]
+    one_club(order, table, None, c, {OLD, NEW}, {OLD, NEW})
+    assert order[0]["team"] == table[0][1] == NEW
+    order, table = [spell(CHARLTON, "Charlton Athletic", 2018, 2020, 30, 3)], [season(PLYMOUTH, "Charlton Athletic Argyle", 2019, 11, 3)]
+    one_club(order, table, None, c, {CHARLTON}, {CHARLTON})
+    assert order[0]["team"] == CHARLTON and table[0][1] == PLYMOUTH
+    for elsewhere, listed, club in ((None, {SC}, SC), (0, {SC}, UVA), (None, {SC, UVA}, UVA)):
+        c.fits = lambda t, *_: 2 if t == UVA else elsewhere
+        order, table = [spell(SC, "Tochigi SC", 1995, 1998, 91, 29)], [season(SC, "Tochigi SC", 1995, 30, 9), season(UVA, 'rowspan="2" Tochigi', 1997, 31, 10)]
+        for r, _ in table:
+            r.update(division_page=None, division="Liga MX")
+        one_club(order, table, None, c, listed, {SC, UVA})
+        assert order[0]["team"] == SC and table[1][1] == club
 
 
 def test_two_clubs_stay_two():
@@ -119,11 +215,18 @@ def test_university_teams():
 def test_one_number_two_clubs():
     c = context()
     c.tm_team, c.tm_year = {2423: BELENENSES}, {2423: {2016: BELENENSES, 2018: BSAD, 2019: BSAD}}
-    assert [c.tm_club(2423, y) for y in (2010, 2017, 2019, 2025, None)] == [BELENENSES, BELENENSES, BSAD, BSAD, BELENENSES]
+    assert [c.tm_club(2423, y) for y in (2010, 2017, 2019, 2025, None)] == [BELENENSES, BELENENSES, BSAD, BELENENSES, BELENENSES]         # B-SAD lived from 2018 to 2024
     tm = {"seasons": [{"club_id": 2423, "season": "2018", "apps": 20}, {"club_id": 2423, "season": "2019", "apps": 9}]}
     order = [spell(BELENENSES, "Belenenses", 2018, 2020)]
     one_club(order, [], tm, c)
     assert order[0]["team"] == BSAD
+    half = {"seasons": [{"club_id": 2423, "season": "2017", "apps": 14}, *tm["seasons"]]}
+    order = [spell(BELENENSES, "Belenenses", 2018, 2018), spell(BSAD, "B-SAD", 2018, 2020)]                # Licá came in January and stayed when the club split
+    one_club(order, [], half, c)
+    assert [o["team"] for o in order] == [BELENENSES, BSAD]
+    order = [spell(BELENENSES, "Belenenses", 2016, 2018), spell(BELENENSES, "Belenenses", 2018, 2020)]
+    one_club(order, [], half, c)
+    assert [o["team"] for o in order] == [BELENENSES, BSAD]
     order = [spell(BELENENSES, "Belenenses", 2016, 2020)]          # a spell across the split keeps the page's club
     one_club(order, [], {"seasons": [{"club_id": 2423, "season": "2016", "apps": 20}, *tm["seasons"]]}, c)
     assert order[0]["team"] == BELENENSES

@@ -1633,6 +1633,15 @@ class Builder:
         low, high = self.level_in(lg, year), self.level_in(whole, year)
         return (self.title_of(lg) or "").startswith(f"{self.title_of(whole)} ") and (not low or not high or low == high)
 
+    def fits(self, team, page, words, year):
+        """Was this club in the league of a season row that year? 2: the league's own list has it, 1: the players' pages say so, 0: it was in another one, None: nobody knows."""
+        lg, own = self.league_id(page, words, team, year), self.club_league(team, year)
+        if not lg or self.league_kind[lg] != "league":
+            return None
+        if lg in self.league_tables.get((team, year), ()):
+            return 2
+        return int(lg == own or self.group_of(lg, own, year) or self.group_of(own, lg, year)) if own else None
+
     def homonym(self, team, name, page, words, year):
         """The one other club of this name in the table of the league that a season row gives, when the club it links to isn't there."""
         lg = self.league_id(page, words, team, year)
@@ -2285,7 +2294,7 @@ class Places:
             # players tell when a date belongs to one of a club's lives only: Red Bull Bragantino "founded in 2020", Port Vale "closed in 1907"
             # (a few players are no proof: their pages link to the club that came before or after)
             years = sorted(began[tid])
-            if t["kind"] == "club" and len(years) >= 3:
+            if t["kind"] in ("club", "reserve") and len(years) >= 3:
                 enough, early = max(3, 0.1 * len(years)), years[2]
                 if f and sum(y < int(f[:4]) - 1 for y in years) >= enough:
                     older = max([d for d in (*p.get("founded_all", ()), iso_date(wd.one(tid, "P571"))[0]) if d and int(d[:4]) <= early + 1], default=None)
@@ -2740,7 +2749,7 @@ def main():
     b.read_tables()
     b.learn_club_leagues()
     log(f"competitions: {len(b.out['competitions']):,}")
-    b.ctx.placed, b.ctx.league_land, b.ctx.homonym = b.placed, b.league_land, b.homonym
+    b.ctx.placed, b.ctx.fits, b.ctx.league_land, b.ctx.homonym = b.placed, b.fits, b.league_land, b.homonym
     b.people()
     nameless = b.only_on_a_list()
     n = Counter()

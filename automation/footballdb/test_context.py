@@ -136,7 +136,7 @@ def test_what_a_category_is_about():
 
 
 @pytest.mark.parametrize("name, want", [
-    ("[[Al-Salt SC|Al-Salt (loan)]]", "Al-Salt"), ("[[Xewkija Tigers", "Xewkija Tigers"), ('rowspan="6" Doncaster Rovers', "Doncaster Rovers"), ("Wivenhoe Town - loan", "Wivenhoe Town"),
+    ("[[Al-Salt SC|Al-Salt (loan)]]", "Al-Salt"), ("[[Xewkija Tigers", "Xewkija Tigers"), ('rowspan="6" Doncaster Rovers', "Doncaster Rovers"), ("FC Gagra[ru]", "FC Gagra"), ("Wivenhoe Town - loan", "Wivenhoe Town"),
     ("South United F.C. (On Loan)", "South United F.C."), ("fr:FC Blida", "FC Blida"), ("Loanhead Mayflower", "Loanhead Mayflower"), ("Barretos-SP Loan", "Barretos-SP"), ("?Al-Merrikh", "Al-Merrikh"), ("AC Milan", "AC Milan"),
 ])
 def test_tidy(name, want):

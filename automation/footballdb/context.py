@@ -71,11 +71,11 @@ _COMP_WORDS = re.compile(r"(?i)(FIFA World Cup|UEFA Euro(?:pean)?(?: Championshi
 
 
 def tidy(name):
-    """What is left of a club's name without the slips of the pen: '[[Al-Salt SC|Al-Salt (loan)]]', 'rowspan="6" Doncaster Rovers', 'Wivenhoe Town - loan', 'fr:FC Blida'."""
+    """What is left of a club's name without the slips of the pen: '[[Al-Salt SC|Al-Salt (loan)]]', 'rowspan="6" Doncaster Rovers', 'Wivenhoe Town - loan', 'fr:FC Blida', 'FC Gagra[ru]'."""
     n = re.sub(r"\[\[(?:[^\[\]|]*\|)?([^\[\]|]*)(?:\]+|$)", r"\1", name or "")
     n = re.sub(r"(?i)^\W*(?:row|col)span\s*=\s*\"?\d+\"?\W*", "", n)
     n = re.sub(r"(?i)\s*\((?:loan|guest|indoor|trial)\)\s*$|[\s–(\[-]+(?:on )?loan[)\]. ]*$", "", n)
-    n = re.sub(r"^[a-z]{2}:(?=\S)", "", n)
+    n = re.sub(r"^[a-z]{2}:(?=\S)|\s*\[[a-z]{2,3}\]$", "", n)
     return re.sub(r"\s+", " ", re.sub(r"[\[\]{}|<>]+", " ", n)).strip(" ?!*•·,;:")
 
 
@@ -113,6 +113,7 @@ class Context:
         self.contests = set()                          # the titles of all pages about leagues and cups
         self.called = None                             # {words of a club's name without "FC" and the like: {(team, all words of that name)}}, made when first needed
         self.placed = None                             # the Builder's rule for the second team's rows in a season table
+        self.fits = None                               # and its answer to: was this club in the league of this row?
         self.league_land = None                        # (page of a league, year) -> the country of that league
         self.homonym = None                            # the Builder's answer to: which other club of this name was in that league?
         self.abroad = []                               # spells that a link had put at a club of the same name in another country
@@ -1208,8 +1209,10 @@ class Context:
     def tm_club(self, number, year=None):
         """Our team for a Transfermarkt club number, in the season that began in this year."""
         years = self.tm_year.get(number)
-        if years and year:
-            return years[min(years, key=lambda y: (abs(y - year), y))]
+        if years and year:                             # the club of the nearest season that is settled, among those that existed: Belenenses before 2018, B-SAD after it
+            near = [years[y] for y in sorted(years, key=lambda y: (abs(y - year), y))]
+            lived = [t for t in (*near, self.tm_team[number]) if (self.lifetime(t)[0] or 0) <= year <= (self.lifetime(t)[1] or 9999)]
+            return (lived or near)[0]
         t = self.tm_team.get(number)
         return self.in_time(t, year, year + 1) if t and year else t
 
