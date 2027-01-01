@@ -135,7 +135,7 @@ class Asker:
             return "stadium", f"SELECT stadium_id FROM stadiums WHERE capacity_most >= {m[1].replace(',', '')} AND is_open = 1 AND stadium_id IN (SELECT stadium_id FROM team_stadiums)"
         m = re.match(r"Name a football club founded before (\d{4})$", q)
         if m:
-            return "team", f"SELECT team_id FROM teams WHERE team_type = 'club' AND founded < '{m[1]}' AND is_active = 1"
+            return "team", f"SELECT team_id FROM teams WHERE team_type = 'club' AND founded < '{m[1]}'"
         m = re.match(r"Name the home ground of a (\d{4})[–-]\d\d Premier League club$", q)
         if m:
             return "stadium", f"SELECT stadium_id FROM teams WHERE stadium_id IS NOT NULL AND team_id IN (SELECT team_id FROM team_seasons WHERE start_year = {m[1]} AND league_id = {L('Premier League')})"
@@ -176,7 +176,9 @@ class Asker:
         if m:
             words = re.findall(r"[“\"](.+?)[”\"]", m[1]) or (list("0123456789") if m[1] == "a number" else [])
             if words:
-                return "team", "SELECT team_id FROM teams WHERE team_type = 'club' AND (" + " OR ".join(f"(' ' || name || ' ') LIKE '{'%' if m[1] == 'a number' else '% '}{w}{'%' if m[1] == 'a number' else ' %'}' OR (' ' || full_name || ' ') LIKE '{'%' if m[1] == 'a number' else '% '}{w}{'%' if m[1] == 'a number' else ' %'}'" for w in words) + ")"
+                end = "" if m[1] == "a number" else " "                             # "Saint" is a word of "AS Saint-Étienne" and "St" one of "FC St. Pauli"
+                plain = [f"' ' || replace(replace(coalesce({c}, ''), '-', ' '), '.', '') || ' '" for c in ("name", "full_name")]
+                return "team", "SELECT team_id FROM teams WHERE team_type = 'club' AND (" + " OR ".join(f"{c} LIKE '%{end}{w}{end}%'" for w in words for c in plain) + ")"
         if q == "Name a national team's nickname":
             return "team", "SELECT team_id FROM teams WHERE team_type = 'national'"
         m = re.match(r"Name a professional soccer player born in (.+)$", q)

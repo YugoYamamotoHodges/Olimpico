@@ -413,3 +413,14 @@ def test_a_table_with_nothing_but_totals():
     """István Csopaki's years with Hungary's youth teams: there is nothing to add up."""
     t = '{| class="wikitable"\n!rowspan=2|Team\n!rowspan=2|Year\n!colspan=2|Total\n|-\n!Apps!!Goals\n' + "".join(f"|-\n|[[Hungary U{n}]]\n|20{n}\n|{a}\n|{g}\n" for n, a, g in ((16, 3, 0), (17, 5, 0), (19, 5, 1), (20, 2, 0))) + "|}"
     assert [(r["apps"], r["goals"]) for r in tables.career_table(t)[0]] == [(3, 0), (5, 0), (5, 1), (2, 0)]
+
+
+def test_a_translated_nickname_counts_too():
+    """Only "Les Lions Indomptables" was kept of Cameroon's nickname, so "The Indomitable Lions" was not an answer."""
+    from pages import split_names
+    assert split_names("''Les Lions Indomptables''<br>(The Indomitable Lions)") == ["Les Lions Indomptables", "The Indomitable Lions"]
+    assert split_names("{{lang|it|Giallorossoblù}} (The Yellow, Red & Blue), {{lang|it|Etnei}} (The [[Mount Etna|Etneans]])") == ["Giallorossoblù", "Etnei", "The Yellow, Red & Blue", "The Etneans"]
+    assert split_names("''Killer King Cobra'' <br /> ''(จงอางพิฆาต)''") == ["Killer King Cobra"]
+    assert split_names("''Die Mannschaft'' (lit. 'The Team') (since 1990)") == ["Die Mannschaft", "The Team"]
+    assert split_names("Los Rojos (The Reds, The Devils)") == ["Los Rojos", "The Reds", "The Devils"]
+    assert split_names("The Blues (unofficial)") == ["The Blues"]

@@ -26,7 +26,7 @@ from coaches import managing
 from context import SIDE, Context
 from names import ONE_NAME, fold, korean_name, near_dates, norm, person_name, same_man, spelt_alike
 from pages import base_title, positions, split_name
-from people import (CAT_POSITION, NOW, TM_POSITION, WD_POSITION, Issues, add_up, career, judge, split_states, to_int, vote)
+from people import (CAT_POSITION, NOW, TM_POSITION, WD_POSITION, Issues, add_up, career, judge, split_states, to_int, vote, with_state)
 from tables import SEASON, season_of
 from teams import BRITISH, OLD_STATE, ONCE_A_CLUB, PARTS, UK, WOMEN, Wiki, as_year, country_from_cats, iso_date, uk_nation, written_ground
 from titles import NO_WIKIDATA, ONLY_TRANSFERMARKT, SEASON_NOW, ShortIds, name_id, read_file
@@ -802,6 +802,21 @@ class Builder:
             if new and new != r["birth_country_id"]:
                 r["birth_country_id"], moved = new, moved + 1
         log(f"birth countries that no longer exist, replaced by today's: {moved:,}; found through the people of the same town or region: {found:,}")
+
+    def settle_states(self):
+        """A birth place in the United States gets its state: written in full ("NJ"), or the one (almost) everybody else from that town has ("Brooklyn")."""
+        us, rows, votes, n = self.ctx.countries.find("United States"), self.out["players"] + self.out["managers"], defaultdict(Counter), 0
+        rows = [r for r in rows if r["birth_place"] and r["birth_country_id"] == us]
+        for r in {r.get("player_id") or r.get("manager_id"): r for r in rows}.values():
+            _, town, state = with_state(r["birth_place"])
+            if town and state:
+                votes[town][state] += 1
+        sure = {t: v.most_common(1)[0][0] for t, v in votes.items() if v.most_common(1)[0][1] >= max(3, 0.95 * sum(v.values()))}
+        for r in rows:
+            new = with_state(r["birth_place"], sure.get)[0]
+            if new != r["birth_place"]:
+                r["birth_place"], n = new[:120], n + 1
+        log(f"birth places in the United States that got their state: {n:,}")
 
     def woman(self, pid, p, wd, n):
         """Women's football is not in this database, but a woman who was in charge of a men's team is (Corinne Diacre at Clermont). The club's own list of managers or a match report has to say so."""
@@ -2517,6 +2532,7 @@ def main():
     log(f"caps raised to the figure in the list of men with 100 caps: {totals.from_caps(b.ctx.caps_list, b.out['players'], b.out['player_teams'], b.issues):,}")
     log(f"totals below the league figure left out: {totals.below_the_league(b.out['player_teams'], b.issues):,}")
     b.settle_births()
+    b.settle_states()
     b.settle_managers()
     places.lives()
     places.stadiums()

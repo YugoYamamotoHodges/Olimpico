@@ -3,7 +3,7 @@ import types
 from collections import defaultdict
 
 from context import Context
-from people import all_matches, colleges, Evidence, Issues, by_category, by_league, covers, in_his_years, namesake_abroad, one_club, second_team, split_states, two_to_one
+from people import all_matches, colleges, Evidence, Issues, by_category, by_league, covers, in_his_years, namesake_abroad, one_club, second_team, split_states, two_to_one, with_state
 
 CHARLTON, PLYMOUTH, OLD, NEW, U21, UVA, SC, BELENENSES, BSAD = 1, 2, 3, 4, 5, 6, 7, 8, 9
 
@@ -289,3 +289,21 @@ def test_all_matches_of_a_man_who_came_back():
     e.seasons[0]["apps"], e.totals = None, []
     assert all_matches(e, 96, True, 90, False) == (90, None, "part of it")
     assert all_matches(Evidence(1), 10, False) == (None, None, None)
+
+
+def test_a_state_for_every_birth_place_in_the_united_states():
+    """Players whose page says only "Brooklyn" were not among those born in New York."""
+    known = {"brooklyn": "New York", "new york": "New York"}.get
+    new = lambda place: with_state(place, known)[0]
+    assert new("Petersburg, NJ, United States") == "Petersburg, New Jersey, United States"
+    assert new("Flushing, N.Y., US") == "Flushing, New York, US"
+    assert new("Gainesville, FL") == "Gainesville, Florida"
+    assert new("Brooklyn") == "Brooklyn, New York"
+    assert new("Brooklyn, United States") == "Brooklyn, New York, United States"
+    assert new("Newark") == "Newark"                                          # nobody can tell which
+    assert new("New York, U.S.") == "New York, New York, U.S." or new("New York, U.S.") == "New York, U.S."
+    assert new("Washington, D.C., United States") == "Washington, D.C., United States"
+    assert new("United States") == "United States"
+    assert new("California") == "California" and new("Texas, United States") == "Texas, United States"
+    assert with_state("Teaneck, New Jersey, United States")[1:] == ("teaneck", "New Jersey")
+    assert with_state("Washington, Pennsylvania, U.S.")[1:] == ("washington", "Pennsylvania")

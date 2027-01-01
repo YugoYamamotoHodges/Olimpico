@@ -120,7 +120,7 @@ CREATE TABLE teams (
 CREATE TABLE team_names (
   team_id  INTEGER NOT NULL REFERENCES teams(team_id),
   name     TEXT NOT NULL,
-  kind     TEXT NOT NULL CHECK (kind IN ('nickname','other')),
+  kind     TEXT NOT NULL CHECK (kind IN ('nickname','other')),                          -- a nickname in its own language (Les Lions Indomptables) and in English (The Indomitable Lions)
   PRIMARY KEY (team_id, name, kind)
 );
 
@@ -159,7 +159,7 @@ CREATE TABLE players (
   date_of_birth      DATE,
   dob_precision      TEXT CHECK (dob_precision IN ('day','month','year')),
   date_of_death      DATE,
-  birth_place        TEXT,
+  birth_place        TEXT,                        -- "town, region, country" as the page has it; in the United States always with the state when it is known
   birth_country_id   INTEGER REFERENCES countries(country_id),   -- today's country of his birthplace, where that is known
   nationality_id     INTEGER REFERENCES countries(country_id),   -- the country he played for, otherwise his citizenship; today's name for it (a Soviet international from Kyiv: Ukraine). All his countries: player_nationalities
   position           TEXT CHECK (position IN ('Goalkeeper','Defender','Midfielder','Forward')),

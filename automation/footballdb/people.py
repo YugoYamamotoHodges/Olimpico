@@ -22,6 +22,24 @@ CAT_POSITION = [("Goalkeeper", r"goalkeepers"), ("Defender", r"defenders|fullbac
 SENIOR_TYPES = ("club", "reserve", "college", "other", "representative")
 
 
+STATES = dict(x.split(" ", 1) for x in "AL Alabama|AK Alaska|AZ Arizona|AR Arkansas|CA California|CO Colorado|CT Connecticut|DE Delaware|FL Florida|GA Georgia|HI Hawaii|ID Idaho|IL Illinois|IN Indiana|IA Iowa|KS Kansas|KY Kentucky|LA Louisiana|ME Maine|MD Maryland|MA Massachusetts|MI Michigan|MN Minnesota|MS Mississippi|MO Missouri|MT Montana|NE Nebraska|NV Nevada|NH New Hampshire|NJ New Jersey|NM New Mexico|NY New York|NC North Carolina|ND North Dakota|OH Ohio|OK Oklahoma|OR Oregon|PA Pennsylvania|RI Rhode Island|SC South Carolina|SD South Dakota|TN Tennessee|TX Texas|UT Utah|VT Vermont|VA Virginia|WA Washington|WV West Virginia|WI Wisconsin|WY Wyoming".split("|"))
+_STATE_NAMES = {*STATES.values(), "D.C.", "D.C", "DC", "District of Columbia", "Puerto Rico", "American Samoa", "Guam", "U.S. Virgin Islands"}
+_USA = re.compile(r"^(?:U\.?S\.?(?:A\.?)?|United States(?: of America)?)$", re.I)
+
+
+def with_state(place, state_of=lambda town: None):
+    """A birth place in the United States with its state: "Petersburg, NJ, United States" → "Petersburg, New Jersey, United States"; "Brooklyn" → "Brooklyn, New York" when state_of knows the town. Also gives the town and its state: (place, town, state)."""
+    parts = [x.strip() for x in place.split(",") if x.strip()]
+    parts = parts[:1] + [STATES.get(x.replace(".", "") if len(x) <= 4 else x, x) for x in parts[1:]]
+    at = next((i for i, x in enumerate(parts) if x in _STATE_NAMES and (i or len(parts) == 1 or _USA.match(parts[1]))), None)
+    town = fold(parts[0]) if parts and at != 0 and not _USA.match(parts[0]) else None
+    state = parts[at] if at is not None else None
+    if town and not state and (known := state_of(town)):
+        end = next((i for i, x in enumerate(parts) if _USA.match(x)), len(parts))
+        parts.insert(end, known)
+    return ", ".join(parts), town, state
+
+
 def add_up(values):
     """Sum of the known values; None when nothing is known."""
     v = [x for x in values if x is not None]

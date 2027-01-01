@@ -229,15 +229,26 @@ def _colour(v):
     return "#" + v if re.fullmatch(r"[0-9A-F]{6}", v) else "#" + "".join(c * 2 for c in v) if re.fullmatch(r"[0-9A-F]{3}", v) else None
 
 
+_NO_NICKNAME = re.compile(r"\d|^(?:since|until|till|from|former|formerly|before|after|as|used|by|among|official|officially|unofficial|unofficially|mainly|informal|informally|old|new|during|for|in|short|abbreviat\w*|women|men|women's|men's|pejorative|derogatory|disputed|historical|rarely|sometimes|also|see|e\.g|i\.e|plural|singular|mostly|now|no longer|both|local|common|commonly)\b|^(?:supporters?|fans|ultras|players?|team|club|nickname|AFL)$|\bis\b", re.I)
+_MEANING = re.compile(r"^\W*(?:(?:lit(?:erally|eral)?|meaning|means|translat\w*(?: (?:as|to))?|in english|english|transl?|tr|eng|en)\b\W*)+", re.I)
+
+
 def split_names(value):
-    """Nicknames as a list: line breaks, commas, slashes and 'or' separate them; brackets hold translations."""
-    out = []
+    """Nicknames as a list: line breaks, commas, slashes and 'or' separate them. A translation in brackets is a nickname too: "Les Lions Indomptables (The Indomitable Lions)"."""
+    out, meant = [], []
     for line in plain(value, keep_lines=True).split("\n"):
         for part in re.split(r"\s*[,;/•·]\s*|\s+or\s+", re.sub(r"\([^()]*\)", "", line)):
             part = part.strip(" \"'“”‘’«»*.")
             if 1 < len(part) <= 50:
                 out.append(part)
-    return list(dict.fromkeys(out))[:12]
+        for inner in re.findall(r"\(([^()]*)\)", line):
+            inner = _MEANING.sub("", inner)
+            several = re.split(r"\s*[,;/•·]\s*|\s+or\s+", inner)
+            for part in several if all(re.match(r"\W*the\b", x, re.I) for x in several) else re.split(r"\s*[;/•·]\s*|\s+or\s+", inner):    # "The Reds, The Devils" are two, "The Yellow, Red & Blue" is one
+                part = part.strip(" \"'“”‘’«»*.,:-–—")
+                if 2 < len(part) <= 50 and len(re.findall(r"[A-Za-zÀ-ɏ]", part)) >= 0.6 * len(part) and not _NO_NICKNAME.search(part):
+                    meant.append(part)
+    return list(dict.fromkeys(out))[:12] + [x for x in dict.fromkeys(meant) if x not in out][:12]
 
 
 CLUB_CAT = re.compile(r"^(?:defunct |former |men's |amateur |association |professional |semi-professional )*(?:football|soccer) clubs (?:in|established|disestablished)|^(?:football|soccer) clubs in", re.I)
