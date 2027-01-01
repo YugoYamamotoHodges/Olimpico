@@ -16,6 +16,8 @@ from titles import NOW, sports_words
 LOAN = "Q2914547"
 NOT_REAL = re.compile(r"\b(?:guest|war ?time|trial|triall?ist|friendl|testimonial|unofficial|exhibition|tour|amateur trial)\b", re.I)
 INDOOR = re.compile(r"\b(?:indoor|futsal|beach)\b", re.I)
+SECOND_XI = re.compile(r"^\W*(?:res(?:erves?)?\.?|(?:b|second|reserves?|amateur|youth) team|academy|youth)\W*$", re.I)
+SMALL_GAME = re.compile(r"\bfutsal(?:er)?\b|\bbeach[- ](?:soccer|football(?:er)?)\b", re.I)
 WD_POSITION = {"Q201330": "Goalkeeper", "Q336286": "Defender", "Q268258": "Defender", "Q90173132": "Defender", "Q193592": "Midfielder", "Q280658": "Forward"}     # goalkeeper, defender, centre-back, full-back, midfielder, forward; the others are read from their names
 WD_WING = "Q8025128"        # "wing half" by name, but 93 of 100 men born since 1940 who have it are wingers. Of the older ones half are, so there it says nothing
 TM_POSITION = {"Goalkeeper": "Goalkeeper", "Defender": "Defender", "Midfield": "Midfielder", "Attack": "Forward"}
@@ -63,6 +65,21 @@ class Issues:
 
     def add(self, table, row, team, field, used, rejected, used_from, other_from, severity):
         self.rows.append((table, row, team, field, None if used is None else str(used)[:200], None if rejected is None else str(rejected)[:200], used_from, other_from, severity))
+
+
+def small_game(p):
+    """"futsal" or "beach soccer" when the first sentence of his page calls him a player of that game and says nothing of football."""
+    first = re.search(r"\b(?:is|was)\b.*?(?:\.(?=\s|$)|==|$)", re.sub(r"\([^()]*\)", "", (p or {}).get("lead") or ""), re.S)
+    game = first and SMALL_GAME.search(first[0])
+    if not game or re.search(r"(?i)football|soccer", SMALL_GAME.sub("", first[0])):
+        return None
+    return "futsal" if game[0].lower().startswith("futsal") else "beach soccer"
+
+
+def scores_too_often(p):
+    """A man whose career box holds goals that no goalkeeper scores (Christian Patiño, 1.68 m, 29 goals), and not so many that they could be the ones he let in."""
+    box = [s for s in (p.get("senior") or []) + (p.get("national") or []) if s.get("apps")]
+    return 5 <= sum(s.get("goals") or 0 for s in box) <= 0.45 * sum(s["apps"] for s in box)
 
 
 def doubtful_keeper(ranked, told):
@@ -223,6 +240,8 @@ def career(p, pid, wd, tm, ctx, issues, around, born=None, nations=()):
                 youth.append({"team": t, "name": s["name"], "start": row["start"], "end": row["end"], "college": False})
                 get(t).youth = True
                 continue
+            if not row["note"] and info["kind"] in ("club", "national") and (game := SMALL_GAME.search(s["name"] or "")):
+                row["note"] = game[0].lower()          # "AC Milan (beach soccer)", with a link to AC Milan
             order.append(row)
         for r in p.get("seasons", []):
             if (r["league_apps"] or 0) > 75 or (r["apps"] or 0) > 110 or (r["league_goals"] or 0) > 90:
@@ -608,6 +627,9 @@ def judge(pid, p, ev, ctx, issues, tm=None, born=None, footballer=True, fame=0):
     moves = len(tm["moves"]) if tm else 0
     guests = {c.split(" wartime guest")[0].split(" guest")[0] for c in (p or {}).get("cats", ()) if c.endswith("guest players")}
     second = {ctx.teams[t].get("parent") for t, e in ev.items() if (e.spells or e.seasons) and ctx.teams[t]["kind"] in ("reserve", "youth")}
+    game = small_game(p)
+    if game and (at := [bool(e.src & {"S", "C", "L", "T"}) for t, e in ev.items() if ctx.teams[t]["kind"] in ("club", "national")]) and sum(at) > len(at) / 2:
+        game = None                                    # a footballer first, whatever his page calls him (Elinton Andrade)
     for t, e in ev.items():
         info = ctx.teams[t]
         kind = info["kind"]
@@ -615,16 +637,24 @@ def judge(pid, p, ev, ctx, issues, tm=None, born=None, footballer=True, fame=0):
         real = [s for s in e.spells if not (s["note"] and (NOT_REAL.search(s["note"]) or INDOOR.search(s["note"])))]
         if guests and "C" not in e.src and info.get("title") in guests:      # Eddie Hapgood at Chelsea in 1944, whose page says "guest" only in a category
             real = [s for s in real if s["start"] and not (1914 <= s["start"] <= 1919 or 1939 <= s["start"] <= 1946)]
+        if kind == "club" and not e.src & {"S", "C", "L", "T"}:                    # "Ipswich Town (res.)" in the career box of Marcin Adamski, who was there on trial
+            real = [s for s in real if not SECOND_XI.match(s["note"] or "")]
         tm_apps = add_up(r["apps"] for r in e.tm)
         listed_apps = max([r["apps"] for r in e.lists if r.get("apps") is not None] or [0])
         support = len({"A" if s in "WSC" else s for s in e.src})
+        if game and kind in ("club", "national") and not e.src & {"S", "C", "L", "T"}:       # a big club's futsal or beach soccer team, linked as the club itself: Madjer at Roma, Falcão at Atlético Mineiro
+            for s in e.spells:
+                s["note"] = s["note"] or game
+            issues.add("player_teams", pid, t, "played for", "left out", "listed", game, "".join(sorted(e.src)), 1)
+            continue
         # --- does it stand?
         ok = bool(real) or "S" in e.src or bool(tm_apps)
         if not ok and e.spells:                       # only a guest, trial or indoor spell
             continue
         if not ok:
-            boy = bool(born and e.wd) and all(w["start"] and w["start"] - born < 16 and not w["apps"] and (has_box or w["end"] and w["end"] - born <= 18) for w in e.wd)
-            if (e.youth or t in second or boy) and not listed_apps:       # only in their academy or second team: not a senior player there
+            boy = bool(born and e.wd) and all(w["start"] and w["start"] - born < 16 and not w["apps"] and (has_box or w["end"] and w["end"] - born <= 18 or w["start"] - born < 15 and "C" not in e.src) for w in e.wd)
+            coach = bool(born) and e.src == {"D"} and all(w["start"] and w["start"] - born >= 42 and not w["apps"] for w in e.wd)
+            if (e.youth or t in second or boy or coach) and not listed_apps:       # only in their academy or second team, or on the bench as a coach: not a senior player there
                 continue
             backed = support >= 2 or ("C" in e.src and len(e.src) >= 2)
             complete = has_nat if national else has_box
@@ -682,6 +712,9 @@ def judge(pid, p, ev, ctx, issues, tm=None, born=None, footballer=True, fame=0):
             last = max(last, t_last) if last and t_last else last
         if first and last and last < first:
             last = None
+        if born and first and first - born < 13:       # a slip in the years, or in his birth date
+            issues.add("player_teams", pid, t, "first_year", None, f"{first}, born {born}", None, "".join(sorted(e.src)), 1)
+            first = min([y for y in (w_first, s_first, d_first, l_first, t_first) if y and 15 <= y - born <= 45 and (not last or y <= last)], default=None)
         if w_first and d_first and abs(w_first - d_first) > 2 and len(e.wd) >= len(real):
             issues.add("player_teams", pid, t, "first_year", w_first, d_first, "W", "D", 1)
         # --- league matches (or caps)

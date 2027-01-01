@@ -22,14 +22,14 @@ import db
 import leagues
 import standings
 import totals
-from coaches import managing
+from coaches import managing, namesakes_on_a_list, no_longer_in_charge
 from context import SIDE, Context
 from names import ONE_NAME, fold, korean_name, near_dates, norm, person_name, same_man, spelt_alike
 from pages import base_title, positions, split_name
-from people import (CAT_POSITION, NOW, TM_POSITION, WD_POSITION, WD_WING, Issues, add_up, career, clean_goals, doubtful_keeper, judge, split_states, to_int, vote, with_state)
+from people import (CAT_POSITION, NOW, SMALL_GAME, TM_POSITION, WD_POSITION, WD_WING, Issues, add_up, career, clean_goals, doubtful_keeper, judge, scores_too_often, split_states, to_int, vote, with_state)
 from tables import SEASON, season_of
 from teams import BRITISH, OLD_STATE, ONCE_A_CLUB, PARTS, UK, WOMEN, Wiki, as_year, country_from_cats, iso_date, uk_nation, written_ground
-from titles import CALENDAR, NO_WIKIDATA, ONLY_TRANSFERMARKT, SEASON_NOW, ShortIds, name_id, read_file
+from titles import CALENDAR, NO_WIKIDATA, ONLY_A_NAME, ONLY_TRANSFERMARKT, SEASON_NOW, ShortIds, name_id, read_file
 from wikitext import neat
 
 START = time.time()
@@ -117,6 +117,81 @@ def career_spells(clubs, college, elsewhere):
     """The spells that make his career dates: (from, to, still there, team, loan). Beach soccer after the last club (Eric Cantona until 2006) and
     football at university are not part of it, unless there is nothing else."""
     return clubs or college or elsewhere
+
+
+def second_teams(level, found):
+    """Of the leagues in whose tables one club stands in one year, those that belong to its second team: two levels and more below the first, or of no known level (returned first); or
+    one level below it in the same season, unless only that table gives a place. level: league -> its level, found: league -> (season, place)."""
+    top = min(filter(None, level.values()), default=99)
+    far = [lg for lg, x in level.items() if x and x - top >= 2 or not x and top <= 4]
+    best = [found[lg] for lg, x in level.items() if x == top]
+    return far, [lg for lg, x in level.items() if x == top + 1 and any(label == found[lg][0] and (place or not found[lg][1]) for label, place in best)]
+
+
+def of_the_second_team(row, at, labels, level):
+    """Is the second season of one year the second team's? Club América were in the first league in 2005, 2006 and 2007, whose seasons are called 2005, 2006 …; the second
+    league's 2006–07 was played by another side. Argentinos Juniors did go down in 2016: the first league has a 2016 and a 2016–17 too. at: (team, year) -> (league, level)."""
+    team, label, year, *_ = row
+    lg, here = at.get((team, year), (None, 99))
+    steady = lambda y: at.get((team, y), (None, 0 if y > SEASON_NOW else 99))[1] <= here
+    return bool(level) and level > here and labels[lg, year][label] < 3 and steady(year - 1) and steady(year + 1)
+
+
+def leagues_now(teams, seasons, tier):
+    """Settles teams.league_id, the league a club plays in now, and returns how many were put right. A club that has gone plays nowhere. The box of a club can be years
+    old ("Orduspor, Süper Lig"): where the list of this season's clubs is complete, the list decides. Only the box of a club whose league runs from January to
+    December may be ahead of it: Fortaleza went down in December. tier: the level of each league."""
+    on, lists, there, n = defaultdict(set), defaultdict(Counter), {}, 0
+    for tid, label, y, lg, *_, src in seasons:
+        if lg and y >= SEASON_NOW - 1:
+            lists[lg][y] += "L" in src
+            if y >= SEASON_NOW:
+                on[lg].add(tid)
+            if y == SEASON_NOW:
+                there[tid] = lg, len(label) > 4
+    full = {lg for lg, v in lists.items() if (tier.get(lg) or 9) < 5 and v[SEASON_NOW] >= max(8, 0.9 * v[SEASON_NOW - 1])}
+    for r in teams:
+        was, tid, (lg, autumn) = r["league_id"], r["team_id"], there.get(r["team_id"], (None, False))
+        stale = was in full and tid not in on[was]
+        if not r["is_active"]:
+            r["league_id"] = None
+        elif r["team_type"] in ("club", "reserve") and was != lg and (not was or stale and (autumn or not lg) or autumn and lg in full):
+            r["league_id"] = lg
+        n += r["league_id"] != was
+    return n
+
+
+def number_from(row, p, born):
+    """The day for which the shirt number in his career box holds: the day his page was last changed, unless he had left by then (Mattia Cassani, whose page still gives him Bari's 15). None: nobody can tell."""
+    if row["last_year"] and (row["last_year"] < NOW or (row["first_year"] or NOW) < row["last_year"]):
+        return f"{row['last_year']}-03-01"
+    return p["ts"] if not born or NOW - born <= 46 or (p.get("club_update") or "") >= f"{NOW - 1}-07" else p.get("club_update")
+
+
+def college_key(name):
+    """One key for "Western Illinois Leathernecks" and "Western Illinois Leathernecks men's soccer"."""
+    return re.sub(r"(?: mens)? (?:soccer|football)$", "", fold(name or ""))
+
+
+def join_colleges(teams, name_of, rows, home):
+    """A university's team that a page only names gets the one team of that name, if that is in the player's own country or its name tells (Kosuke Kimura of Japan at the "Western Illinois Leathernecks").
+    teams: every team; rows: player_youth_spells; home: the country of each player. Returns how many."""
+    named, n = defaultdict(set), 0
+    for t, i in teams.items():
+        if i["kind"] == "college":
+            for x in {i["title"], name_of(t)} - {None, ""}:
+                named[college_key(x)].add(t)
+    for t, i in teams.items():                         # "Towson Tigers" in the career of a coach: the same university, not a club
+        if i["kind"] == "club" and not i["title"] and t >= ONLY_A_NAME and college_key(name_of(t)) in named:
+            i["kind"] = "college"
+    for k, r in enumerate(rows):
+        if r[6] and r[2] is None:
+            hit = named.get(college_key(r[3]), set())
+            hit = {t for t in hit if teams[t]["title"]} or hit
+            if len(hit) == 1 and (teams[t := next(iter(hit))].get("country") in (None, home.get(r[0])) or not re.search(r"(?i)\b(?:university|college|school|institute)\b", r[3])):
+                rows[k] = (*r[:2], t, *r[3:])
+                n += 1
+    return n
 
 
 def wd_date(wd, prop):
@@ -683,6 +758,10 @@ class Builder:
                     del ev[t]
                     issues.add("player_teams", pid, t, "played for", "left out", "listed", "not a footballer", "".join(sorted(e.src)), 1)
         heads, staff = managing(p, pid, p["title"] if p else None, wd, ctx, issues, around, nations)
+        died = to_int(((p or {}).get("dod") or wd_date(wd, "P570")[0] or "")[:4])
+        for s in namesakes_on_a_list(heads, born, died):
+            heads.remove(s)
+            issues.add("manager_spells", pid, s["team"], "managed", "left out", f"{s['start']}, born {born}", None, "L", 2)
         for t, e in list(ev.items()):                  # Wikidata's list of a man's teams sometimes holds the ones he only coached
             since = [s["start"] or 0 for s in heads + staff if s["team"] == t]
             if since and e.src == {"D"} and not any(w["apps"] for w in e.wd) and all(not w["start"] or w["start"] >= min(since) - 1 for w in e.wd):
@@ -887,6 +966,22 @@ class Builder:
                 self.manager_career(m, keep[m["manager_id"]])
         log(f"managers: {sum(map(len, moved.values())):,} spells were other coaching jobs (somebody else was in charge); {len(gone):,} people never managed")
 
+    def one_in_charge_now(self):
+        """Managers whose own page still says "present" although the club has had another one since."""
+        out, old = self.out, set()
+        for r in no_longer_in_charge(out["manager_spells"]):
+            old.add(r[:2])
+            self.issues.add("manager_spells", r[0], r[2], "is_current", False, True, "a later manager", r[13], 1)
+        out["manager_spells"] = [(*r[:7], 0, *r[8:]) if r[:2] in old else r for r in out["manager_spells"]]
+        rows, whose = defaultdict(list), {m for m, _ in old}
+        for r in out["manager_spells"]:
+            if r[0] in whose:
+                rows[r[0]].append(r)
+        for m in out["managers"]:
+            if m["manager_id"] in rows:
+                self.manager_career(m, rows[m["manager_id"]])
+        log(f"managers who had gone when a later one came: {len(old):,}")
+
     def manager_career(self, m, rows):
         """First and last year, and the club he manages now, from his rows in manager_spells."""
         years, ends, cur = [int(r[3][:4]) for r in rows if r[3]], [int(r[5][:4]) for r in rows if r[5]], [r for r in rows if r[7]]
@@ -928,6 +1023,9 @@ class Builder:
         pos = w_pos[0] if w_pos else c_pos[0] if len(c_pos) == 1 else t_pos or (d_pos[0] if d_pos else c_pos[0] if c_pos else None)
         if w_pos and t_pos and t_pos != pos and (t_pos in d_pos or t_pos in w_pos) and pos not in d_pos:
             pos = t_pos
+        if pos == "Goalkeeper" and p and t_pos != pos and d_pos and pos not in d_pos and scores_too_often(p):
+            w_pos, c_pos = [x for x in w_pos if x != pos], [x for x in c_pos if x != pos]
+            pos = (c_pos if len(c_pos) == 1 else w_pos or d_pos)[0]
         return pos, {"W": w_pos, "C": c_pos, "D": d_pos, "T": [t_pos] if t_pos else []}, wide
 
     # ---------------------------------------------------------------- a player's rows
@@ -983,8 +1081,8 @@ class Builder:
                     nums[k][2] = w["start"]
         if p and p.get("number") and p.get("current"):
             team = ctx.team_id(p["current"][0])
-            if team in have and p["number"] < 1000:
-                season, y = ctx.season_label(team, p["ts"])
+            if team in have and p["number"] < 1000 and (when := number_from(next(r for r in rows if r["team_id"] == team), p, born)):
+                season, y = ctx.season_label(team, when)
                 nums[(team, season, p["number"])][0].add("W")
                 nums[(team, season, p["number"])][2] = y
         by_team = defaultdict(Counter)
@@ -1007,8 +1105,11 @@ class Builder:
         # spells
         k = 0
         seniors, college, elsewhere = [], [], []
+        stands = {r["team_id"] for r in rows}
         for s in order:
             kind = ctx.teams[s["team"]]["kind"]
+            if s["team"] not in stands and not s["note"]:       # judged to be a joke or a mistake (Nathan Taylor at Barcelona): no part of his career
+                continue
             e = ev[s["team"]]
             near = [w for w in e.wd if s["start"] and w["start"] and abs(w["start"] - s["start"]) <= 1]
             w = min(near, key=lambda w: abs(w["start"] - s["start"])) if near else e.wd[0] if len(e.wd) == 1 and len([x for x in order if x["team"] == s["team"]]) == 1 else None
@@ -1027,7 +1128,7 @@ class Builder:
             ed = exact_day(end, max([d for d in e.outs if end and int(d[:4]) == end], default=None), w and w["end_date"])
             out["player_spells"].append((pid, k, s["team"], start, end, sd, ed if not (sd and ed and ed < sd) else None, int(bool(s["open"])), int(s["loan"] or bool(w and w["loan"])), s["apps"], s["goals"], s["note"], "".join(x for x in "WDT" if x in sources)))
             if start:
-                (seniors if kind in ("club", "reserve") else college if kind == "college" else elsewhere if kind == "other" else []).append((start, end, s["open"], s["team"], s["loan"]))
+                (elsewhere if s["note"] and SMALL_GAME.search(s["note"]) else seniors if kind in ("club", "reserve") else college if kind == "college" else elsewhere if kind == "other" else []).append((start, end, s["open"], s["team"], s["loan"]))
         in_order = {s["team"] for s in order}
         extra = [r for r in rows if r["team_id"] not in in_order]
         for r in sorted(extra, key=lambda r: (ctx.teams[r["team_id"]]["kind"] in ("national", "national youth"), r["first_year"] or 9999)):
@@ -1314,12 +1415,12 @@ class Builder:
                 best = kinds[first] + (kinds[0, 1] if first == (0, 0) and size(kinds.get((0, 1), ())) > size(kinds[first]) else [])      # only the six best are in a table, but all twelve teams are listed
                 near = {self.league_home.get(lg)} - {None}
                 near |= BRITISH if near & BRITISH else set()
-                who = {}
+                who = {}                               # by link and name: "Southampton II" of the second division links to the same page as Southampton of the first
                 for title, name, _, _ in (c for t in best for c in t["clubs"]):
                     if team := self.club_in_table(title, name, near, year, n):
-                        who[title or fold(name)] = team
+                        who[title, fold(name)] = team
                         n["clubs"] += 1
-                club = lambda c: who.get(c[0] or fold(c[1])) or self.club_in_table(c[0], c[1], near, year, Counter())
+                club = lambda c: who.get((c[0], fold(c[1]))) or self.club_in_table(c[0], c[1], near, year, Counter())
                 named = lambda ts: [{**t, "clubs": [[club(c), c[2]] for c in t["clubs"]]} for t in sorted(ts, key=lambda t: t.get("pos", 0)) if t["kind"] == "table"]
                 place = standings.final_places(named(t for ts in kinds.values() for t in ts), named(r["standings"]), {*who.values()}, year >= SEASON_NOW)
                 for team in {*who.values()}:
@@ -1330,22 +1431,27 @@ class Builder:
                         self.same_year[(team, year)].append((lg, label, place.get(team)))
                 n["places"] += len(place)
                 for title, name, _, ground in (c for ts in kinds.values() for t in ts for c in t["clubs"]):        # the list of the teams and where they play
-                    if ground and (team := who.get(title or fold(name))):
+                    if ground and (team := who.get((title, fold(name)))):
                         here = self.league_grounds[(team, year)].setdefault(lg, [])
                         here += [ground] if ground not in here else []
                 pages += 1
         for (team, year), found in list(tables.items()):        # "Strasbourg" in the fifth level while Strasbourg play in the first: their second team
             level = {lg: self.level_in(lg, year) for lg in found if self.league_kind[lg] == "league" and lg not in self.systems}
-            top = min(filter(None, level.values()), default=99)
-            for lg, x in level.items():
-                if x and x - top >= 2 or not x and top <= 4:
-                    row = found.pop(lg)
-                    n["second teams"] += 1
-                    grounds = self.league_grounds.get((team, year), {}).pop(lg, [])
-                    if sides := [s for s in ctx.sides.get(team, ()) if ctx.teams[s]["kind"] == "reserve"]:
+            far, near = second_teams(level, found)
+            for lg in far + near:
+                row = found.pop(lg)
+                n["second teams"] += 1
+                grounds = self.league_grounds.get((team, year), {}).pop(lg, [])
+                if lg in far:
+                    if sides := [s for s in ctx.sides.get(team, ()) if ctx.teams[s]["kind"] == "reserve" and self.founded(s) <= year + 1]:
                         tables[(sides[0], year)].setdefault(lg, row)
                         self.league_grounds[(sides[0], year)].setdefault(lg, grounds)
         log(f"league tables read: {pages:,} with {n['clubs']:,} clubs and {n['places']:,} final places, {n['by name']:,} of them by name only, {n['second teams']:,} of a second team under the first one's name; clubs nobody knows: {n['unknown']:,}")
+
+    def founded(self, team):
+        """The year in which a team began, as far as its page or Wikidata says; 0 when they don't."""
+        p = self.ctx.teams[team].get("page") or {}
+        return int((p.get("founded") or iso_date(self.ctx.wd.one(team, "P571"))[0] or "0")[:4])
 
     def boxed(self, box, year):
         """The league that the box of a season names; without a link its full name has to be the title of a league's page."""
@@ -1906,7 +2012,8 @@ class Places:
         ti = ctx.titles
         venues = {}
         for r in ctx.facts["venue"]:
-            venues.setdefault(ti.id_of(r["title"]), r)
+            if not re.search(r"(?i)\battendance records\b|\b(?:former|early) grounds\b", r["title"]):       # pages about several grounds
+                venues.setdefault(ti.id_of(r["title"]), r)
         training = {sid for sid, r in venues.items() if any(re.search(r"(?i)training (?:grounds|facilities|centres|centers)|football academies", c) for c in r["cats"])}
         link = defaultdict(lambda: {"src": set(), "from": None, "to": None, "now": False, "open": None, "years": set()})
         ground = lambda title: (g if (g := ti.id_of(title)) in venues else None) if title else None
@@ -2257,9 +2364,13 @@ class Places:
     def both_seasons(self):
         """The second of two seasons that began in one year: Tavriya Simferopol were champions of 1992 and tenth in 1992–93."""
         have = {(r[0], r[1]) for r in self.out["team_seasons"]}
-        known = {team for team, _ in have}
+        known, labels, at = {team for team, _ in have}, defaultdict(Counter), {}
+        for team, label, y, lg, *_ in self.out["team_seasons"]:
+            if lg:
+                labels[lg, y][label] += 1
+                at[team, y] = lg, self.b.level_in(lg, y) or 99
         for r in sorted(self.more_seasons, key=lambda r: r[4] is None):
-            if r[0] in known and (r[0], r[1]) not in have:
+            if r[0] in known and (r[0], r[1]) not in have and not of_the_second_team(r, at, labels, self.b.level_in(r[3], r[2])):
                 have.add((r[0], r[1]))
                 self.out["team_seasons"].append(r)
 
@@ -2295,9 +2406,9 @@ class Places:
                 add(pid, lg, y, la, True, src)
             elif la and not lg and self.ctx.teams[t]["kind"] in ("club", "reserve"):
                 blank[pid].add((t, y))
-        silent = {(r["player_id"], r["team_id"]) for r in self.out["player_teams"] if r["has_played"] is False}
+        played = {(r["player_id"], r["team_id"]) for r in self.out["player_teams"] if r["has_played"] is not False}       # not guests, and not a big club's futsal team
         for pid, _, t, start, end, sd, ed, now, loan, apps, goals, note, _ in self.out["player_spells"]:
-            if not start or apps == 0 or (pid, t) in silent or self.ctx.teams[t]["kind"] not in ("club", "reserve"):
+            if not start or apps == 0 or (pid, t) not in played or self.ctx.teams[t]["kind"] not in ("club", "reserve"):
                 continue
             end = end or (NOW if now else start)
             seen = table.get((pid, t), ())
@@ -2557,9 +2668,11 @@ def main():
         log(f"figures from {what}: " + ", ".join(f"{k} {v:,}" for k, v in done.most_common()))
     log(f"caps raised to the figure in the list of men with 100 caps: {totals.from_caps(b.ctx.caps_list, b.out['players'], b.out['player_teams'], b.issues):,}")
     log(f"totals below the league figure left out: {totals.below_the_league(b.out['player_teams'], b.issues):,}")
+    log(f"universities joined to their team by name: {join_colleges(b.ctx.teams, b.ctx.name_of, b.out['player_youth_spells'], {r['player_id']: r['nationality_id'] for r in b.out['players']}):,}")
     b.settle_births()
     b.settle_states()
     b.settle_managers()
+    b.one_in_charge_now()
     places.lives()
     places.stadiums()
     places.team_seasons()
@@ -2568,6 +2681,7 @@ def main():
     needed |= {b.ctx.teams[t].get("parent") for t in needed if t in b.ctx.teams}
     places.teams(needed)
     keep_known_teams(b.out)
+    log(f"leagues of today put right: {leagues_now(b.out['teams'], b.out['team_seasons'], {r['competition_id']: r['tier'] for r in b.out['competitions'] if r['kind'] == 'league'}):,}")
     places.player_leagues()
     places.both_seasons()
     for t, k in (("players", "transfermarkt_id"), ("managers", "transfermarkt_id"), ("teams", "transfermarkt_id"), ("teams", "wikipedia_title"), ("players", "wikipedia_title")):

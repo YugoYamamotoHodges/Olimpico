@@ -206,7 +206,7 @@ def test_a_name_in_a_list():
     assert [person_name(x) for x in ("Graeme Elder ♦", "fr:Mohamed Bernou", "Aashir Vazhappill\u2063\u2063", "Bartels, Rainer", "Cardoso, Rodolfo Esteban", "Alex Williams, MBE", "Smith, Abe", "Dodgin, Snr")] \
         == ["Graeme Elder", "Mohamed Bernou", "Aashir Vazhappill", "Rainer Bartels", "Rodolfo Esteban Cardoso", "Alex Williams", "Abe Smith", "Dodgin"]
     assert not any(person_name(x) for x in ("}} }", "♦"))
-    assert not any(person_name(x) for x in ("Vacant", "Club committee", "Smith & Jones", "Ian Hall and Jim Poole", "Own goals", "1998", "–", None, "Board of directors", "A. N. Other"))
+    assert not any(person_name(x) for x in ("Vacant", "Club committee", "Smith & Jones", "Ian Hall and Jim Poole", "Own goals", "1998", "–", None, "Board of directors", "A. N. Other", "To be determined"))
 
 
 def test_one_man_or_twins():

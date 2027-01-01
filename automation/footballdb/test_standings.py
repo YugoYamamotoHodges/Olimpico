@@ -114,8 +114,8 @@ def builder(pages):
     from build import Builder
     b = Builder.__new__(Builder)
     number = {"Leeds United F.C.": 1, "Everton F.C.": 2, "Stoke City F.C.": 3, "Everton F.C. Reserves": 4, "Derby County F.C.": 5, "Burnley F.C.": 6, "Fulham F.C.": 7}
-    teams = {i: {"country": 21, "kind": "reserve" if i == 4 else "club"} for i in number.values()}
-    b.ctx = SimpleNamespace(titles=Titles(), countries=SimpleNamespace(row={21: {"name": "England"}}), teams=teams, team_id=number.get, in_time=lambda t, year, end=None: t, sides={2: [4]}, side_of=lambda t, words: 4, name_of={v: k for k, v in number.items()}.get,
+    teams = {i: {"country": 21, "kind": "reserve" if i == 4 else "club", "match_names": set()} for i in number.values()}
+    b.ctx = SimpleNamespace(wd=SimpleNamespace(one=lambda i, prop: None), titles=Titles(), countries=SimpleNamespace(row={21: {"name": "England"}}), teams=teams, team_id=number.get, in_time=lambda t, year, end=None: t, sides={2: [4]}, side_of=lambda t, words: 4, name_of={v: k for k, v in number.items()}.get,
                             usual=lambda k, near, known, year=None: {"burnley": 6, "hampton": 7}.get(k), at_home=lambda *a: None, alike=lambda name, t: name == "Burnley", facts={"competition": pages})
     b.leagues, b.other_leagues = {"Football League First Division": 1, "English Football League": 3, "Lancashire League": 4, "Football League Second Division": 5}, {"Women's League"}
     b.systems, b.unnamed, b.league_kind, b.league_home = {3}, {}, dict.fromkeys(range(1, 6), "league"), dict.fromkeys(range(1, 6), 21)
@@ -146,6 +146,19 @@ def test_a_second_team_in_a_low_league():
                  page("1950–51 Lancashire League", table(["Lancashire League", ""], "Everton F.C.", "Bury", "Nobody")), page("1950–51 Women's League", table(None, "Derby County F.C.", "Fulham F.C.", "Burnley F.C."))])
     b.read_tables()
     assert {k: list(v) for k, v in b.league_tables.items() if v} == {(2, 1950): [1], (1, 1950): [1], (3, 1950): [1], (4, 1950): [4]}
+    b.league_tables.clear()
+    b.ctx.teams[4]["page"] = {"founded": "1984-07-01"}                                     # the reserves of today didn't exist yet
+    b.read_tables()
+    assert {k: list(v) for k, v in b.league_tables.items() if v} == {(2, 1950): [1], (1, 1950): [1], (3, 1950): [1]}
+
+
+def test_first_and_second_team_on_one_page():
+    """"Everton II" of the second division links to Everton's page, as Everton of the first division do. Both were there (Southampton in the Southern League of 1904–05)."""
+    second = table(["Football League First Division", "First Division"], "Derby County F.C.", "Everton F.C.", "Fulham F.C.", at=["First Division", "Table"])
+    second["clubs"][1][1] = "Everton II"
+    b = builder([page("1950–51 English Football League", table(["Football League First Division", "First Division"], "Leeds United F.C.", "Stoke City F.C.", "Everton F.C.", at=["First Division", "Table"]), second)])
+    b.read_tables()
+    assert list(b.league_tables[2, 1950]) == list(b.league_tables[4, 1950]) == [1]
 
 
 def test_players_leagues():
@@ -158,6 +171,8 @@ def test_players_leagues():
     spell = lambda pid, t, a, z, apps: (pid, 1, t, a, z, None, None, 0, 0, apps, None, None, "W")
     b.out["player_spells"] = [spell(11, 1, 1951, 1953, 40), spell(12, 1, 1951, 1953, 40), spell(13, 2, 1957, 1959, 70), spell(14, 3, 1957, 1959, 70)]
     b.out["player_seasons"] = [(15, 1, "1950–51", 1950, None, 3, 0, 3, 0, None, None, "S")]
+    b.out["player_spells"] += [spell(16, 1, 1951, 1953, 40), spell(17, 1, 1951, 1953, 40)]
+    b.out["player_teams"] = [{"player_id": i, "team_id": t, "has_played": did} for i, t, did in ((11, 1, True), (12, 1, True), (13, 2, None), (14, 3, True), (15, 1, True), (16, 1, False))]
     b.out["league_cats"] = [(12, 1), (12, 5), (13, 1), (14, 5), (15, 5)]
     places = Places.__new__(Places)
     places.b, places.ctx, places.out = b, b.ctx, b.out
@@ -168,6 +183,7 @@ def test_players_leagues():
     assert got[13, 1] == (1956, 1959, 1, "C")                                              # nobody knows Everton's league in those years, but it was in the First Division later
     assert got[14, 5] == (1956, 1959, 1, "C")
     assert got[15, 5] == (1950, 1950, 1, "SC")
+    assert not any(pid in (16, 17) for pid, _ in got)                                     # on the bench only; and a club that was left out as a joke or a beach soccer team
 
 
 def test_the_heading_names_the_league():
@@ -285,3 +301,30 @@ def test_two_seasons_that_began_in_one_year():
     got = {(b.ctx.name_of(r[0]).split()[0], r[1]): r[4] for r in b.out["team_seasons"]}
     assert got == {("Everton", "1950"): 1, ("Leeds", "1950"): 2, ("Burnley", "1950"): 3, ("Derby", "1950"): 4, ("Burnley", "1950–51"): 1, ("Everton", "1950–51"): 2, ("Fulham", "1950–51"): 3, ("Derby", "1950–51"): 4}
     assert {r[2] for r in b.out["team_seasons"]} == {1950}
+
+
+def test_the_league_a_club_plays_in_now():
+    """Orduspor's box still says Süper Lig, Fortaleza's is ahead of the list, and a club that has gone plays nowhere."""
+    from build import leagues_now
+    from titles import SEASON_NOW as Y
+    autumn, year = f"{Y}–{(Y + 1) % 100:02d}", str(Y)
+    club = lambda tid, lg, active=1, kind="club": {"team_id": tid, "league_id": lg, "is_active": active, "team_type": kind}
+    seasons = [(t, autumn, Y, 1, None, None, "L") for t in range(10, 28)] + [(t, year, Y, 2, None, None, "WL") for t in range(30, 50)] + [(t, year, Y, 3, None, None, "L") for t in range(50, 70)]
+    seasons += [(t, f"{Y - 1}–{Y % 100:02d}", Y - 1, 4, None, None, "L") for t in range(70, 90)] + [(t, autumn, Y, 4, None, None, "L") for t in range(70, 79)]
+    teams = [club(10, 1), club(11, None), club(12, 9), club(90, 1), club(91, 1, 0), club(50, 2), club(51, 3), club(92, 2), club(89, 4), club(93, 8), club(94, 1, 1, "reserve")]
+    assert leagues_now(teams, seasons, {1: 1, 2: 1, 3: 2, 4: 1}) == 6
+    assert {r["team_id"]: r["league_id"] for r in teams} == {10: 1, 11: 1, 12: 1, 90: None, 91: None, 50: 2, 51: 3, 92: None, 89: 4, 93: 8, 94: None}
+
+
+def test_seasons_of_a_clubs_second_team():
+    """FC St. Pauli stand in the second league of 1999–2000 and, by a link for their second team, in the third. A place in the lower table alone is their own."""
+    from build import of_the_second_team, second_teams
+    at = {"A": ("2007–08", 18), "B": ("2007–08", 21), "C": ("2007–08", None), "D": ("2007", 2)}
+    assert second_teams({"A": 1, "B": 2}, at) == ([], ["B"]) and second_teams({"A": 1, "C": 2}, at) == ([], ["C"]) and second_teams({"C": 1, "B": 2}, at) == ([], [])
+    assert second_teams({"A": 1, "D": 2}, at) == ([], []) and second_teams({"A": 1, "B": 3}, at) == (["B"], []) and second_teams({"A": 2, "B": None}, at) == (["B"], [])
+    assert second_teams({"A": None, "B": None}, at) == ([], []) and second_teams({"A": 5, "B": None}, at) == ([], []) and second_teams({}, at) == ([], [])
+    first = {(7, y): ("MX", 1) for y in (2005, 2006, 2007)}
+    labels = defaultdict(Counter, {("MX", 2006): Counter({"2006": 18}), ("AR", 2016): Counter({"2016": 30, "2016–17": 30})})
+    assert of_the_second_team((7, "2006–07", 2006, "B", 3, None, "L"), first, labels, 2)
+    assert not of_the_second_team((7, "2006–07", 2005, "B", 3, None, "L"), first, labels, 2)          # nobody knows where it was in 2004
+    assert not of_the_second_team((8, "2016–17", 2016, "N", 2, None, "L"), {(8, y): ("AR", 1) for y in (2015, 2016, 2017)}, labels, 2)

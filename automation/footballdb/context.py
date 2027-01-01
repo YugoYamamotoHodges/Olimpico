@@ -54,7 +54,7 @@ _NOT_PLAYED = re.compile(r"(?i)\bguest$|\bbandy$|\btrialists?$")         # "Celt
 _YOUNG = re.compile(r"\bU-?\s?1\d|\bunder-?\s?1\d|\byouth\b|\bacademy\b|\bprimavera\b|\bjuvenil\b", re.I)
 _ABOUT_TEAMS = re.compile(r"^\w+ reserve (?:football|soccer) teams$|league record by opponent$|^Football club \(East Germany\)$| proposal$|^(?:Histor(?:y|ies) of|[Ll]ists? of|(?:Football|Soccer) in|Oldest|World Team of|Foreign footballers in) | at the (?:FIFA|UEFA|AFC|CAF|\d{4}|Summer|Olympic|Africa|Copa) ?| in (?:European|African|Asian|South American|international|continental) football$|\b(?:clubs|teams) in | (?:derby|rivalry|bid|Bid|season|Stadium|Recreation Ground|representative matches)(?: \([^()]*\))?$| Derby \(| Player of the Year$|^[A-Z]\w+ football clubs$| F\.C\. in Asia$| in the (?:First|Second|Premier) League$")
 _ABOUT_ONE = re.compile(r"^(?:History|List) of |(?: players| records and statistics)$| \(\d{4}[–-](?:\d{4}|present)\)$|^\d{4}(?:[–-]\d\d)? | season$")
-_NO_CLUB_CATS = re.compile(r"(?i)^\d{3,4} (?:births|deaths)$|(?:television series|radio comedy programmes|comedy programmes)$")
+_NO_CLUB_CATS = re.compile(r"(?i)^\d{3,4} (?:births|deaths)$|^fictional |(?:television series|radio comedy programmes|comedy programmes)$")
 _A_CLUB_OF = re.compile(r"\b(?:is|was|are|were) (?:an?|the|one of the) (?:[a-z][\w-]* ){0,3}?((?:[A-Z][\w'’.-]+ ){0,2}?[A-Z][\w'’.-]+) (?:[a-z][\w-]* ){0,4}?(?:football|soccer|sports|club|team|multi)")        # "is an Indian professional football club"
 _CLUB_FROM = re.compile(r"^(?:[a-z]+ ){0,2}((?:[A-Z][\w'’.-]+ ){1,2})(?:[a-z][\w-]* ){0,3}(?:football|soccer|sports?|club|team)")                                                                                # "Belizean football club"
 _NOT_A_TEAM = re.compile(r"(?i)^(?:unknown\b.*|no (?:club|team|league)\b.*|(?:did|does) ?n[o'’]t play.*|retired|banned|suspended|injured|inactive|free agents?|unattached|(?:.*\s)?totals?:?|D4|without (?:a )?(?:club|team)|released|world war.*|n/?a|none|"
@@ -967,7 +967,8 @@ class Context:
         m = re.search(r"(20\d\d)(?:[–-](\d\d))?", page.get("season_page") or "")
         year, month = int(ts[:4]), int(ts[5:7])
         if m and not m.group(2):
-            return str(int(m.group(1)) if int(m.group(1)) >= year - 1 else year), max(int(m.group(1)), year - 1)
+            year = int(m.group(1)) if int(m.group(1)) == year - 1 else year       # the new season hasn't begun
+            return str(year), year
         cal = self.calendar.get((self.teams.get(team) or {}).get("country"))
         if cal and not (m and m.group(2)):
             return str(year), year

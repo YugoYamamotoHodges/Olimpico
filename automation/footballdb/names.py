@@ -85,7 +85,7 @@ def near_dates(a, b, clubs):
 ONE_NAME = {"Brazil", "Portugal", "Spain", "Angola", "Mozambique", "Cape Verde", "Guinea-Bissau", "São Tomé and Príncipe", "Indonesia"}             # where many players go by one name (Cerezo); elsewhere one word is a surname without its first name
 
 
-_NOBODY = re.compile(r"(?i)\d|[&/;=|]|\b(?:and|vacant|committee|unknown|board|directors?|various|none|others?|caretakers?|interim|selection|seasons?|managers?|coach|coaches|coaching|staff|own goals?|trialists?|total|see|list|not|no|with|by|tba|tbd|players?|positions?|first team|football club)\b")
+_NOBODY = re.compile(r"(?i)\d|[&/;=|]|\b(?:and|vacant|committee|unknown|board|directors?|various|none|others?|caretakers?|interim|selection|seasons?|managers?|coach|coaches|coaching|staff|own goals?|trialists?|total|see|list|not|no|with|by|tba|tbd|determined|announced|players?|positions?|first team|football club)\b")
 
 
 def person_name(text):

@@ -162,3 +162,22 @@ def _with_reports(c, managed, reports, table=()):
         return managing({"managed": managed, "manager_record": list(table), "known_as": "Man"}, 1, "Man", None, c, Issues(), {})
     finally:
         c.tm_managers = {}
+
+
+def test_a_namesake_on_a_clubs_list_of_managers():
+    """"Dante" managed Sport Recife in 1956; the page of that name is about the defender born in 1983. Virgilio Fossati did lead Inter at 18: his own page says so too."""
+    from coaches import namesakes_on_a_list
+    job = lambda start, *src: {"start": start, "src": set(src)}
+    gone = lambda s, born, died=None: bool(namesakes_on_a_list([s], born, died))
+    assert gone(job(1956, "L"), 1983) and gone(job(1971, "L"), 1976) and gone(job(2018, "L"), 1925, 1978) and gone(job(1984, "L"), None, 1950) and gone(job(2015, "L"), 1903)
+    assert not gone(job(1909, "W", "L"), 1891) and not gone(job(2004, "L"), 1970) and not gone(job(None, "L"), 1983) and not gone(job(1956, "L"), None)
+
+
+def test_one_manager_at_a_time():
+    """Two pages say "present" at Hearts of Oak; the manager of 2024 followed the one of 2023."""
+    from coaches import no_longer_in_charge
+    row = lambda man, team, start, now=1, sure=0, role="manager": (man, 1, team, start and f"{start}-01-01", "year", None, None, now, role, None, None, None, None, "W", 1, sure)
+    gone = lambda *rows: [r[0] for r in no_longer_in_charge(rows)]
+    assert gone(row(1, 9, 2023), row(2, 9, 2024)) == [1] and gone(row(1, 9, 2021), row(2, 9, 2021)) == [] and gone(row(1, 9, 2023), row(2, 8, 2024)) == []
+    assert gone(row(1, 9, 2023, sure=1), row(2, 9, 2024)) == [] and gone(row(1, 9, 2023, sure=1), row(2, 9, 2024, sure=1)) == [1]
+    assert gone(row(1, 9, 2023), row(2, 9, 2024, now=0)) == [] and gone(row(1, 9, 1999), row(1, 9, 2012)) == [1] and gone(row(1, 9, 2023), row(2, 9, None)) == []

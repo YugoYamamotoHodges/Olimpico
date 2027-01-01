@@ -246,3 +246,20 @@ def test_when_a_list_of_players_is_complete():
     c.complete_lists()
     assert {y for t, y in c.all_listed if t == 2} == {1993, 1994, 1995} and not any(t == 4 for t, _ in c.all_listed)             # before, fewer than 15 men are near; from 1996 on, some of them aren't in the list; 14 men are too few to tell
     assert c.first_years is None
+
+
+def test_the_season_a_date_belongs_to():
+    """Urawa's squad in January 2027 is still that of 2026; a player who left in 2024 wore his number in 2024, whatever season the club's page shows."""
+    from context import Context
+    ctx = Context.__new__(Context)
+    ctx.teams = {1: {"page": {"season_page": "2026 Urawa Red Diamonds season"}, "country": 17}, 2: {"page": {"season_page": "2026–27 SSC Bari season"}, "country": 38}, 3: {"page": {}, "country": 17}}
+    ctx.calendar = {17: True}
+    label = ctx.season_label
+    assert label(1, "2027-01-10") == ("2026", 2026) and label(1, "2026-10-30") == ("2026", 2026) and label(1, "2024-03-01") == ("2024", 2024)
+    assert label(2, "2026-10-30") == ("2026–27", 2026) and label(2, "2018-03-01") == ("2017–18", 2017) and label(3, "2020-03-01") == ("2020", 2020)
+
+
+def test_a_club_from_a_television_series():
+    """Ted Lasso's A.F.C. Richmond has a page with a club's box; it has never been in the Premier League."""
+    from context import _NO_CLUB_CATS
+    assert _NO_CLUB_CATS.search("Fictional association football clubs") and not _NO_CLUB_CATS.search("Association football clubs established in 1897")

@@ -1,6 +1,7 @@
 """A manager's career: head-coach spells with exact dates and records where a source has them, everything else as staff."""
 import datetime
 import re
+from collections import defaultdict
 
 from pages import role_of
 from people import INDOOR, NOW, exact, fits
@@ -92,6 +93,21 @@ def namesake(s, a, p, title, ctx, nations):
     start, end = s["start"], NOW if s["open"] else s["end"] or s["start"]
     can = [b for b in (listed | filed) - boxed if land(b) and land(b) != land(a) and (b in listed or land(b) in lands) and fits(s["name"], b, a, ctx) and (not start or ctx.alive(b, start, end))]
     return can[0] if len(can) == 1 else None
+
+
+def namesakes_on_a_list(heads, born, died):
+    """Jobs that only a club's list gives, in years when he was a child, very old or dead: the "Dante" who managed Sport Recife in 1956 isn't the defender born in 1983."""
+    return [s for s in heads if s["src"] == {"L"} and s["start"] and (born and not 21 <= s["start"] - born <= 80 or died and s["start"] > died)]
+
+
+def no_longer_in_charge(rows):
+    """The rows of manager_spells that pages nobody looks after still call current: Hearts of Oak got one manager in 2023 and the next in 2024.
+    Two who came in one year may share the job, and a well-known one isn't pushed out by a name that only one page gives."""
+    now = defaultdict(list)
+    for r in rows:
+        if r[7] and r[3] and r[8] in HEAD:
+            now[r[2]].append((int(r[3][:4]), bool(r[15]), r))
+    return [r for v in now.values() for year, sure, r in v if any(y > year and (s or not sure) for y, s, _ in v)]
 
 
 def managing(p, mid, title, wd, ctx, issues, around, nations=()):

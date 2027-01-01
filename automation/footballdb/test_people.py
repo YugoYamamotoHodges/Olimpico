@@ -2,6 +2,8 @@
 import types
 from collections import defaultdict
 
+import pytest
+
 from context import Context
 from people import all_matches, colleges, Evidence, Issues, by_category, by_league, covers, in_his_years, namesake_abroad, one_club, second_team, split_states, two_to_one, with_state
 
@@ -432,6 +434,92 @@ def test_a_guest_in_the_war():
     guest = ["English men's footballers", "Chelsea F.C. wartime guest players"]
     assert not there(1944, guest) and not there(None, guest) and there(1944, ["Arsenal F.C. wartime guest players"]) and there(1944, [])
     assert there(1936, guest) and there(1944, guest, "C")              # he was also there in peace
+
+
+@pytest.mark.parametrize("lead, game", [
+    ("João Victor Saraiva (born 22 January 1977), better known as Madjer, is a Portuguese retired beach soccer player. He played football for fun.", "beach soccer"),
+    ("Alessandro Rosa Vieira (born 8 June 1977), known as Falcão, is a Brazilian retired professional futsal player, often regarded as the greatest.", "futsal"),
+    ("Michal Belej is a Czech futsal player and former footballer who plays for Tango Brno.", None),
+    ("Omar Fonstad el Ghaouti is a Norwegian futsal player and football striker who plays for Råde.", None),
+    ("Éric Cantona (born 24 May 1966) is a French actor and former professional footballer. He later played beach soccer.", None),
+    ("", None), (None, None)])
+def test_players_of_a_smaller_game(lead, game):
+    from people import small_game
+    assert small_game({"lead": lead}) == game and small_game(None) is None
+
+
+def test_a_big_clubs_futsal_team_is_not_the_club():
+    """Madjer played beach soccer for Roma, and Falcão futsal for Atlético Mineiro. Falcão's half a year at São Paulo was football: the club's own category has him."""
+    import types
+    from people import Evidence, Issues, judge
+    teams = {i: {"kind": kind, "title": title, "match_names": {title.lower()}} for i, kind, title in ((1, "club", "AS Roma"), (2, "club", "São Paulo FC"), (3, "other", "Sporting CP (futsal)"), (4, "national", "Brazil national football team"))}
+    ctx = types.SimpleNamespace(teams=teams, tm_season={}, tm_caps={}, on_tm=set(), all_listed=set(), unlinked={}, today="2026-12-01")
+    def clubs(lead, src, note=None):
+        ev = {}
+        for t, marks in src.items():
+            ev[t] = e = Evidence(t)
+            e.src |= set(marks)
+            e.spells.append({"team": t, "start": 2010, "end": 2011, "open": False, "loan": False, "apps": 30, "goals": 3, "note": note})
+        rows = judge(1, {"title": "X", "lead": lead, "senior": [s for e in ev.values() for s in e.spells], "national": [], "cats": []}, ev, ctx, Issues())
+        return {r["team_id"] for r in rows}, {t: e.spells[0]["note"] for t, e in ev.items()}
+    futsal, both = "He is a Brazilian futsal player.", "He is a Brazilian futsal player and footballer."
+    assert clubs(futsal, {1: "WD", 2: "WCD", 3: "W", 4: "W"}) == ({2, 3}, {1: "futsal", 2: None, 3: None, 4: "futsal"})
+    assert clubs(both, {1: "WD", 2: "WCD", 3: "W"})[0] == {1, 2, 3}
+    assert clubs(futsal, {1: "W", 2: "WC", 4: "WC"})[0] == {1, 2, 4}                        # a footballer first, whatever his page calls him
+    assert clubs(both, {1: "W"}, "beach soccer")[0] == set()                                # "AS Roma (beach soccer)" in his box
+    assert clubs(both, {1: "WD"}, "res.")[0] == clubs(both, {1: "W"}, "B team")[0] == set()  # Marcin Adamski, on trial with Ipswich Town's reserves
+    assert clubs(both, {1: "WSCD"}, "res.")[0] == clubs(both, {1: "WD"}, "army")[0] == clubs(both, {1: "W"}, "amateur")[0] == {1}
+
+
+@pytest.mark.parametrize("box, sure", [
+    ([(128, 16), (42, 0), (19, 2), (46, 7), (2, 1)], True),                                 # Christian Patiño, a forward whose page calls him a goalkeeper
+    ([(200, 0), (100, 1)], False), ([(80, 95), (60, 70)], False), ([(None, None)], False), ([], False)])
+def test_goals_no_goalkeeper_scores(box, sure):
+    from people import scores_too_often
+    assert scores_too_often({"senior": [{"apps": a, "goals": g} for a, g in box], "national": None}) == sure
+
+
+def test_a_university_that_the_page_only_names():
+    """Kosuke Kimura of Japan played for the "Western Illinois Leathernecks", without a link. Trinity College may be the one in Dublin."""
+    from build import join_colleges
+    from titles import ONLY_A_NAME
+    team = lambda kind, title, country, label=None: {"kind": kind, "title": title, "country": country, "label": label}
+    teams = {1: team("college", "Western Illinois Leathernecks men's soccer", 30), 2: team("college", "Trinity College soccer", 30), 3: team("club", None, None, "Towson Tigers"), ONLY_A_NAME + 5: team("club", None, None, "Trinity College"),
+             ONLY_A_NAME + 6: team("college", None, None, "Hosei University"), 7: team("club", "Hosei University F.C.", 17), 8: team("college", "Durham University A", 1), 9: team("college", "Durham University A football", 1)}
+    spell = lambda pid, name, college=1, t=None: (pid, 1, t, name, 2003, 2006, college)
+    rows = [spell(100, "Western Illinois Leathernecks"), spell(100, "Trinity College"), spell(200, "Trinity College"), spell(100, "Hosei University"), spell(100, "Hosei University", 0), spell(300, "Durham University A"), spell(200, "Elsewhere Eagles")]
+    assert join_colleges(teams, lambda t: teams[t]["title"] or teams[t]["label"], rows, {100: 17, 200: 30, 300: 1}) == 3
+    assert [r[2] for r in rows] == [1, None, 2, ONLY_A_NAME + 6, None, None, None]
+    assert teams[3]["kind"] == "club" and teams[ONLY_A_NAME + 5]["kind"] == "college"
+
+
+def test_ages_that_cannot_be():
+    """Wikidata lists boys of Athletic Bilbao's academy from the day they joined at ten, and coaches as if they played at 46. A player who started at 8 has a slip in his years."""
+    from people import Evidence, Issues, judge
+    ctx = types.SimpleNamespace(teams={1: {"kind": "club", "title": "Athletic Bilbao", "match_names": {"athletic bilbao"}}}, tm_season={}, tm_caps={}, on_tm=set(), all_listed=set(), unlinked={}, today="2026-12-01")
+    def row(born, start, src="D", apps=None, end=None, box=None, listed=None):
+        e = Evidence(1)
+        e.src |= set(src)
+        if "D" in src:
+            e.wd.append({"start": start, "end": end, "apps": apps, "goals": None, "start_date": None, "end_date": None, "loan": False})
+        if box:
+            e.spells.append({"team": 1, "start": box, "end": None, "open": False, "loan": False, "apps": 20, "goals": 0, "note": None})
+        return next(iter(judge(1, {"title": "X", "senior": e.spells, "national": [], "cats": []} if box else None, {1: e}, ctx, Issues(), born=born)), None)
+    assert row(1993, 2003) is None and row(1969, 2016) is None and row(1993, 2007, end=2011) is None
+    assert row(1993, 2003, "CD") and row(1993, 2011) and row(1969, 2016, apps=1) and row(1975, 2016)["first_year"] == 2016
+    assert row(1990, 2008, "WD", box=1998)["first_year"] == 2008 and row(1990, None, "W", box=1998)["first_year"] is None and row(1990, None, "W", box=2006)["first_year"] == 2006
+
+
+def test_the_season_of_the_number_in_the_box():
+    """Mattia Cassani's page still gives him Bari's 15, and he stopped in 2018. Ronaldinho, 46, did take Ravenna's 10 in 2026."""
+    from build import number_from
+    from titles import NOW
+    page = lambda update=None: {"ts": f"{NOW}-10-30T05:45:11Z", "club_update": update}
+    row = lambda first, last: {"first_year": first, "last_year": last}
+    assert number_from(row(2016, 2018), page(), 1983) == "2018-03-01" and number_from(row(2020, NOW), page(), 1990) == f"{NOW}-03-01"
+    assert number_from(row(NOW, NOW), page(), 1990)[:7] == f"{NOW}-10" and number_from(row(2022, None), page("2024-05-01"), 1999)[:7] == f"{NOW}-10"
+    assert number_from(row(2005, None), page("2011-03-15"), 1970) == "2011-03-15" and number_from(row(2005, None), page(), 1970) is None
+    assert number_from(row(NOW, None), page(f"{NOW}-11-15"), 1980)[:7] == f"{NOW}-10"
 
 
 def test_internationals_that_only_one_source_names():

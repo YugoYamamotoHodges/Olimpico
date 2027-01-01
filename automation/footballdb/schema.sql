@@ -101,7 +101,7 @@ CREATE TABLE teams (
   founded_precision  TEXT CHECK (founded_precision IN ('day','month','year')),
   dissolved          DATE,
   is_active          BOOLEAN NOT NULL DEFAULT TRUE,
-  league_id          INTEGER REFERENCES competitions(competition_id),  -- the league it plays in now
+  league_id          INTEGER REFERENCES competitions(competition_id),  -- the league it plays in now; empty for a club that has gone or is in none that we know
   stadium_id         INTEGER REFERENCES stadiums(stadium_id),          -- the ground it plays at now
   shirt_colour       TEXT,                              -- home kit, as #RRGGBB
   shorts_colour      TEXT,
@@ -219,7 +219,7 @@ CREATE TABLE player_spells (
   is_loan     BOOLEAN NOT NULL DEFAULT FALSE,
   appearances SMALLINT,                                 -- clubs: league matches only. National teams: caps.
   goals       SMALLINT,
-  note        TEXT,
+  note        TEXT,                                     -- guest, trial, reserves, futsal, army …: one with "guest", "trial", "reserves", "indoor", "futsal" or "beach" doesn't by itself make him a player of the club
   sources     TEXT NOT NULL,
   PRIMARY KEY (player_id, spell_no),
   CHECK (end_year IS NULL OR start_year IS NULL OR end_year >= start_year)
